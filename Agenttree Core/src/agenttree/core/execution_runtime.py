@@ -152,6 +152,9 @@ def tree_fingerprint(tree: AgentTree) -> str:
     return sha256(json.dumps(structure, sort_keys=True, default=str).encode()).hexdigest()
 
 
+_PROCESS_RUNTIME_INSTANCE_ID = str(uuid4())
+
+
 def _pid_alive(pid: int | None) -> bool:
     if pid is None:
         return False
@@ -223,7 +226,8 @@ class ExecutionRuntime:
 
     def __init__(self, store: ExecutionStore | None = None, *, max_workers: int = 2,
                  max_pending: int = 8, max_record_bytes: int = 2_000_000,
-                 artifact_store: ArtifactStore | None = None) -> None:
+                 artifact_store: ArtifactStore | None = None,
+                 runtime_instance_id: str | None = None) -> None:
         if not isinstance(max_workers, int) or isinstance(max_workers, bool) or max_workers < 1:
             raise ValueError("max_workers must be positive")
         if not isinstance(max_pending, int) or isinstance(max_pending, bool) or max_pending < 0:
@@ -237,7 +241,6 @@ class ExecutionRuntime:
         if artifact_store is not None and not isinstance(artifact_store, ArtifactStore):
             raise TypeError("artifact_store must implement ArtifactStore")
         if artifact_store is None:
-            from agenttree.core.execution_store import SQLiteExecutionStore
             artifact_store = (FileArtifactStore(self.store.path + ".artifacts")
                               if isinstance(self.store, SQLiteExecutionStore)
                               else InMemoryArtifactStore())
@@ -247,6 +250,7 @@ class ExecutionRuntime:
         # PID namespaces and is released by the kernel on process termination.
         # Legacy stores retain their conservative PID-based ownership check.
         self._file_ownership = isinstance(self.store, SQLiteExecutionStore) and os.name == "posix"
+        self.runtime_instance_id = runtime_instance_id or _PROCESS_RUNTIME_INSTANCE_ID
         self.owner_id = ("flock:" if self._file_ownership else "") + str(uuid4())
         # One spare physical call per worker allows progress after cancellation,
         # but repeated stuck adapters cannot create unbounded daemon threads.
@@ -485,6 +489,21 @@ class ExecutionRuntime:
             if lease is not None and not transferred:
                 lease.close()
 
+    def _owner_is_live(self, record: ExecutionRecord, lease: Any) -> bool:
+        """Determine whether a RUNNING record is still owned by a live runtime."""
+        if lease is not None and (record.owner_id or "").startswith("flock:"):
+            # Holding the exclusive advisory lock proves the previous flock owner exited.
+            return False
+        if record.owner_id == self.owner_id:
+            return False
+        if record.runtime_instance_id is not None:
+            # A different runtime_instance_id (e.g., container restarted with PID 1)
+            # proves the prior runtime instance is gone; only same-process sibling
+            # runtimes share runtime_instance_id without flock.
+            return record.runtime_instance_id == self.runtime_instance_id
+        # Backward compatibility for legacy records without runtime_instance_id.
+        return _pid_alive(record.owner_pid)
+
     def _recover_owned(self, execution_id: str, tree: AgentTree, lease):
         record = self.store.get(execution_id)
         def blocked(message: str, code: str,
@@ -509,8 +528,7 @@ class ExecutionRuntime:
                         break
             return self.handle(execution_id), False
         if record.state is ExecutionState.RUNNING:
-            locked_owner = lease is not None and (record.owner_id or "").startswith("flock:")
-            if not locked_owner and record.owner_id != self.owner_id and _pid_alive(record.owner_pid):
+            if self._owner_is_live(record, lease):
                 blocked("Execution is owned by a live local process", "LIVE_OWNER")
             if record.in_flight is not None and not record.in_flight.startswith("phase:"):
                 blocked("In-flight operation has no journal identity", "UNJOURNALED_WORK")
@@ -570,7 +588,8 @@ class ExecutionRuntime:
             try:
                 if record.state is ExecutionState.RUNNING:
                     self.store.update(execution_id, record.version,
-                                      owner_pid=os.getpid(), owner_id=self.owner_id)
+                                      owner_pid=os.getpid(), owner_id=self.owner_id,
+                                      runtime_instance_id=self.runtime_instance_id)
                 self._blocked.pop(execution_id, None)
                 signal = Event()
                 self._controls[execution_id] = signal
@@ -627,7 +646,8 @@ class ExecutionRuntime:
             if record.state is ExecutionState.QUEUED:
                 record = self.store.transition(execution_id, record.version,
                                                ExecutionState.RUNNING, owner_pid=os.getpid(),
-                                               owner_id=self.owner_id)
+                                               owner_id=self.owner_id,
+                                               runtime_instance_id=self.runtime_instance_id)
                 self.store.append_event(execution_id, _lifecycle(execution_id, "started", task.execution_mode.value))
             if record.state is not ExecutionState.RUNNING:
                 return

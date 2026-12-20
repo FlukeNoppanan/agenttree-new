@@ -84,6 +84,10 @@ def tool_summary(tool: ToolConnection) -> ArchitectTool | None:
         if not selected:
             return None
         capabilities.extend(sanitize_value(name[:100]) for name in selected[:8])
+    elif tool.tool_type == "builtin":
+        builtin_kind = (tool.config_json or {}).get("builtin_kind")
+        if isinstance(builtin_kind, str) and builtin_kind.strip():
+            capabilities.append(sanitize_value(builtin_kind.strip()[:100]))
     return ArchitectTool(id=tool.id, name=sanitize_value(tool.name), type=tool.tool_type,
                          capabilities=capabilities)
 
@@ -169,8 +173,10 @@ def activation_issues(database: Session, version, user: User | None) -> list[Val
                 message=f"{agent.name}'s model lacks verified {missing}. Choose a compatible model or revise the operation."))
         required_kind = (flags.get("tool_need") or {}).get("kind")
         if flags.get("tools") and (not assigned_types or required_kind and required_kind not in assigned_types):
-            description = {"http_api": "HTTP API tool", "mcp": "MCP tool", "artifact": "Artifact tool"}.get(
-                required_kind, "tool")
+            description = {
+                "http_api": "HTTP API tool", "mcp": "MCP tool",
+                "artifact": "Artifact tool", "builtin": "built-in tool",
+            }.get(required_kind, "tool")
             issues.append(ValidationIssue(step="architect", code="architect_tool_approval_required", agent_id=agent.id,
                 message=f"{agent.name} requires an explicitly selected {description}. Assign an authorized tool in Visual Builder or revise the operation."))
         if streaming and not streaming_enabled:

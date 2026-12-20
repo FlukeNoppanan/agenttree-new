@@ -102,6 +102,7 @@ class AgentTree:
             triage=triage, registry=self._agents,
             manager_match_all=self._config.manager_match_all,
             routing_policy=self._config.routing_policy,
+            capability_dependencies=self._config.capability_dependencies,
         )
         self._states = WorkflowStateManager()
         self._last_state: WorkflowState | None = None
@@ -446,7 +447,8 @@ class AgentTree:
             max_name_length=self._config.max_artifact_name_length)
         artifact_token = _active_artifact_session.set(artifact_session)
         tool_session = ToolSession(self._tools, self._tool_bindings,
-                                   (self._root, *self._agents.agents), self._config, working.id)
+                                   (self._root, *self._agents.agents), self._config, working.id,
+                                   execution_store=_execution_store)
         tool_session.register_task_requirements(working)
         if _tool_state is not None:
             from collections import Counter

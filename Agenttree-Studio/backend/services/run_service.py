@@ -541,9 +541,11 @@ class RunService:
                 continue
             next_sequence += 1
             agent = bundle.agents_by_id.get(event.actor_id) if event.actor_id else None
-            # Older Core journals may only have dependency outcomes in the final trace.
+            # Older Core journals may only have dependency/tool outcomes in the final trace.
             public_id = None
-            if event.event_type.startswith("subtask.dependency."):
+            if (event.event_type.startswith("subtask.dependency.")
+                    or ".tool." in event.event_type
+                    or event.event_type.startswith("tool.")):
                 public_sequence += 1
                 public_id = public_sequence
             self._database.add(TraceEvent(
@@ -579,7 +581,13 @@ class RunService:
             self._database.add(TraceEvent(
                 run_id=run.id,
                 sequence=sequence,
-                core_sequence=sequence if event.event_type.startswith("subtask.dependency.") else None,
+                core_sequence=(
+                    sequence
+                    if (event.event_type.startswith("subtask.dependency.")
+                        or ".tool." in event.event_type
+                        or event.event_type.startswith("tool."))
+                    else None
+                ),
                 event_type=event.event_type,
                 agent_id=event.actor_id,
                 agent_name=agent.name if agent is not None else None,

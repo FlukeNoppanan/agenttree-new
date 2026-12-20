@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import re
 from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
@@ -43,6 +44,8 @@ from backend.services.errors import (
     ToolOperationError,
 )
 from backend.services.dependency_service import DependencyService
+
+logger = logging.getLogger(__name__)
 from backend.tools.factory import ToolAdapterFactory
 
 
@@ -292,8 +295,12 @@ class ToolService:
         finally:
             try:
                 client.close()
-            except Exception:
-                pass
+            except Exception as close_error:
+                logger.warning(
+                    "Failed to close MCP client %s after discovery (%s)",
+                    type(client).__name__,
+                    type(close_error).__name__,
+                )
         tool.last_checked_at = datetime.now(timezone.utc)
         self._database.commit()
         self._database.expire_all()

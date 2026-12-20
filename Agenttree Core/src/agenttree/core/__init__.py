@@ -38,6 +38,12 @@ from agenttree.core.execution_runtime import (
     ExecutionRuntime, ExecutionHandle, ExecutionInfo, ExecutionCapacityError, ExecutionFailed,
 )
 from agenttree.core.live_output import AgentOutputDelta
+from agenttree.core.dependencies import (
+    CapabilityDependencyError,
+    CapabilityDependencyInjection,
+    enforce_capability_dependencies,
+    normalize_capability_dependencies,
+)
 from agenttree.exceptions import DecisionOutputError, DecisionParseError
 
 __all__ = [
@@ -51,6 +57,10 @@ __all__ = [
     "DecisionParseError",
     "BaseTaskDecomposer",
     "StaticTaskDecomposer",
+    "CapabilityDependencyError",
+    "CapabilityDependencyInjection",
+    "enforce_capability_dependencies",
+    "normalize_capability_dependencies",
     "BaseTaskTriage",
     "RuleBasedTaskTriage",
     "BaseSpecialistExecutor",

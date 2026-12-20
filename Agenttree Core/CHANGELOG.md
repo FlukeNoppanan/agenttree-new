@@ -2,6 +2,30 @@
 
 This project records notable changes for each pre-release milestone.
 
+## 0.2.3rc3 - 2026-12-20
+
+- Added reliability, budgeting, and orchestration modules:
+  - `agenttree.core.context_manager`: multilingual script-aware token estimation,
+    context budget planning, and bounded summarization recovery.
+  - `agenttree.core.dependencies`: subtask dependency validation and ordering.
+  - `agenttree.core.model_recovery`: per-model circuit breaker with local
+    queue-wait isolation so concurrency pressure does not trip upstream outage
+    breakers.
+  - `agenttree.core.result_integrity`: deterministic output/numeric verification
+    and unverified tool-claim detection.
+  - `agenttree.orchestration.delivery`: explicit delivery strategies
+    (`direct_single_shot`, `hierarchical_deep`) and deterministic revision
+    handling.
+  - `agenttree.providers.token_budget` and `agenttree.providers.traffic_budget`:
+    provider token budgeting, rate-limit admission, and traffic failure tracking.
+- Added `runtime_instance_id` to durable operation journal records so container
+  restarts reusing `PID 1` accurately recover and mark stale operations failed.
+- Improved SQLite `ExecutionStore` concurrency with WAL mode, `busy_timeout`,
+  and bounded retry on transient lock contention.
+- Added durable tool invocation events and hardened `hierarchical_deep`
+  deterministic revision and Root synthesis formatting.
+- Verified offline regression suite (1,004 passed, 6 skipped) with `MockProvider`.
+
 ## 0.2.2 - 2026-09-27
 
 - Added Groq, OpenRouter, Cerebras, and custom OpenAI-compatible providers, model

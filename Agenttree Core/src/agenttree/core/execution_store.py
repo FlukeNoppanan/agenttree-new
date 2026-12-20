@@ -37,7 +37,7 @@ _NEXT = {
                                     ExecutionState.COMPLETED, ExecutionState.FAILED)),
     ExecutionState.CANCELLATION_REQUESTED: frozenset((ExecutionState.CANCELLED,)),
 }
-_UPDATE_FIELDS = frozenset(("owner_pid", "owner_id", "in_flight"))
+_UPDATE_FIELDS = frozenset(("owner_pid", "owner_id", "runtime_instance_id", "in_flight"))
 
 
 class ExecutionConflict(RuntimeError):
@@ -181,6 +181,7 @@ class ExecutionRecord:
     deadline_at: datetime | None = None
     owner_pid: int | None = None
     owner_id: str | None = None
+    runtime_instance_id: str | None = None
     current_phase: str | None = None
     result_json: str | None = None
     failure_type: str | None = None
@@ -253,7 +254,7 @@ def _validate_checkpoint(checkpoint: ExecutionCheckpoint) -> None:
 def _change(record: ExecutionRecord, state: ExecutionState, **updates: Any) -> ExecutionRecord:
     if not isinstance(state, ExecutionState) or state not in _NEXT.get(record.state, ()):
         raise ExecutionConflict(f"Invalid execution transition: {record.state.value} -> {state}")
-    permitted = ({"owner_pid", "owner_id", "events_json"} if state is ExecutionState.RUNNING
+    permitted = ({"owner_pid", "owner_id", "runtime_instance_id", "events_json"} if state is ExecutionState.RUNNING
                  else {"result_json", "failure_type", "events_json"} if state in
                  (ExecutionState.COMPLETED, ExecutionState.FAILED)
                  else {"events_json"})
@@ -270,6 +271,7 @@ def _change(record: ExecutionRecord, state: ExecutionState, **updates: Any) -> E
         updates["finished_at"] = now
         updates["owner_pid"] = None
         updates["owner_id"] = None
+        updates["runtime_instance_id"] = None
     return replace(record, state=state, updated_at=now, version=record.version + 1, **updates)
 
 

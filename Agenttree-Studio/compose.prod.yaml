@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agenttree_studio}
+      POSTGRES_USER: ${POSTGRES_USER:-agenttree}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AGENTTREE_STUDIO_DEPLOYMENT: production
+      AGENTTREE_STUDIO_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-agenttree}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a strong database password}@postgres:5432/${POSTGRES_DB:-agenttree_studio}
+      AGENTTREE_STUDIO_ENCRYPTION_KEY: ${AGENTTREE_STUDIO_ENCRYPTION_KEY:?Set AGENTTREE_STUDIO_ENCRYPTION_KEY to a valid Fernet key}
+      AGENTTREE_STUDIO_ADMIN_USERNAME: ${AGENTTREE_STUDIO_ADMIN_USERNAME:?Set AGENTTREE_STUDIO_ADMIN_USERNAME}
+      AGENTTREE_STUDIO_ADMIN_PASSWORD: ${AGENTTREE_STUDIO_ADMIN_PASSWORD:?Set AGENTTREE_STUDIO_ADMIN_PASSWORD (at least 12 characters, never 'admin')}
+      AGENTTREE_STUDIO_SECURE_COOKIES: "true"
+      AGENTTREE_STUDIO_PUBLIC_ORIGIN: ${AGENTTREE_STUDIO_PUBLIC_ORIGIN:?Set AGENTTREE_STUDIO_PUBLIC_ORIGIN to your HTTPS origin}
+      AGENTTREE_STUDIO_TRUST_PROXY_HEADERS: ${AGENTTREE_STUDIO_TRUST_PROXY_HEADERS:-true}
+      AGENTTREE_STUDIO_CORS_ORIGINS: ${AGENTTREE_STUDIO_CORS_ORIGINS:-}
+      AGENTTREE_PUBLIC_API_CORS_ORIGINS: ${AGENTTREE_PUBLIC_API_CORS_ORIGINS:-}
+      AGENTTREE_STUDIO_ARTIFACT_ROOT: /var/lib/agenttree-studio/artifacts
+      AGENTTREE_LEARNING_OLLAMA_ORIGIN: ${AGENTTREE_LEARNING_OLLAMA_ORIGIN:-}
+      AGENTTREE_LEARNING_EMBED_MODEL: ${AGENTTREE_LEARNING_EMBED_MODEL:-}
+      AGENTTREE_LEARNING_SEARXNG_ORIGIN: ${AGENTTREE_LEARNING_SEARXNG_ORIGIN:-}
+      FRONTEND_PORT: ${FRONTEND_PORT:-8080}
+    expose:
+      - "8000"
+    volumes:
+      - studio_prod_data:/var/lib/agenttree-studio
+      - ./workspace:/workspace
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/system-health',timeout=5)); assert data['status']=='ok'"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 90s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.railway
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      BACKEND_INTERNAL_URL: http://backend:8000
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  postgres_prod_data:
+  studio_prod_data:

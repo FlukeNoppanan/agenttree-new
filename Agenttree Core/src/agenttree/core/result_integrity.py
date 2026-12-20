@@ -80,6 +80,47 @@ def _arithmetic_value(expression):
     return evaluate(parsed.body)
 
 
+_NEGATED_TOOL_USE = re.compile(
+    r"(?:\b(?:did\s+not|didn't|do\s+not|don't|cannot|can't|unable\s+to|without|no|never)\s+(?:have\s+|actually\s+)?(?:use|used|using|invoke|invoked|invoking|call|called|calling|run|ran|running)\b|ไม่ได้ใช้|โดยไม่ใช้)",
+    re.I,
+)
+
+
+def _unverified_tool_claims(session, output: str, *, excluded_ids: set[str] = frozenset()) -> list[str]:
+    """Detect explicit claims of using a registered tool that has no completed invocation."""
+    if not session.registry.tools:
+        return []
+    completed_ids = {
+        event.metadata.get("tool_id")
+        for event in session.events
+        if event.event_type.endswith(".tool.completed")
+    }
+    prose = re.sub(r"(?ms)^\s*(?:```|~~~).*?^\s*(?:```|~~~)[^\n]*", "", output)
+    unverified: list[str] = []
+    for tool in session.registry.tools:
+        if tool.id in completed_ids or tool.id in excluded_ids:
+            continue
+        aliases = {a for a in (tool.name, tool.metadata.get("builtin_kind")) if isinstance(a, str) and len(a.strip()) >= 3}
+        claimed = False
+        for alias in aliases:
+            escaped = re.escape(alias.strip())
+            pattern = re.compile(
+                rf"(?:\b(?:used|invoked|called|computed\s+(?:with|via|using)|calculated\s+(?:with|via|using)|verified\s+(?:with|via|using)|obtained\s+from|returned\s+by)\s+(?:the\s+|its\s+|my\s+|our\s+|assigned\s+)?[\"'`]?{escaped}(?![\w-])"
+                rf"|(?:ใช้เครื่องมือ|คำนวณด้วย|ผลลัพธ์จาก)\s*[\"'`]?{escaped}(?![\w-]))",
+                re.I,
+            )
+            for match in pattern.finditer(prose):
+                prefix = prose[max(0, match.start() - 48):match.start()]
+                if not _NEGATED_TOOL_USE.search(prefix):
+                    claimed = True
+                    break
+            if claimed:
+                break
+        if claimed:
+            unverified.append(tool.name)
+    return sorted(set(unverified))
+
+
 def deterministic_acceptance_issues(task, output):
     """Verify only explicit, machine-checkable output constraints.
 
@@ -95,9 +136,18 @@ def deterministic_acceptance_issues(task, output):
     issues = []
     from agenttree.tools.runtime import _active_tool_session
     session = _active_tool_session.get()
-    if session is not None and session.missing_required_tools():
-        names = sorted(session.registry.get(tool_id).name for tool_id in session.missing_required_tools())
-        issues.append("Required tools lack successful invocation evidence: " + ", ".join(names) + ".")
+    if session is not None:
+        missing = session.missing_required_tools()
+        if missing:
+            names = sorted(session.registry.get(tool_id).name for tool_id in missing)
+            issues.append("Required tools lack successful invocation evidence: " + ", ".join(names) + ".")
+        claimed_unverified = _unverified_tool_claims(session, output, excluded_ids=missing)
+        if claimed_unverified:
+            issues.append(
+                "Output claims tool invocation without recorded execution evidence: "
+                + ", ".join(claimed_unverified)
+                + "."
+            )
     match = _JSON_KEYS.search(request)
     if match:
         keys = set(re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", match.group(1), flags=re.I))
@@ -121,6 +171,14 @@ def deterministic_acceptance_issues(task, output):
                 actual = Fraction(output.strip())
             except (ValueError, ZeroDivisionError, OverflowError):
                 actual = None
-            if actual != expected:
-                issues.append("The numeric-only result does not match the independently evaluated arithmetic expression.")
+            if actual is None:
+                issues.append(
+                    "Return ONLY the bare numeric value (digits, optional sign/decimal) "
+                    "with no explanation, breakdown, markdown, or surrounding text."
+                )
+            elif actual != expected:
+                issues.append(
+                    "The numeric-only result does not match the independently evaluated arithmetic expression. "
+                    "Recompute and return ONLY the exact numeric value."
+                )
     return issues

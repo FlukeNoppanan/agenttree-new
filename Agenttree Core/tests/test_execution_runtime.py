@@ -16,6 +16,7 @@ from agenttree import AgentTree, AgentTreeConfig, ManagerAgent, RootAgent, Speci
 from agenttree.core import (
     ExecutionCapacityError, ExecutionCancelled, ExecutionConflict,
     ExecutionRecoveryBlocked, ExecutionRuntime, ExecutionState,
+    FileArtifactStore, InMemoryArtifactStore,
     InMemoryExecutionStore, ProviderTaskDecomposer, RuleBasedTaskTriage,
     SQLiteExecutionStore, StaticFinalReviewer, StaticManagerReviewer,
     ProviderRootPlanner, ProviderRootSynthesizer,
@@ -510,3 +511,148 @@ def test_execution_transition_matrix_rejects_terminal_restarts(tmp_path, durable
             store.transition(record.execution_id, record.version, ExecutionState.RUNNING)
     with pytest.raises(ExecutionConflict):
         store.transition("fail", failed.version, ExecutionState.COMPLETED)
+
+
+@pytest.mark.parametrize("reused_pid", [1, os.getpid()])
+def test_pid_reuse_after_container_restart_recovers_with_new_runtime_instance_id(
+    tmp_path, reused_pid: int,
+):
+    """A restarted container reusing PID 1 (or same PID) must recover when runtime_instance_id differs."""
+    from agenttree.core.execution_runtime import tree_fingerprint
+
+    tree = build_tree()
+    task = Task(id="pid-reuse-task", objective="Build login")
+    now = utc_now()
+
+    for store in (InMemoryExecutionStore(), SQLiteExecutionStore(tmp_path / f"pid_{reused_pid}.db")):
+        store.create(ExecutionRecord(
+            execution_id=task.id,
+            state=ExecutionState.QUEUED,
+            fingerprint=tree_fingerprint(tree),
+            input_json=dumps(task),
+            created_at=now,
+            updated_at=now,
+        ))
+        store.transition(
+            task.id,
+            0,
+            ExecutionState.RUNNING,
+            owner_pid=reused_pid,
+            owner_id="previous-owner-uuid",
+            runtime_instance_id="container-boot-old",
+        )
+
+        restarted = ExecutionRuntime(store, runtime_instance_id="container-boot-new")
+        try:
+            result = restarted.recover(task.id, tree).result(timeout=5)
+            assert result.success
+            final_rec = store.get(task.id)
+            assert final_rec.state is ExecutionState.COMPLETED
+            assert final_rec.runtime_instance_id is None
+        finally:
+            restarted.shutdown()
+
+
+def test_runtime_instance_id_blocks_same_process_sibling_and_preserves_legacy_compat():
+    """Same runtime_instance_id still blocks recovery; legacy records (None) fall back to PID check."""
+    from agenttree.core.execution_runtime import tree_fingerprint
+
+    tree = build_tree()
+    now = utc_now()
+
+    # 1) Same runtime_instance_id, different owner_id (live sibling runtime in same process) -> LIVE_OWNER
+    store = InMemoryExecutionStore()
+    task_live = Task(id="same-instance-task", objective="Build login")
+    store.create(ExecutionRecord(
+        execution_id=task_live.id,
+        state=ExecutionState.QUEUED,
+        fingerprint=tree_fingerprint(tree),
+        input_json=dumps(task_live),
+        created_at=now,
+        updated_at=now,
+    ))
+    store.transition(
+        task_live.id,
+        0,
+        ExecutionState.RUNNING,
+        owner_pid=os.getpid(),
+        owner_id="sibling-runtime-owner",
+        runtime_instance_id="shared-process-instance",
+    )
+    sibling = ExecutionRuntime(store, runtime_instance_id="shared-process-instance")
+    try:
+        with pytest.raises(ExecutionRecoveryBlocked, match="live local process"):
+            sibling.recover(task_live.id, tree)
+    finally:
+        sibling.shutdown()
+
+    # 2) Legacy record without runtime_instance_id (None) falls back to _pid_alive(owner_pid)
+    task_legacy = Task(id="legacy-no-instance-task", objective="Build login")
+    store.create(ExecutionRecord(
+        execution_id=task_legacy.id,
+        state=ExecutionState.QUEUED,
+        fingerprint=tree_fingerprint(tree),
+        input_json=dumps(task_legacy),
+        created_at=now,
+        updated_at=now,
+    ))
+    store.transition(
+        task_legacy.id,
+        0,
+        ExecutionState.RUNNING,
+        owner_pid=os.getpid(),
+        owner_id="legacy-owner",
+        runtime_instance_id=None,
+    )
+    legacy_runtime = ExecutionRuntime(store, runtime_instance_id="new-instance")
+    try:
+        with pytest.raises(ExecutionRecoveryBlocked, match="live local process"):
+            legacy_runtime.recover(task_legacy.id, tree)
+    finally:
+        legacy_runtime.shutdown()
+
+
+def test_execution_runtime_init_with_explicit_and_default_artifact_stores(tmp_path):
+    """Regression guard: initializing ExecutionRuntime never raises UnboundLocalError on SQLiteExecutionStore."""
+    # 1) Explicit FileArtifactStore and InMemoryArtifactStore with SQLiteExecutionStore
+    sqlite_store_a = SQLiteExecutionStore(tmp_path / "explicit-file.db")
+    custom_file_artifacts = FileArtifactStore(tmp_path / "custom-artifacts")
+    rt_sqlite_file = ExecutionRuntime(sqlite_store_a, artifact_store=custom_file_artifacts)
+    try:
+        assert rt_sqlite_file.artifact_store is custom_file_artifacts
+        assert rt_sqlite_file._file_ownership is (os.name == "posix")
+    finally:
+        rt_sqlite_file.shutdown()
+
+    sqlite_store_b = SQLiteExecutionStore(tmp_path / "explicit-mem.db")
+    custom_mem_artifacts = InMemoryArtifactStore()
+    rt_sqlite_mem = ExecutionRuntime(sqlite_store_b, artifact_store=custom_mem_artifacts)
+    try:
+        assert rt_sqlite_mem.artifact_store is custom_mem_artifacts
+        assert rt_sqlite_mem._file_ownership is (os.name == "posix")
+    finally:
+        rt_sqlite_mem.shutdown()
+
+    # 2) Explicit artifact_store with InMemoryExecutionStore
+    explicit_in_memory = FileArtifactStore(tmp_path / "in-mem-explicit-artifacts")
+    rt_mem_explicit = ExecutionRuntime(InMemoryExecutionStore(), artifact_store=explicit_in_memory)
+    try:
+        assert rt_mem_explicit.artifact_store is explicit_in_memory
+        assert rt_mem_explicit._file_ownership is False
+    finally:
+        rt_mem_explicit.shutdown()
+
+    # 3) Default artifact_store=None with both SQLiteExecutionStore and InMemoryExecutionStore
+    rt_sqlite_default = ExecutionRuntime(SQLiteExecutionStore(tmp_path / "default.db"), artifact_store=None)
+    try:
+        assert isinstance(rt_sqlite_default.artifact_store, FileArtifactStore)
+        assert rt_sqlite_default._file_ownership is (os.name == "posix")
+    finally:
+        rt_sqlite_default.shutdown()
+
+    rt_mem_default = ExecutionRuntime(InMemoryExecutionStore(), artifact_store=None)
+    try:
+        assert isinstance(rt_mem_default.artifact_store, InMemoryArtifactStore)
+        assert rt_mem_default._file_ownership is False
+    finally:
+        rt_mem_default.shutdown()

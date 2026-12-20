@@ -169,10 +169,25 @@ class AuthService:
         return (user, record) if user and user.is_active and not user.must_change_password else None
 
     def mark_token_used(self, token: ApiToken) -> None:
-        # Coarse timestamp avoids a write on every successful API request.
-        if token.last_used_at is None or (now() - utc(token.last_used_at)).total_seconds() >= 300:
-            token.last_used_at = now()
-            self.db.commit()
+        # Coarse atomic timestamp avoids a write storm under concurrent bursts.
+        current = now()
+        if token.last_used_at is None or (current - utc(token.last_used_at)).total_seconds() >= 300:
+            from sqlalchemy import or_, update
+            from sqlalchemy.exc import OperationalError
+
+            cutoff = current - timedelta(seconds=300)
+            try:
+                self.db.execute(
+                    update(ApiToken)
+                    .where(
+                        ApiToken.id == token.id,
+                        or_(ApiToken.last_used_at.is_(None), ApiToken.last_used_at < cutoff),
+                    )
+                    .values(last_used_at=current),
+                )
+                self.db.commit()
+            except OperationalError:
+                self.db.rollback()
 
     def logout(self, session: UserSession, actor: User) -> None:
         self.db.delete(session)

@@ -9,6 +9,25 @@ from urllib.parse import urlsplit
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+def resolve_cors_origins() -> tuple[str, ...]:
+    """Build allowed Studio browser origins from env (AGENTTREE_STUDIO_CORS_ORIGINS / FRONTEND_PORT / PUBLIC_ORIGIN)."""
+    configured = os.getenv("AGENTTREE_STUDIO_CORS_ORIGINS", "").strip()
+    origins: list[str] = []
+    if configured:
+        for raw in configured.split(","):
+            origin = raw.strip().rstrip("/")
+            if origin and origin != "*" and origin not in origins:
+                origins.append(origin)
+    else:
+        raw_port = os.getenv("FRONTEND_PORT", "5173").strip()
+        port = raw_port if raw_port.isdigit() and 1 <= int(raw_port) <= 65535 else "5173"
+        origins.extend((f"http://localhost:{port}", f"http://127.0.0.1:{port}"))
+    public = os.getenv("AGENTTREE_STUDIO_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if public and public.startswith("https://") and public not in origins:
+        origins.append(public)
+    return tuple(origins)
+
+
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "AgentTree Studio API"
@@ -18,10 +37,12 @@ class Settings:
         or os.getenv("DATABASE_URL")
         or f"sqlite:///{PROJECT_ROOT / 'agenttree_studio.db'}"
     ).replace("postgresql://", "postgresql+psycopg://", 1).replace("postgres://", "postgresql+psycopg://", 1))
-    cors_origins: tuple[str, ...] = (
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    )
+    cors_origins: tuple[str, ...] = field(default_factory=resolve_cors_origins)
+
+    @property
+    def trust_proxy_headers(self) -> bool:
+        """Trust X-Forwarded-For / X-Real-IP only when explicitly deployed behind a reverse proxy."""
+        return os.getenv("AGENTTREE_STUDIO_TRUST_PROXY_HEADERS", "false").strip().lower() in {"1", "true", "yes"}
 
     @property
     def public_origin(self) -> str | None:

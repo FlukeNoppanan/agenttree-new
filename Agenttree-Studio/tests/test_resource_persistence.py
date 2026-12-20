@@ -117,3 +117,22 @@ def test_duplicate_secret_names_are_rejected_case_insensitively(database) -> Non
         service.create(SecretCreate(name="  provider key  ", secret_type="api_key", value="second"))
 
     assert database.scalar(select(func.count()).select_from(Secret)) == 1
+
+
+def test_delete_missing_secret_raises_not_found(database, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from backend.services.errors import ResourceNotFoundError
+
+    service = SecretService(database)
+
+    # Direct delete of nonexistent secret raises ResourceNotFoundError
+    with pytest.raises(ResourceNotFoundError, match="Secret not found"):
+        service.delete("nonexistent-secret-id")
+
+    # Concurrent-delete race: dependency check succeeds, then row is gone before delete()
+    monkeypatch.setattr(
+        "backend.services.secret_service.DependencyService.secret",
+        lambda self, secret_id: SimpleNamespace(can_delete=True, dependencies=[]),
+    )
+    with pytest.raises(ResourceNotFoundError, match="Secret not found"):
+        service.delete("vanished-secret-id")

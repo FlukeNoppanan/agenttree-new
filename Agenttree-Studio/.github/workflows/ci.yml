@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: studio-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend Tests & pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Verify Core release wheel checksum
+        run: |
+          cd .release/core
+          sha256sum -c SHA256SUMS
+
+      - name: Install backend and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-base.txt -c requirements-release-constraints.txt
+          python -m pip install .release/core/agenttree-0.2.3rc3-py3-none-any.whl
+          python -m pip install "pytest>=8,<10"
+
+      - name: Run backend pytest suite
+        run: python -m pytest -q
+
+      - name: Run pip-audit
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r requirements-base.txt --progress-spinner off
+
+  frontend:
+    name: Frontend Tests, Typecheck, Build & npm audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Vitest unit tests
+        run: npm test
+
+      - name: Typecheck (tsc -b)
+        run: npx tsc -b
+
+      - name: Production Vite build
+        run: npx vite build
+
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high

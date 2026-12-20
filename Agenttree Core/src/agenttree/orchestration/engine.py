@@ -1,5 +1,6 @@
 """Deterministic orchestration planning foundation."""
 
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any, Callable
@@ -87,6 +88,7 @@ class OrchestrationEngine:
         registry: CapabilityRegistry,
         manager_match_all: bool = False,
         routing_policy: str = "all",
+        capability_dependencies: Mapping[str, Sequence[str]] | None = None,
     ) -> None:
         if not isinstance(triage, BaseTaskTriage):
             raise TypeError("triage must be a BaseTaskTriage")
@@ -96,10 +98,14 @@ class OrchestrationEngine:
             raise TypeError("manager_match_all must be a bool")
         if routing_policy not in {"minimal", "all"}:
             raise ValueError("routing_policy must be minimal or all")
+        from agenttree.core.dependencies import normalize_capability_dependencies
         self._routing_policy = routing_policy
         self._triage = triage
         self._registry = registry
         self._manager_match_all = manager_match_all
+        self._capability_dependencies = normalize_capability_dependencies(
+            capability_dependencies,
+        )
 
     @property
     def triage(self) -> BaseTaskTriage:
@@ -115,6 +121,82 @@ class OrchestrationEngine:
     def manager_match_all(self) -> bool:
         """Return whether manager discovery requires all capabilities."""
         return self._manager_match_all
+
+    @property
+    def capability_dependencies(self) -> Mapping[str, tuple[str, ...]]:
+        """Return immutable normalized capability-level dependency rules."""
+        return self._capability_dependencies
+
+    def _apply_capability_dependencies(
+        self,
+        delegations: tuple[ManagerDelegation, ...],
+        task: Task,
+        trace: ExecutionTrace,
+    ) -> tuple[ManagerDelegation, ...]:
+        if not self._capability_dependencies or not delegations:
+            return delegations
+        from agenttree.core.dependencies import (
+            CapabilityDependencyError,
+            enforce_capability_dependencies,
+        )
+        all_subtasks = tuple(
+            subtask
+            for manager_delegation in delegations
+            for subtask in manager_delegation.subtasks
+        )
+        if not all_subtasks:
+            return delegations
+        completed = task.metadata.get("completed_capabilities", ())
+        try:
+            enforced, injections = enforce_capability_dependencies(
+                all_subtasks,
+                self._capability_dependencies,
+                completed_capabilities=completed,
+            )
+        except CapabilityDependencyError as error:
+            trace.append(ExecutionEvent(
+                event_type=OrchestrationEventType.CAPABILITY_DEPENDENCY_VIOLATED.value,
+                task_id=task.id,
+                message=str(error),
+                metadata={
+                    "capability_dependencies": {
+                        key: list(values)
+                        for key, values in self._capability_dependencies.items()
+                    },
+                },
+            ))
+            raise
+
+        if not injections:
+            return delegations
+
+        by_id = {subtask.id: subtask for subtask in enforced}
+        updated_delegations = tuple(
+            replace(
+                manager_delegation,
+                subtasks=tuple(by_id[subtask.id] for subtask in manager_delegation.subtasks),
+            )
+            for manager_delegation in delegations
+        )
+        for record in injections:
+            trace.append(ExecutionEvent(
+                event_type=OrchestrationEventType.CAPABILITY_DEPENDENCY_INJECTED.value,
+                task_id=task.id,
+                actor_id=record.manager_id,
+                message=(
+                    f"Auto-injected prerequisite dependency for capability "
+                    f"'{record.downstream_capability}' <- '{record.required_capability}'"
+                ),
+                metadata={
+                    "subtask_id": record.subtask_id,
+                    "manager_id": record.manager_id,
+                    "downstream_capability": record.downstream_capability,
+                    "required_capability": record.required_capability,
+                    "injected_dependency_ids": record.injected_dependency_ids,
+                    "injected_dependency_indexes": record.injected_dependency_indexes,
+                },
+            ))
+        return updated_delegations
 
     def orchestrate(self, task: Task) -> OrchestrationPlan:
         """Triage ``task``, discover managers, and return a traced plan."""
@@ -250,11 +332,25 @@ class OrchestrationEngine:
                     ),
                 },
             ))
+            decompose_task = (
+                replace(
+                    task,
+                    metadata={
+                        **task.metadata,
+                        "capability_dependencies": {
+                            key: list(values)
+                            for key, values in self._capability_dependencies.items()
+                        },
+                    },
+                )
+                if self._capability_dependencies
+                else task
+            )
             subtasks = _journal_action(
                 f"manager:{manager.id}:decompose", "manager.decompose",
                 (task.id, manager.id, triage_result, available_specialist_capabilities),
                 lambda: decomposer.decompose_with_candidates(
-                    task, manager, triage_result, available_specialist_capabilities,
+                    decompose_task, manager, triage_result, available_specialist_capabilities,
                     [{"id": item.id, "name": item.name, "description": item.description,
                       "capabilities": item.capabilities} for item in manager.specialists]),
                 manager.id)
@@ -353,7 +449,9 @@ class OrchestrationEngine:
                 },
             ))
 
-        delegations = tuple(manager_delegations)
+        delegations = self._apply_capability_dependencies(
+            tuple(manager_delegations), task, plan.trace,
+        )
         return DelegationPlan(
             task_id=task.id,
             manager_delegations=delegations,
@@ -363,6 +461,13 @@ class OrchestrationEngine:
 
     def execute(self, delegation, task, *, executor, reviewer=None, max_revisions=2, time_budget=None):
         self._validate_execution_inputs(delegation, task, executor)
+        if self._capability_dependencies:
+            trace = delegation.trace.clone()
+            enforced = self._apply_capability_dependencies(
+                delegation.manager_delegations, task, trace,
+            )
+            if enforced != delegation.manager_delegations:
+                delegation = replace(delegation, manager_delegations=enforced, trace=trace)
         if time_budget or any(subtask.depends_on for manager in delegation.manager_delegations for subtask in manager.subtasks):
             from agenttree.core.dependencies import execute_dependencies
             return execute_dependencies(self, delegation, task, executor, reviewer, max_revisions, time_budget=time_budget)

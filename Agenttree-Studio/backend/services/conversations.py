@@ -5,12 +5,15 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import logging
+from random import uniform
 import re
 from threading import BoundedSemaphore, Event, Lock
+from time import sleep
 from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.auth import User
@@ -23,8 +26,8 @@ from backend.services.runtime_policy import resolve
 CLARIFICATION_LIMIT = 3
 TURN_LIMIT_SECONDS = 180
 NEW = {"state": "NEW", "model_id": None}
-_workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="primary-assistant")
-_slots = BoundedSemaphore(24)
+_workers = ThreadPoolExecutor(max_workers=12, thread_name_prefix="primary-assistant")
+_slots = BoundedSemaphore(32)
 _lock = Lock()
 _local = {}
 _logger = logging.getLogger(__name__)
@@ -102,16 +105,20 @@ def _save(db, room, state, *, messages=None, touch=True, title=None):
         values["updated_at"] = now()
     if title is not None:
         values["title"] = title
-    saved = db.execute(update(ChatSession).where(
-        ChatSession.id == room.id, ChatSession.user_id == room.user_id, ChatSession.version == room.version,
-    ).values(**values), execution_options={"synchronize_session": False})
-    if saved.rowcount != 1:
+    try:
+        saved = db.execute(update(ChatSession).where(
+            ChatSession.id == room.id, ChatSession.user_id == room.user_id, ChatSession.version == room.version,
+        ).values(**values), execution_options={"synchronize_session": False})
+        if saved.rowcount != 1:
+            db.rollback()
+            return False
+        from backend.services.conversation_events import assistant_event
+
+        assistant_event(db, room, state)
+        db.commit()
+    except OperationalError:
         db.rollback()
         return False
-    from backend.services.conversation_events import assistant_event
-
-    assistant_event(db, room, state)
-    db.commit()
     db.refresh(room)
     return True
 
@@ -190,58 +197,108 @@ def clarify(db, room, identity, version, submitted, *, thai=False, api_scope=Non
 
 
 def submit(db, room, identity, request, *, digest=None, answers=None, api_scope=None):
-    state = require_primary(room)
     digest = digest or _digest({**request, "api_scope": api_scope} if api_scope else request)
-    if _prior(room, identity, digest):
-        wake(db, room)
-        return
-    expire(db, room)
-    state = require_primary(room)
-    if state.get("active"):
-        raise HTTPException(409, "Wait for the current reply before sending another message")
-    if len(request["text"].encode()) > 24576:
-        raise HTTPException(422, "The message is too long for Primary Assistant. Use an attachment or divide it into shorter messages.")
+    for attempt in range(16):
+        state = require_primary(room)
+        if _prior(room, identity, digest):
+            wake(db, room)
+            return
+        expire(db, room)
+        state = require_primary(room)
+        if state.get("active"):
+            raise HTTPException(409, "Wait for the current reply before sending another message")
+        if len(request["text"].encode()) > 24576:
+            raise HTTPException(422, "The message is too long for Primary Assistant. Use an attachment or divide it into shorter messages.")
 
-    source = None
-    if request["retry_of"]:
-        target = next((m for m in room.messages_json if m.get("id") == request["retry_of"]
-                       and m["role"] == "assistant" and m["status"] in ("failed", "cancelled")), None)
-        source = next((m for m in room.messages_json if target and m.get("id") == target.get("in_reply_to")), None)
-        tail = next((m for m in reversed(room.messages_json) if m["role"] == "user"), None)
-        if (not source or source != tail or source["text"] != request["text"]
-                or source["upload_ids"] != request["upload_ids"] or source.get("share") != request["share"]
-                or room.messages_json[-1].get("id") != request["retry_of"]):
-            raise HTTPException(409, "Retry must match the latest failed or cancelled reply")
-    _uploads(db, room, request["upload_ids"])
-    if api_scope:
-        from backend.services.conversation_access import admit
+        source = None
+        if request["retry_of"]:
+            target = next((m for m in room.messages_json if m.get("id") == request["retry_of"]
+                           and m["role"] == "assistant" and m["status"] in ("failed", "cancelled")), None)
+            source = next((m for m in room.messages_json if target and m.get("id") == target.get("in_reply_to")), None)
+            tail = next((m for m in reversed(room.messages_json) if m["role"] == "user"), None)
+            if (not source or source != tail or source["text"] != request["text"]
+                    or source["upload_ids"] != request["upload_ids"] or source.get("share") != request["share"]
+                    or room.messages_json[-1].get("id") != request["retry_of"]):
+                raise HTTPException(409, "Retry must match the latest failed or cancelled reply")
+        _uploads(db, room, request["upload_ids"])
+        if api_scope:
+            from backend.core.public_api import PublicAPIError
+            from backend.services.conversation_access import admit
 
-        admit(db, room.user_id, api_scope["token_id"])
-    messages = list(room.messages_json)
-    if source is None:
-        source = {"id": identity, "role": "user", "text": request["text"], "status": "completed",
-                  "upload_ids": request["upload_ids"], "share": request["share"], "run_id": None}
-        messages.append(source)
-    reply = {"id": str(uuid4()), "role": "assistant", "text": "", "status": "running", "run_id": None,
-             "request_id": identity, "request_digest": digest, "in_reply_to": source["id"]}
-    messages.append(reply)
-    configured = resolve(db)[0]
-    model = state.get("model_id")
-    active = {"id": reply["id"], "phase": "queued", "preview": "", "model_id": model, "sequence": 0,
-              "previous_state": state["state"],
-              "expires": (now() + timedelta(seconds=min(configured["run_seconds"], TURN_LIMIT_SECONDS))).isoformat()}
-    if api_scope:
-        active["api_scope"] = api_scope
-    new_state = {**state, "state": "EXECUTING", "active": active,
-                 "local_only": state.get("local_only", False) or bool(request["upload_ids"] and not request["share"]),
-                 "answers": {**state.get("answers", {}), **(answers or {})}}
-    title = request["text"].splitlines()[0][:100] if not room.messages_json else None
-    if not _save(db, room, new_state, messages=messages, title=title):
-        if _prior(db.get(ChatSession, room.id, populate_existing=True), identity, digest):
+            try:
+                admit(db, room.user_id, api_scope["token_id"])
+            except OperationalError:
+                db.rollback()
+                refreshed = db.get(ChatSession, room.id, populate_existing=True)
+                if refreshed is None:
+                    raise HTTPException(404, "Chat is not available") from None
+                room = refreshed
+                if attempt < 15:
+                    sleep(min(0.02 * (attempt + 1), 0.15) + uniform(0.0, 0.02))
+                    continue
+                raise
+            except PublicAPIError as error:
+                if error.status_code == 429 and error.code == "operation_limit":
+                    latest = db.get(ChatSession, room.id, populate_existing=True)
+                    if latest is not None and _prior(latest, identity, digest):
+                        db.refresh(room)
+                        wake(db, room)
+                        return
+                raise
+        messages = list(room.messages_json)
+        if source is None:
+            source = {"id": identity, "role": "user", "text": request["text"], "status": "completed",
+                      "upload_ids": request["upload_ids"], "share": request["share"], "run_id": None}
+            messages.append(source)
+        reply = {"id": str(uuid4()), "role": "assistant", "text": "", "status": "running", "run_id": None,
+                 "request_id": identity, "request_digest": digest, "in_reply_to": source["id"]}
+        messages.append(reply)
+        configured = resolve(db)[0]
+        model = state.get("model_id")
+        active = {"id": reply["id"], "phase": "queued", "preview": "", "model_id": model, "sequence": 0,
+                  "previous_state": state["state"],
+                  "expires": (now() + timedelta(seconds=min(configured["run_seconds"], TURN_LIMIT_SECONDS))).isoformat()}
+        if api_scope:
+            active["api_scope"] = api_scope
+        new_state = {**state, "state": "EXECUTING", "active": active,
+                     "local_only": state.get("local_only", False) or bool(request["upload_ids"] and not request["share"]),
+                     "answers": {**state.get("answers", {}), **(answers or {})}}
+        title = request["text"].splitlines()[0][:100] if not room.messages_json else None
+        try:
+            saved = db.execute(update(ChatSession).where(
+                ChatSession.id == room.id, ChatSession.user_id == room.user_id, ChatSession.version == room.version,
+            ).values(
+                assistant_json=new_state, messages_json=messages, version=room.version + 1,
+                updated_at=now(), **({"title": title} if title is not None else {}),
+            ), execution_options={"synchronize_session": False})
+            if saved.rowcount != 1:
+                db.rollback()
+                latest = db.get(ChatSession, room.id, populate_existing=True)
+                if latest is not None and _prior(latest, identity, digest):
+                    db.refresh(room)
+                    wake(db, room)
+                    return
+                raise HTTPException(409, "Conversation changed; reload and try again")
+            from backend.services.conversation_events import assistant_event
+
+            assistant_event(db, room, new_state)
+            db.commit()
             db.refresh(room)
-        else:
-            raise HTTPException(409, "Conversation changed; reload and try again")
-    wake(db, room)
+            wake(db, room)
+            return
+        except OperationalError:
+            db.rollback()
+            refreshed = db.get(ChatSession, room.id, populate_existing=True)
+            if refreshed is None:
+                raise HTTPException(404, "Chat is not available") from None
+            room = refreshed
+            if _prior(room, identity, digest):
+                wake(db, room)
+                return
+            if attempt < 15:
+                sleep(min(0.02 * (attempt + 1), 0.15) + uniform(0.0, 0.02))
+                continue
+            raise
 
 
 def _finish(db, room, identity, *, state, text="", code=None, extra=None, scopes=None, metrics=None):
@@ -311,13 +368,18 @@ def wake(db, room):
 
 
 def _turn_update(factory, room_id, owner, identity, action):
-    for _ in range(8):
-        with factory() as db:
-            room = db.get(ChatSession, room_id)
-            if not room or room.user_id != owner or ((room.assistant_json or {}).get("active") or {}).get("id") != identity:
-                return False
-            if action(db, room):
-                return True
+    for attempt in range(12):
+        try:
+            with factory() as db:
+                room = db.get(ChatSession, room_id)
+                if not room or room.user_id != owner or ((room.assistant_json or {}).get("active") or {}).get("id") != identity:
+                    return False
+                if action(db, room):
+                    return True
+        except OperationalError:
+            pass
+        if attempt < 11:
+            sleep(min(0.05 * (attempt + 1), 0.25) + uniform(0.0, 0.02))
     return False
 
 

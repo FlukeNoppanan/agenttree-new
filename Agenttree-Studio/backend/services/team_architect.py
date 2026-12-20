@@ -1072,8 +1072,24 @@ class TeamArchitect:
             ):
                 raise RunRequestError("ARCHITECT_CATALOG_CHANGED", "Model eligibility changed. Regenerate the proposal.",
                                       status_code=409)
+        from backend.services.architect_multistage_runner import NO_TOOL_GROUNDING, TOOL_BOUND_GROUNDING
+
+        proposal_by_agent = {agent.agent_id: agent for agent in proposal.agents}
+        reconciled_agents = []
+        for agent in proposal.draft.agents:
+            meta = proposal_by_agent.get(agent.id)
+            if (
+                agent.id not in agents_with_tools
+                and (meta is None or meta.tool_need is None)
+                and TOOL_BOUND_GROUNDING in agent.system_instruction
+            ):
+                agent = agent.model_copy(update={
+                    "system_instruction": agent.system_instruction.replace(TOOL_BOUND_GROUNDING, NO_TOOL_GROUNDING),
+                })
+            reconciled_agents.append(agent)
         draft = proposal.draft.model_copy(update={
             "name": request.name or proposal.draft.name,
+            "agents": reconciled_agents,
             "tool_assignments": [ToolAssignmentDraft(agent_config_id=agent_id, tool_connection_id=tool_id)
                                  for agent_id, tool_id in sorted(requested_tools)],
         })
@@ -1082,9 +1098,12 @@ class TeamArchitect:
             "requirements_hash": sha256(proposal.requirements.encode()).hexdigest(),
             **({"learning": proposal.learning.model_dump(mode="json")} if proposal.learning else {}),
             "agent_requirements": {
-                agent.agent_id: {"tools": agent.requires_tools, "streaming": agent.requires_streaming,
-                                 **({"tool_need": {"kind": agent.tool_need.kind, "operation": agent.tool_need.operation}}
-                                    if agent.tool_need else {})}
+                agent.agent_id: {
+                    "tools": bool(agent.tool_need is not None or agent.agent_id in agents_with_tools),
+                    "streaming": agent.requires_streaming,
+                    **({"tool_need": {"kind": agent.tool_need.kind, "operation": agent.tool_need.operation}}
+                       if agent.tool_need else {}),
+                }
                 for agent in proposal.agents
             },
         }

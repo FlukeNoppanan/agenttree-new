@@ -105,3 +105,26 @@ def test_review_context_can_use_qualified_larger_model_but_not_bypass_admin_ceil
                 assert result["decision"] == "revise" and any(event["event"]=="model_switch" for event in trace)
                 assert alternate_raw.requests[0].context==evidence
         assert not primary_raw.requests
+
+
+def test_local_queue_wait_does_not_open_model_circuit():
+    from agenttree.providers.exceptions import ProviderTimeoutError
+
+    time = [100]
+    registry = Circuits(clock=lambda: time[0])
+    candidate = Candidate(None, "local-model", "ollama-conn", frozenset({"primary_assistant"}))
+    config = SimpleNamespace(threshold=2, cooldown=120)
+
+    for stop_reason in ("queue_budget", "queue_full", "deadline"):
+        for _ in range(4):
+            err = ProviderTimeoutError(f"local {stop_reason}")
+            err.traffic_diagnostic = {"stop_reason": stop_reason}
+            registry.finish(candidate, err, config)
+            assert registry.health(candidate) == "closed"
+            assert registry.allow(candidate) is True
+
+    # Real remote provider failures must still open the circuit after threshold.
+    for _ in range(2):
+        registry.finish(candidate, ProviderUnavailableError("remote outage"), config)
+    assert registry.health(candidate) == "open"
+    assert registry.allow(candidate) is False

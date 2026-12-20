@@ -1,6 +1,8 @@
 """Configuration for the synchronous developer-facing framework."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,9 @@ class AgentTreeConfig:
 
     agent_turn_timeout: float | None = None
     decision_repairs: int = 1
+    capability_dependencies: Mapping[str, Sequence[str]] = field(
+        default_factory=lambda: MappingProxyType({}),
+    )
 
     def __post_init__(self) -> None:
         if type(self.decision_repairs) is not int or not 0 <= self.decision_repairs <= 3:
@@ -68,3 +73,9 @@ class AgentTreeConfig:
             raise ValueError("tool_timeout must be positive and finite")
         if isinstance(self.collaboration_timeout, bool) or not isinstance(self.collaboration_timeout, (int, float)) or not isfinite(self.collaboration_timeout) or self.collaboration_timeout <= 0:
             raise ValueError("collaboration_timeout must be positive and finite")
+        from agenttree.core.dependencies import normalize_capability_dependencies
+        object.__setattr__(
+            self,
+            "capability_dependencies",
+            normalize_capability_dependencies(self.capability_dependencies),
+        )

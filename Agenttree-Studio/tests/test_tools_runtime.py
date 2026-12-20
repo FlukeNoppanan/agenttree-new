@@ -24,6 +24,7 @@ from backend.services.secret_service import SecretService
 from backend.services.tool_service import ToolService
 from backend.services.tree_service import TreeService
 from backend.tools.factory import ToolAdapterFactory
+from tests.test_public_api import clients  # noqa: F401
 from tests.test_trees import connected_provider, valid_payload
 
 
@@ -357,3 +358,301 @@ def test_runtime_builder_registers_tools_preserves_bindings_and_enforces_authori
             tool_id=tool.id,
             arguments={"server_id": "srv", "detail": "full"},
         )
+
+
+def test_architect_without_registered_tools_never_invents_phantom_builtins(database) -> None:
+    from backend.services.architect_multistage_runner import _collect_real_tool_registry
+
+    assert _collect_real_tool_registry(database, {}) == []
+
+
+def test_architect_calculator_team_binds_invokes_and_records_durable_trace(clients, monkeypatch, tmp_path) -> None:
+    """Offline E2E: Architect -> Calculator binding -> Runtime invocation -> Trace & Public v2 durable events."""
+    from threading import Event
+    from agenttree.providers import BaseProvider, ProviderCapabilities, ProviderResponse
+    from backend.models.auth import User
+    from backend.models.provider import ProviderConnection, ProviderModel
+    from backend.models.run import TraceEvent
+    from backend.schemas.architect import ArchitectRequest
+    from backend.schemas.secret import SecretCreate
+    from backend.services import team_architect
+    from backend.services.architect_multistage_runner import NO_TOOL_GROUNDING, TOOL_BOUND_GROUNDING
+    from backend.services.core_runtime import shutdown_studio_runtime
+    from qualification_fixture import QUALIFIED_METADATA
+    from tests.test_team_architect import ScriptedArchitect, seed
+
+    admin, _, factory = clients
+    monkeypatch.setenv("AGENTTREE_STUDIO_RUNTIME_STORE", str(tmp_path / "core.sqlite"))
+    shutdown_studio_runtime()
+
+    with factory() as db:
+        models = seed(db)
+        cred = SecretService(db).create(SecretCreate(name="Calc Provider Key", value="offline-secret-key"))
+        conn = db.get(ProviderConnection, models.connection)
+        conn.provider_type = "openai"
+        conn.secret_id = cred.id
+        for mid in (models.architect, models.role):
+            m = db.get(ProviderModel, mid)
+            base_meta = json.loads(QUALIFIED_METADATA)
+            qual = dict(base_meta.get("agenttree_qualification") or {})
+            qual.update({"tool_calling": "passed", "streaming": "passed"})
+            m.metadata_json = json.dumps({
+                **base_meta,
+                "capabilities": {"tools": True, "streaming": True},
+                "agenttree_qualification": qual,
+            })
+        db.commit()
+
+        # Register a real builtin calculator with a custom name (matching must work via builtin_kind='calculator')
+        tool_svc = ToolService(db)
+        calc = tool_svc.create(ToolCreate.model_validate({
+            "name": "Arithmetic Engine",
+            "tool_type": "builtin",
+            "description": "Deterministic arithmetic evaluation.",
+            "configuration": {"builtin_kind": "calculator"},
+        }))
+        tested = tool_svc.test(calc.id)
+        assert tested.tool.status.value == "connected"
+        calc_id = calc.id
+
+    blueprint = {
+        "name": "Invoice Verification Team",
+        "description": "Verify arithmetic invoices using real tools.",
+        "objectives": ["Compute and verify invoice arithmetic accurately"],
+        "assumptions": ["Arithmetic expressions are provided in the user prompt"],
+        "clarifications": [],
+        "agents": [
+            {
+                "key": "root",
+                "role": "root",
+                "parent": None,
+                "name": "Audit Lead",
+                "description": "Coordinate verification and sign off",
+                "responsibilities": ["Coordinate team and deliver verified final report"],
+                "task_summary": "Deliver verified calculation summary",
+            },
+            {
+                "key": "mgr",
+                "role": "manager",
+                "parent": "root",
+                "name": "Verification Manager",
+                "description": "Delegate arithmetic verification and inspect evidence",
+                "responsibilities": ["Decompose verification tasks and review specialist calculations"],
+                "task_summary": "Manage arithmetic verification",
+            },
+            {
+                "key": "spec_calc",
+                "role": "specialist",
+                "parent": "mgr",
+                "name": "Arithmetic Specialist",
+                "description": "Calculate invoice totals and verify formulas",
+                "responsibilities": ["Calculate exact arithmetic expressions and formulas"],
+                "task_summary": "Calculate arithmetic expressions",
+            },
+        ],
+        "execution": {"max_manager_revisions": 1, "max_final_revisions": 1, "constraints": ["Exact math"]},
+    }
+
+    def _contract(key: str, cap: str) -> dict:
+        # Stage 2 intentionally omits tools & tool_need to verify Stage 3 -> Stage 6 merging!
+        return {
+            "key": key,
+            "instructions": f"Carry out {key} duties rigorously.",
+            "review": f"Check {key} outputs for completeness.",
+            "capabilities": [cap],
+            "input_contract": {"task": "string"},
+            "output_contract": {"result": "string"},
+            "model_requirement": "Qualified for role",
+            "model_ref": None,
+            "tool_need": None,
+            "streaming_excerpt": None,
+            "tools": [],
+        }
+
+    def _architect_provider(*_args):
+        caps = {"root": "coordination", "mgr": "math", "spec_calc": "arithmetic"}
+
+        def _respond(req):
+            prompt = json.loads(req.prompt)["input"]
+            if "agents_to_define" not in prompt:
+                return blueprint
+            keys = [a["key"] for a in prompt["agents_to_define"]]
+            return {"agents": [_contract(k, caps[k]) for k in keys]}
+
+        return ScriptedArchitect([_respond] * 8, native=True)
+
+    monkeypatch.setattr(team_architect, "create_generation_provider", _architect_provider)
+
+    with factory() as db:
+        user = db.scalar(select(User).where(User.is_admin.is_(True)))
+        signed = team_architect.TeamArchitect(db, user).generate_multistage(
+            ArchitectRequest(
+                requirements="Design a 3-agent team where the Specialist calculates invoice formulas accurately.",
+                architect_model_id=models.architect,
+            ),
+            Event(),
+        )
+
+    spec_proposal = next(a for a in signed.proposal.agents if any(
+        d.id == a.agent_id and d.name == "Arithmetic Specialist" for d in signed.proposal.draft.agents
+    ))
+    assert [t.tool_id for t in spec_proposal.tools] == [calc_id]
+    assert spec_proposal.tools[0].name == "Arithmetic Engine"
+    assert spec_proposal.tools[0].can_bind is True
+    spec_draft = next(d for d in signed.proposal.draft.agents if d.id == spec_proposal.agent_id)
+    assert TOOL_BOUND_GROUNDING in spec_draft.system_instruction
+
+    # Saving WITHOUT approving the tool must reconcile instructions so blueprint matches runtime (no bound tools).
+    unbound_res = admin.post("/api/architect/drafts", json={**signed.model_dump(mode="json"), "approved_tools": []})
+    assert unbound_res.status_code == 201, unbound_res.text
+    unbound_tree = unbound_res.json()
+    assert unbound_tree["version"]["tool_assignments"] == []
+    unbound_spec = next(a for a in unbound_tree["version"]["agents"] if a["name"] == "Arithmetic Specialist")
+    assert NO_TOOL_GROUNDING in unbound_spec["system_instruction"]
+    assert TOOL_BOUND_GROUNDING not in unbound_spec["system_instruction"]
+
+    # Generate a fresh proposal and save WITH the calculator tool approved, then approve the draft.
+    with factory() as db:
+        user = db.scalar(select(User).where(User.is_admin.is_(True)))
+        signed_bound = team_architect.TeamArchitect(db, user).generate_multistage(
+            ArchitectRequest(
+                requirements="Design a 3-agent team where the Specialist calculates invoice formulas accurately.",
+                architect_model_id=models.architect,
+            ),
+            Event(),
+        )
+    bound_spec_proposal = next(a for a in signed_bound.proposal.agents if any(
+        d.id == a.agent_id and d.name == "Arithmetic Specialist" for d in signed_bound.proposal.draft.agents
+    ))
+    saved_res = admin.post(
+        "/api/architect/drafts",
+        json={
+            **signed_bound.model_dump(mode="json"),
+            "approved_tools": [{"agent_id": bound_spec_proposal.agent_id, "tool_id": calc_id}],
+        },
+    )
+    assert saved_res.status_code == 201, saved_res.text
+    tree = saved_res.json()
+    assert [(a["agent_config_id"], a["tool_connection_id"]) for a in tree["version"]["tool_assignments"]] == [
+        (bound_spec_proposal.agent_id, calc_id)
+    ]
+    approve_res = admin.post(
+        f"/api/architect/drafts/{tree['id']}/approve",
+        json={
+            "expected_version_id": tree["current_version_id"],
+            "expected_updated_at": tree["updated_at"],
+            "reviewed": True,
+        },
+    )
+    assert approve_res.status_code == 200 and approve_res.json()["valid"] is True, approve_res.text
+
+    # Verify RuntimeBuilder genuinely binds the calculator ONLY to the Specialist.
+    class _OfflineCalculatorProvider(BaseProvider):
+        def __init__(self, config: ProviderConfig) -> None:
+            super().__init__(config)
+            self.seen_tool_names: list[str] = []
+
+        @property
+        def capabilities(self):
+            return ProviderCapabilities(tool_calling=True, structured_output=True)
+
+        def generate(self, request):
+            strategy = request.metadata.get("strategy")
+            decisions = {
+                "root_planning": {"delegate": True},
+                "triage": {"objective": "Calculate 31 * 17 + 29", "required_capabilities": ["math"]},
+                "decomposition": {"subtasks": [{"objective": "Calculate 31 * 17 + 29 using calculator", "required_capabilities": ["arithmetic"]}]},
+                "manager_review": {"decision": "pass", "feedback": "Calculator returned 556."},
+                "final_review": {"decision": "pass", "feedback": "Verified answer 556 from tool evidence."},
+            }
+            if strategy in decisions:
+                return ProviderResponse(json.dumps(decisions[strategy]), self.name, model=self.config.model)
+            if request.tools and not request.tool_history:
+                wire_name = request.tools[0]["name"]
+                self.seen_tool_names.append(wire_name)
+                return ProviderResponse(
+                    "",
+                    self.name,
+                    model=self.config.model,
+                    tool_calls=(
+                        {
+                            "id": "call-calc-1",
+                            "function": {"name": wire_name, "arguments": json.dumps({"expression": "31 * 17 + 29"})},
+                        },
+                    ),
+                )
+            if request.tool_history:
+                return ProviderResponse("Verified calculator output: 556", self.name, model=self.config.model)
+            return ProviderResponse("Final verified result from calculator tool: 556", self.name, model=self.config.model)
+
+    created_providers: list[_OfflineCalculatorProvider] = []
+
+    def _make_runtime_provider(connection, model, credential, provider_name):
+        p = _OfflineCalculatorProvider(ProviderConfig(provider_name, model=model))
+        created_providers.append(p)
+        return p
+
+    with factory() as db:
+        bundle = RuntimeBuilder(db, provider_factory=_make_runtime_provider).build(tree["id"])
+        try:
+            assert [t.id for t in bundle.runtime.tools] == [calc_id]
+            assert bundle.tool_bindings.tool_ids_for(bound_spec_proposal.agent_id) == (calc_id,)
+            for aid, agent_obj in bundle.agents_by_id.items():
+                if aid != bound_spec_proposal.agent_id:
+                    assert bundle.tool_bindings.tool_ids_for(aid) == ()
+        finally:
+            bundle.close()
+
+    # Run the saved team end-to-end and verify tool invocations appear in BOTH DB trace AND Public API v2 events!
+    monkeypatch.setattr("backend.services.runtime_builder.create_generation_provider", _make_runtime_provider)
+    run_res = admin.post(
+        f"/api/trees/{tree['id']}/test-run",
+        json={
+            "input": {"input": "The Specialist must use its assigned calculator tool for 31 * 17 + 29."},
+            "execution_mode": "deep",
+        },
+    )
+    assert run_res.status_code == 200, run_res.text
+    run_body = run_res.json()
+    assert run_body["status"] == "completed", run_body.get("error_message")
+    assert "556" in str(run_body["output"])
+    assert any(p.seen_tool_names for p in created_providers)
+
+    with factory() as db:
+        rows = list(db.scalars(select(TraceEvent).where(
+            TraceEvent.run_id == run_body["id"],
+        ).order_by(TraceEvent.sequence)))
+        tool_rows = [r for r in rows if ".tool." in r.event_type]
+        assert [r.event_type for r in tool_rows] == [
+            "specialist.tool.requested",
+            "specialist.tool.authorized",
+            "specialist.tool.started",
+            "specialist.tool.completed",
+        ]
+        # Every tool event must have a durable core_sequence so Public API v2 & SSE expose it (and no duplicates!)
+        assert all(r.core_sequence is not None for r in tool_rows)
+        completed_payload = tool_rows[-1].payload_json
+        assert completed_payload["metadata"]["output_preview"] == {"expression": "31 * 17 + 29", "result": 556}
+
+    # Verify Public API v2 /api/v2/runs/{run_id}/events exposes the tool invocation records.
+    token_res = admin.post("/api/auth/tokens", json={"name": "calc-e2e-check", "conversation_scopes": []})
+    assert token_res.status_code == 201, token_res.text
+    token = token_res.json()["token"]
+    events_res = admin.get(
+        f"/api/v2/runs/{run_body['id']}/events",
+        params={"after": 0, "limit": 500},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert events_res.status_code == 200, events_res.text
+    v2_tool_events = [e for e in events_res.json()["events"] if ".tool." in e["type"]]
+    assert [e["type"] for e in v2_tool_events] == [
+        "specialist.tool.requested",
+        "specialist.tool.authorized",
+        "specialist.tool.started",
+        "specialist.tool.completed",
+    ]
+    assert v2_tool_events[-1]["payload"]["metadata"]["output_preview"] == {
+        "expression": "31 * 17 + 29",
+        "result": 556,
+    }
+    shutdown_studio_runtime()

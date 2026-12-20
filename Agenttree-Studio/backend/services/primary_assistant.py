@@ -34,7 +34,7 @@ from backend.services.runtime_policy import provider_policy, use_policy
 from backend.services.secret_service import SecretService
 
 _MAX_REPLY = 48_000
-_CALLS = ExternalCallPool(8)
+_CALLS = ExternalCallPool(16)
 _ROUTE_SCHEMA = RoutingDecision.model_json_schema()
 _ROUTE_SYSTEM = """Classify the current_message as Primary Assistant. Previous conversation is
 context. Classify this message independently of how earlier turns were handled. Return one JSON

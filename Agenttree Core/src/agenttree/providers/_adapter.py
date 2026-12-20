@@ -3,6 +3,7 @@
 from copy import deepcopy
 from importlib import import_module
 import json
+import logging
 import math
 from typing import Any
 
@@ -11,6 +12,8 @@ from agenttree.providers.exceptions import (
 )
 from agenttree.providers.models import ProviderConfig, ProviderRequest, ProviderResponse, ProviderUsage
 from agenttree.providers.token_budget import TRUNCATED
+
+logger = logging.getLogger(__name__)
 
 
 def validate_options(model: str | None, temperature: float | None, tokens: int | None) -> None:
@@ -70,8 +73,14 @@ def create_client(module: str, constructor: str, extra: str, **kwargs: Any) -> A
         ) from error
     try:
         return getattr(sdk, constructor)(**kwargs)
-    except Exception:
-        pass
+    except Exception as error:
+        logger.warning(
+            "Could not initialize %s SDK client via %s.%s (%s)",
+            extra,
+            module,
+            constructor,
+            type(error).__name__,
+        )
     raise ProviderConfigurationError(f"Could not initialize {extra} client")
 
 

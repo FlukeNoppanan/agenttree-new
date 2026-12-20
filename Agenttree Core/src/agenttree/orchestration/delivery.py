@@ -44,6 +44,7 @@ def finalize_delivery(context, current):
     pending_managers = {item.manager_id for item in current.manager_results}
     time_budget = context._time_budget
     feedback = ""
+    last_candidate = None
     completed_revision = None
     approved_output = partial = None
     approved_operation = None
@@ -110,6 +111,7 @@ def finalize_delivery(context, current):
             metadata={"candidate_selection": {"selected_round": completed_revision, "stop_reason": stop},
                       "root_artifact_operation": approved_operation,
                       "reviewed_delivery_route": True, "revision_feedback": feedback,
+                      **({"previous_candidate": last_candidate} if last_candidate is not None else {}),
                       "required_manager_ids": tuple(sorted(required_managers)),
                       **({"partial_delivery": {"limitations": partial[1], "stop_reason": stop}}
                          if is_partial else {})},
@@ -193,7 +195,8 @@ def finalize_delivery(context, current):
         if findings:
             emit("delivery.deterministic_validation_failed", revision=index, findings=findings)
             metadata = {**review.metadata, "partial_delivery_allowed": False, "deliverable_usable": False}
-            decision = review.decision
+            original_decision = review.decision
+            decision = original_decision
             if decision is ReviewDecision.PASS and not missing_required:
                 decision = ReviewDecision.REVISE
                 metadata["revision_scope"] = "root_synthesis"
@@ -211,9 +214,19 @@ def finalize_delivery(context, current):
                                     if missing_tools.intersection(session.bindings.tool_ids_for(group.manager_id))]
                         if managers:
                             metadata.update(revision_scope="manager_synthesis", target_manager_ids=managers)
-            review = replace(review, decision=decision, metadata=metadata,
-                             feedback=" ".join([review.feedback, *findings]).strip())
+            # When an LLM reviewer praised an invalid candidate as PASS, discard
+            # the contradictory approval text so Root synthesis and subsequent
+            # reviews receive only the exact deterministic remediation required.
+            if original_decision is ReviewDecision.PASS:
+                remediation = (
+                    "Deterministic validation rejected the previous candidate. "
+                    "Fix every issue strictly: " + " ".join(findings)
+                )
+            else:
+                remediation = " ".join([review.feedback, *findings]).strip()
+            review = replace(review, decision=decision, metadata=metadata, feedback=remediation)
         reviews.append(review)
+        last_candidate = candidate
         status_conflict = claims_runtime_failure(candidate)
         if status_conflict:
             stop = "runtime_status_conflict"

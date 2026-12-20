@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import logging
 from types import SimpleNamespace
 
 from agenttree import AgentTree, ManagerAgent, RootAgent, SpecialistAgent
@@ -42,7 +43,8 @@ from backend.services.secret_service import SecretService
 from backend.services.tree_contracts import invalid_manager_peers
 from backend.schemas.tool_loop import ToolLoopSettings
 from backend.tools.factory import BuiltTools, ToolAdapterFactory
-from backend.services.runtime_policy import model_policy, resolve as resolve_policy, use_policy
+
+logger = logging.getLogger(__name__)
 from backend.providers.generation import provider_supports_tool_calling
 
 
@@ -78,8 +80,12 @@ class RuntimeBundle:
         for client in self.mcp_clients:
             try:
                 client.close()
-            except Exception:
-                pass
+            except Exception as error:
+                logger.warning(
+                    "Failed to close MCP client %s during runtime bundle cleanup (%s)",
+                    type(client).__name__,
+                    type(error).__name__,
+                )
 
 
 class _ManagerDecomposer(BaseTaskDecomposer):
@@ -449,8 +455,12 @@ class RuntimeBuilder:
             for client in mcp_clients:
                 try:
                     client.close()
-                except Exception:
-                    pass
+                except Exception as close_error:
+                    logger.warning(
+                        "Failed to close MCP client %s during tool-binding rollback (%s)",
+                        type(client).__name__,
+                        type(close_error).__name__,
+                    )
             if isinstance(error, RunRequestError):
                 raise
             raise RunRequestError(

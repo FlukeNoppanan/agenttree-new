@@ -54,3 +54,5 @@ class ExecutionEventType(str, Enum):
     TOOL_EXECUTION_STARTED = "orchestration.tool_execution_started"
     TOOL_EXECUTION_COMPLETED = "orchestration.tool_execution_completed"
     TOOL_EXECUTION_FAILED = "orchestration.tool_execution_failed"
+    CAPABILITY_DEPENDENCY_INJECTED = "subtask.capability_dependency.injected"
+    CAPABILITY_DEPENDENCY_VIOLATED = "subtask.capability_dependency.violated"

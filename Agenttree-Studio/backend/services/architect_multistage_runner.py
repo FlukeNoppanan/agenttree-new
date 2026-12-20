@@ -175,21 +175,45 @@ def _build_stage2_schema(batch_size: int) -> dict[str, Any]:
     return raw
 
 
+TOOL_BOUND_GROUNDING = (
+    "\nOnly report external work as performed when an assigned Tool returned evidence it succeeded."
+)
+NO_TOOL_GROUNDING = (
+    "\nExecution mode: No external tools or code runners are bound; complete your full deliverable and "
+    "verification analytically using explicit Markdown tables and mathematical checks without requiring "
+    "external script execution."
+)
+
+
 def _collect_real_tool_registry(db: Session, catalog_tools: dict[str, Any]) -> list[ToolRegistryEntry]:
-    """Collect ONLY real tools from Studio ToolConnection DB rows + built-in reference tools."""
+    """Collect ONLY real persisted ToolConnection DB rows (never invent unbound phantom tools)."""
+    from backend.models.secret import Secret
+
     entries: list[ToolRegistryEntry] = []
-    seen_ids: set[str] = set()
     for conn in db.scalars(select(ToolConnection)).all():
         caps: list[str] = []
+        input_schema: dict[str, Any] = {}
+        config = conn.config_json if isinstance(conn.config_json, dict) else {}
         if isinstance(conn.discovered_tools_json, list):
             for item in conn.discovered_tools_json:
                 if isinstance(item, dict) and item.get("name"):
                     caps.append(str(item["name"]))
+        if conn.tool_type == "builtin":
+            builtin_kind = str(config.get("builtin_kind") or "").strip()
+            if builtin_kind:
+                if builtin_kind not in caps:
+                    caps.append(builtin_kind)
+                spec = BUILTIN_SPECS.get(builtin_kind)
+                if spec and isinstance(spec.get("input_schema"), dict):
+                    input_schema = dict(spec["input_schema"])
+        elif isinstance(config.get("input_schema"), dict):
+            input_schema = dict(config["input_schema"])
         if "knowledge graph" in (conn.name or "").lower():
             for hint in ("knowledge_graph", "read_graph", "search_nodes"):
                 if hint not in caps:
                     caps.append(hint)
         tool_type = conn.tool_type if conn.tool_type in ("http_api", "mcp", "artifact", "builtin") else "mcp"
+        has_credentials = (not conn.secret_id) or (db.get(Secret, conn.secret_id) is not None)
         entries.append(
             ToolRegistryEntry(
                 id=conn.id,
@@ -197,32 +221,14 @@ def _collect_real_tool_registry(db: Session, catalog_tools: dict[str, Any]) -> l
                 tool_type=tool_type,
                 description=conn.description or conn.name,
                 capabilities=caps,
+                input_schema=input_schema,
                 enabled=bool(conn.enabled),
                 connected=(conn.status == "connected"),
                 requires_credentials=bool(conn.secret_id),
-                has_credentials=True,
+                has_credentials=has_credentials,
                 authorized=(conn.id in catalog_tools),
             )
         )
-        seen_ids.add(conn.id)
-
-    for bname, spec in BUILTIN_SPECS.items():
-        bid = f"builtin:{bname}"
-        if bid not in seen_ids:
-            entries.append(
-                ToolRegistryEntry(
-                    id=bid,
-                    name=bname,
-                    tool_type="builtin",
-                    description=spec["description"],
-                    capabilities=[bname],
-                    enabled=True,
-                    connected=True,
-                    requires_credentials=False,
-                    has_credentials=True,
-                    authorized=True,
-                )
-            )
     return entries
 
 
@@ -1960,14 +1966,41 @@ def run_multistage_generation(
             needs_tool, needs_streaming = agent.tool_need is not None, agent.streaming_excerpt is not None
             model = chosen_models[agent.key]
             assigned = assignments[agent.key]
+            can_bind_tools = model is not None and model.tools == "supported"
+            merged_tools: list[ToolSuggestion] = []
+            seen_tool_ids: set[str] = set()
+            for item in agent.tools:
+                if item.tool_id in tools_map and item.tool_id not in seen_tool_ids:
+                    seen_tool_ids.add(item.tool_id)
+                    merged_tools.append(
+                        ToolSuggestion(
+                            **item.model_dump(),
+                            name=tools_map[item.tool_id].name,
+                            can_bind=can_bind_tools,
+                        )
+                    )
+            for item in assigned.tools_assigned:
+                tool_id = str(item.get("id") or "")
+                if tool_id in tools_map and tool_id not in seen_tool_ids:
+                    seen_tool_ids.add(tool_id)
+                    merged_tools.append(
+                        ToolSuggestion(
+                            tool_id=tool_id,
+                            reason=str(item.get("reason") or f"Assigned {tools_map[tool_id].name} for {agent.name}.")[:400],
+                            name=tools_map[tool_id].name,
+                            can_bind=can_bind_tools,
+                        )
+                    )
+            has_bindable_tool = any(t.can_bind for t in merged_tools)
+            requires_tools = needs_tool or bool(merged_tools)
             skill_block = ""
             if assigned.skills_assigned:
                 skill_names = ", ".join(s["name"] for s in assigned.skills_assigned)
                 skill_block = f"\nAssigned Skills: {skill_names}"
             tool_grounding = (
-                "\nOnly report external work as performed when an assigned Tool returned evidence it succeeded."
-                if assigned.tools_assigned or needs_tool
-                else "\nExecution mode: No external tools or code runners are bound; complete your full deliverable and verification analytically using explicit Markdown tables and mathematical checks without requiring external script execution."
+                TOOL_BOUND_GROUNDING
+                if has_bindable_tool or needs_tool
+                else NO_TOOL_GROUNDING
             )
             agent_settings: dict[str, Any] = {}
             if agent.role == AgentType.ROOT:
@@ -2017,17 +2050,10 @@ def run_multistage_generation(
                     review=agent.review,
                     model_requirement=agent.model_requirement,
                     model=model,
-                    requires_tools=needs_tool,
+                    requires_tools=requires_tools,
                     requires_streaming=needs_streaming,
                     tool_need=agent.tool_need,
-                    tools=[
-                        ToolSuggestion(
-                            **item.model_dump(),
-                            name=tools_map[item.tool_id].name,
-                            can_bind=model is not None and model.tools == "supported",
-                        )
-                        for item in agent.tools
-                    ],
+                    tools=merged_tools,
                 )
             )
             if model is None:
@@ -2039,7 +2065,7 @@ def run_multistage_generation(
                         message=f"Select a model with evidence for {agent.name}'s role and required features.",
                     )
                 )
-            elif not matches_model(model, agent.role, tools=needs_tool, streaming=needs_streaming):
+            elif not matches_model(model, agent.role, tools=needs_tool or has_bindable_tool, streaming=needs_streaming):
                 issues.append(
                     ValidationIssue(
                         step="architect",

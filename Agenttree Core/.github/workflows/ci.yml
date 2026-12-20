@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: core-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-audit:
+    name: Offline Tests & Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install package with dev and langgraph extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,langgraph]"
+
+      - name: Run offline pytest suite
+        run: python -m pytest -q
+
+      - name: Run pip-audit
+        run: |
+          python -m pip install pip-audit
+          pip-audit --progress-spinner off

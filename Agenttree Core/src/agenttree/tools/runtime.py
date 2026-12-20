@@ -245,8 +245,10 @@ class ToolSession:
     """Per-run authorization, budgets, metrics, and safe trace events."""
 
     def __init__(self, registry: ToolRegistry, bindings: ToolBindingRegistry,
-                 agents: tuple[BaseAgent, ...], config: AgentTreeConfig, execution_id: str) -> None:
+                 agents: tuple[BaseAgent, ...], config: AgentTreeConfig, execution_id: str,
+                 *, execution_store: Any = None) -> None:
         self.registry, self.bindings, self.config, self.execution_id = registry, bindings, config, execution_id
+        self.execution_store = execution_store
         self.agents = {agent.id: agent for agent in agents}
         self.events: list[ExecutionEvent] = []
         self.calls: Counter[str] = Counter()
@@ -255,6 +257,11 @@ class ToolSession:
         self._loop_deadlines: dict[str, float] = {}
         self._provider_name_to_tool_id: dict[str, str] = {}
         self.required_tool_ids: set[str] = set()
+
+    def _record_event(self, event: ExecutionEvent) -> None:
+        self.events.append(event)
+        if self.execution_store is not None:
+            self.execution_store.append_event(self.execution_id, event)
 
     def register_task_requirements(self, task) -> None:
         """Recognize explicit requests for named registered tools; never infer permission."""
@@ -267,7 +274,8 @@ class ToolSession:
                 if not isinstance(alias, str) or not alias:
                     continue
                 name = re.escape(alias)
-                if re.search(rf"\b(?:must|required to)\s+(?:use|invoke|call)\s+(?:(?:its|the|your|assigned|registered)\s+)*[\"'`]?{name}(?![\w-])", request, re.I):
+                if (re.search(rf"\b(?:must|required to|needs? to|please)\s+(?:use|invoke|call)\s+(?:(?:its|the|your|assigned|registered)\s+)*[\"'`]?{name}(?![\w-])", request, re.I)
+                        or re.search(rf"(?:ต้องใช้|ให้ใช้)\s*(?:เครื่องมือ\s*)?[\"'`]?{name}(?![\w-])", request, re.I)):
                     self.required_tool_ids.add(tool.id)
 
     def missing_required_tools(self) -> set[str]:
@@ -315,7 +323,7 @@ class ToolSession:
             metadata["output_preview"] = _preview_value(output)
         if error is not None:
             metadata["error"] = str(_safe_value(str(error)))[:240]
-        self.events.append(ExecutionEvent(
+        self._record_event(ExecutionEvent(
             task_id=self.execution_id, actor_id=call.agent_id,
             event_type=f"{call.agent_role}.tool.{status}",
             metadata=metadata,
@@ -600,7 +608,7 @@ class ToolSession:
                         and required & self.missing_required_tools()):
                     from agenttree.core.usage import record_usage
                     record_usage(strategy, response)
-                    self.events.append(ExecutionEvent(task_id=self.execution_id, actor_id=agent_id,
+                    self._record_event(ExecutionEvent(task_id=self.execution_id, actor_id=agent_id,
                         event_type="tool.required_evidence_missing",
                         metadata={"tool_ids": sorted(required & self.missing_required_tools())}))
                     if not attempted_missing_retry and round_number < rounds:
@@ -614,7 +622,7 @@ class ToolSession:
             record_usage(strategy, response)
             if len(response.tool_calls) > calls_limit:
                 self.metrics["failed"] += 1
-                self.events.append(ExecutionEvent(
+                self._record_event(ExecutionEvent(
                     task_id=self.execution_id, actor_id=agent_id,
                     event_type="tool.budget_exhausted",
                     metadata={"execution_id": self.execution_id, "agent_id": agent_id},

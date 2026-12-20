@@ -301,7 +301,7 @@ def test_knowledge_gate_is_blocked_and_research_milestones_are_safe(lifecycle, m
 
 def test_admission_cap_and_scoped_key_cannot_call_legacy(assistant):
     from backend.models.chat import ChatSession
-    from backend.services import conversations
+    from backend.services import conversation_access, conversations
 
     admin, client, factory, _, _, models = assistant
     key, auth = issue(admin)
@@ -311,7 +311,7 @@ def test_admission_cap_and_scoped_key_cannot_call_legacy(assistant):
         owner = db.get(ApiToken, key).user_id
         db.add_all([
             ChatSession(user_id=owner, assistant_json={**conversations.NEW, "active": {"api_scope": {"token_id": key}}})
-            for _ in range(4)
+            for _ in range(conversation_access.MAX_ACTIVE_PER_KEY)
         ])
         db.commit()
     result = client.post(room + "/messages", json={"request_id": str(uuid4()), "text": "Hello"}, headers=auth)
@@ -351,3 +351,163 @@ def test_final_review_events_wait_for_out_of_order_start(clients):
     page = client.get(room + "/events", headers=auth).json()
     assert [row["kind"] for row in page["items"]] == ["final_review.started", "final_review.passed"]
     assert client.get(room + "/events", headers=auth, params={"after": page["cursor"]}).json()["items"] == []
+
+
+@pytest.mark.parametrize("concurrency", [5, 10])
+def test_v3_concurrent_distinct_conversations_5x_and_10x(assistant, concurrency):
+    """Offline concurrency regression: 5/5 and 10/10 distinct v3 conversations complete cleanly."""
+    from concurrent.futures import ThreadPoolExecutor
+    import re
+    from threading import Barrier
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    admin, _, _, _, scripts, models = assistant
+    _, auth = issue(admin)
+
+    def _route(_payload):
+        sleep(0.02)
+        return DIRECT
+
+    def _reply(payload):
+        sleep(0.03)
+        match = re.search(r"Calculate\s+(\d+)\s*\+\s*(\d+)", payload["current_message"])
+        assert match, payload["current_message"]
+        return str(int(match.group(1)) + int(match.group(2)))
+
+    scripts["a-primary"] = {"assistant_route": _route, "assistant_reply": _reply}
+    barrier = Barrier(concurrency)
+
+    def _worker(index: int) -> dict:
+        expected = 200 + concurrency * 10 + index
+        prompt = f"Calculate {expected - 3} + 3. Answer using only the decimal integer."
+        worker_client = TestClient(app)
+        try:
+            barrier.wait(timeout=10)
+            create_res = worker_client.post(
+                API + "/conversations",
+                json={"request_id": str(uuid4()), "assistant_model_id": models["a-primary"]},
+                headers=auth,
+            )
+            assert create_res.status_code == 201, f"[{index}] create failed: {create_res.status_code} {create_res.text}"
+            room_path = f"{API}/conversations/{create_res.json()['id']}"
+            msg_payload = {"request_id": str(uuid4()), "text": prompt}
+            first_res = worker_client.post(room_path + "/messages", json=msg_payload, headers=auth)
+            assert first_res.status_code == 202, f"[{index}] send failed: {first_res.status_code} {first_res.text}"
+            dup_res = worker_client.post(room_path + "/messages", json=msg_payload, headers=auth)
+            assert dup_res.status_code == 202, f"[{index}] duplicate send failed: {dup_res.status_code} {dup_res.text}"
+            done = await_state(worker_client, room_path, auth, {"DIRECT_CHAT", "FAILED"})
+            assert done["state"] == "DIRECT_CHAT", f"[{index}] unexpected state: {done}"
+            final_res = worker_client.get(room_path + "/final", headers=auth)
+            assert final_res.status_code == 200, final_res.text
+            msgs = worker_client.get(room_path + "/messages", headers=auth).json()["items"]
+            return {
+                "index": index,
+                "expected": str(expected),
+                "answer": final_res.json()["message"]["text"].strip(),
+                "users": sum(1 for m in msgs if m["role"] == "user"),
+                "assistants": sum(1 for m in msgs if m["role"] == "assistant"),
+            }
+        finally:
+            worker_client.close()
+
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        results = list(pool.map(_worker, range(concurrency)))
+
+    assert len(results) == concurrency
+    for row in results:
+        assert row["answer"] == row["expected"], row
+        assert row["users"] == 1 and row["assistants"] == 1, row
+
+
+def test_v3_concurrent_same_conversation_idempotency_and_conflict_isolation(assistant):
+    """Offline concurrency regression: 10x burst on the SAME conversation (same request_id vs distinct request_ids)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    admin, client, _, _, scripts, models = assistant
+    _, auth = issue(admin)
+
+    def _slow_route(_payload):
+        sleep(0.05)
+        return DIRECT
+
+    def _slow_reply(payload):
+        sleep(0.05)
+        return f"Echo: {payload['current_message']}"
+
+    scripts["a-primary"] = {"assistant_route": _slow_route, "assistant_reply": _slow_reply}
+
+    # Case A: 10 concurrent identical retries (same request_id) on the same conversation -> all 202, 1 turn total
+    room_a = create(client, auth, models["a-primary"])
+    shared_request_id = str(uuid4())
+    barrier_a = Barrier(10)
+
+    def _send_idempotent(_index: int):
+        worker_client = TestClient(app)
+        try:
+            barrier_a.wait(timeout=10)
+            res = worker_client.post(
+                room_a + "/messages",
+                json={"request_id": shared_request_id, "text": "Idempotent concurrent message"},
+                headers=auth,
+            )
+            return res.status_code, (res.json().get("active_turn") or {}).get("id")
+        finally:
+            worker_client.close()
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        outcomes_a = list(pool.map(_send_idempotent, range(10)))
+
+    assert all(code == 202 for code, _ in outcomes_a), outcomes_a
+    turn_ids = {tid for _, tid in outcomes_a if tid}
+    assert len(turn_ids) == 1, outcomes_a
+    done_a = await_state(client, room_a, auth, {"DIRECT_CHAT", "FAILED"})
+    assert done_a["state"] == "DIRECT_CHAT", done_a
+    msgs_a = client.get(room_a + "/messages", headers=auth).json()["items"]
+    assert len(msgs_a) == 2
+    assert [m["role"] for m in msgs_a] == ["user", "assistant"]
+
+    # Case B: 10 concurrent DISTINCT messages on the same conversation -> exactly 1 accepted (202), 9 conflict (409)
+    room_b = create(client, auth, models["a-primary"])
+    barrier_b = Barrier(10)
+
+    def _send_distinct(index: int):
+        worker_client = TestClient(app)
+        try:
+            barrier_b.wait(timeout=10)
+            res = worker_client.post(
+                room_b + "/messages",
+                json={"request_id": str(uuid4()), "text": f"Competing message {index}"},
+                headers=auth,
+            )
+            return res.status_code
+        finally:
+            worker_client.close()
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        codes_b = list(pool.map(_send_distinct, range(10)))
+
+    assert codes_b.count(202) == 1, codes_b
+    assert codes_b.count(409) == 9, codes_b
+    done_b = await_state(client, room_b, auth, {"DIRECT_CHAT", "FAILED"})
+    assert done_b["state"] == "DIRECT_CHAT", done_b
+    msgs_b = client.get(room_b + "/messages", headers=auth).json()["items"]
+    assert len(msgs_b) == 2
+    assert [m["role"] for m in msgs_b] == ["user", "assistant"]
+
+
+def test_sqlite_production_engine_enables_wal_and_busy_timeout(tmp_path):
+    from sqlalchemy import text
+    from backend.db.session import create_database_engine
+
+    engine = create_database_engine(f"sqlite:///{tmp_path / 'prod_concurrency.db'}")
+    try:
+        with engine.connect() as conn:
+            assert conn.execute(text("PRAGMA foreign_keys")).scalar() == 1
+            assert str(conn.execute(text("PRAGMA journal_mode")).scalar()).lower() == "wal"
+            assert conn.execute(text("PRAGMA busy_timeout")).scalar() == 30000
+    finally:
+        engine.dispose()

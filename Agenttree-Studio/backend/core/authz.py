@@ -1,5 +1,6 @@
 """Fail-closed API authorization at the HTTP boundary."""
 
+import ipaddress
 import re
 from uuid import uuid4
 
@@ -78,6 +79,31 @@ def required_access(path: str, method: str) -> tuple[str, str | None] | None:
     return ("deny", None)
 
 
+def _valid_ip(candidate: str) -> str | None:
+    text = candidate.strip()
+    if not text:
+        return None
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return None
+
+
+def client_ip(request: Request) -> str:
+    """Resolve peer IP, honoring X-Forwarded-For only when behind a trusted proxy."""
+    peer = request.client.host if request.client and request.client.host else "unknown"
+    if not settings.trust_proxy_headers:
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        for entry in forwarded.split(","):
+            parsed = _valid_ip(entry)
+            if parsed is not None:
+                return parsed
+    real_ip = _valid_ip(request.headers.get("x-real-ip", ""))
+    return real_ip if real_ip is not None else peer
+
+
 class AuthMiddleware:
     """Pure ASGI middleware so authentication state survives endpoint execution."""
 
@@ -103,7 +129,7 @@ class AuthMiddleware:
                     message.setdefault("headers", []).append((b"x-request-id", request_id.encode()))
                 await send(message)
 
-            if rate_limited("webhook_peer", request.client.host if request.client else "unknown", limit=120):
+            if rate_limited("webhook_peer", client_ip(request), limit=120):
                 await JSONResponse({"error": {"code": "rate_limited", "message": "Too many requests.", "request_id": request_id}},
                                    status_code=429)(scope, receive, webhook_send)
                 return
@@ -130,7 +156,7 @@ class AuthMiddleware:
                 return
             bearer = request.headers.get("authorization", "")
             if not bearer or not re.fullmatch(r"Bearer ats_[A-Za-z0-9_-]{10,100}", bearer):
-                if rate_limited("auth", request.client.host if request.client else "unknown", limit=30):
+                if rate_limited("auth", client_ip(request), limit=30):
                     await public_reject(429, "rate_limited", "Too many authentication attempts.")
                 else:
                     await public_reject(401, "authentication_required" if not bearer else "invalid_api_key", "A valid API key is required.")
@@ -139,7 +165,7 @@ class AuthMiddleware:
                 service = AuthService(database)
                 resolved = service.resolve_token(bearer[7:])
                 if resolved is None:
-                    if rate_limited("auth", request.client.host if request.client else "unknown", limit=30):
+                    if rate_limited("auth", client_ip(request), limit=30):
                         await public_reject(429, "rate_limited", "Too many authentication attempts.")
                     else:
                         await public_reject(401, "invalid_api_key", "A valid API key is required.")

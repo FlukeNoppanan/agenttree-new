@@ -74,6 +74,12 @@ class Circuits:
             if error is None:
                 self._states.pop(key, None)
                 return
+            stop_reason = (getattr(error, "traffic_diagnostic", None) or {}).get("stop_reason")
+            if stop_reason in {"queue_budget", "queue_full", "deadline"}:
+                # Local admission queueing or caller deadline is not a remote provider outage.
+                if half:
+                    self._states[key] = (until, failures, last, False)
+                return
             failure = failure_from_exception(error)
             model_signal = failure.rate_limit and failure.rate_limit.scope == "model"
             if failure.category not in {"capacity", "network", "timeout", "model_unavailable"} and not model_signal:

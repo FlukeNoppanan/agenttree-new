@@ -183,3 +183,151 @@ def test_specialist_only_tool_denied_to_manager_and_root():
     assert not denied_mgr.success and denied_mgr.error_type == "ToolNotAssigned"
     assert not denied_root.success and denied_root.error_type == "ToolNotAssigned"
     assert allowed_spec.success and allowed_spec.output == {"record_code": "VAL-A"}
+
+
+def test_execution_runtime_publishes_tool_lifecycle_events_to_durable_store(tmp_path):
+    import json
+    from agenttree.core import (
+        ExecutionRuntime,
+        ProviderFinalReviewer,
+        ProviderManagerReviewer,
+        ProviderRootSynthesizer,
+        ProviderTaskDecomposer,
+        ProviderTaskTriage,
+        SQLiteExecutionStore,
+    )
+    from agenttree.core.manager_output import ProviderManagerSynthesizer
+    from agenttree.providers import BaseProvider, ProviderCapabilities
+
+    class _CalculatorFlowProvider(BaseProvider):
+        @property
+        def capabilities(self):
+            return ProviderCapabilities(tool_calling=True, structured_output=True)
+
+        def generate(self, request: ProviderRequest) -> ProviderResponse:
+            strategy = request.metadata.get("strategy")
+            decisions = {
+                "root_planning": {"delegate": True},
+                "triage": {"objective": "Compute expression", "required_capabilities": ["math"]},
+                "decomposition": {"subtasks": [{"objective": "Compute 31 * 17 + 29", "required_capabilities": ["arithmetic"]}]},
+                "manager_review": {"decision": "pass", "feedback": "Verified tool output 556."},
+                "final_review": {"decision": "pass", "feedback": "Final answer matches calculator evidence."},
+            }
+            if strategy in decisions:
+                return ProviderResponse(json.dumps(decisions[strategy]), self.name, model=self.config.model)
+            if request.tools and not request.tool_history:
+                wire_name = request.tools[0]["name"]
+                return ProviderResponse(
+                    "",
+                    self.name,
+                    model=self.config.model,
+                    tool_calls=(
+                        {
+                            "id": "call-calc-1",
+                            "function": {"name": wire_name, "arguments": json.dumps({"expression": "31 * 17 + 29"})},
+                        },
+                    ),
+                )
+            return ProviderResponse("Calculated result via calculator tool: 556", self.name, model=self.config.model)
+
+    provider = _CalculatorFlowProvider(ProviderConfig(provider_name="offline-calc", model="offline-model"))
+    root = RootAgent(id="root-calc", name="Root")
+    manager = ManagerAgent(id="mgr-calc", name="Manager", capabilities=("math",))
+    specialist = SpecialistAgent(id="spec-calc", name="Calculator Specialist", capabilities=("arithmetic",))
+    manager.register_specialist(specialist)
+
+    def _calc(expression: str):
+        return {"expression": expression, "result": 556 if expression.strip() == "31 * 17 + 29" else 0}
+
+    calc_tool = FunctionTool(
+        function=_calc,
+        name="Framework audit calculator",
+        description="Deterministic calculator",
+        metadata={"source": "builtin", "builtin_kind": "calculator"},
+    )
+    tree = AgentTree(
+        root_agent=root,
+        triage=ProviderTaskTriage(provider),
+        decomposer=ProviderTaskDecomposer(provider),
+        manager_reviewer=ProviderManagerReviewer(provider),
+        final_reviewer=ProviderFinalReviewer(provider),
+        root_synthesizer=ProviderRootSynthesizer(provider),
+        manager_synthesizer=ProviderManagerSynthesizer(provider),
+        config=AgentTreeConfig(),
+    )
+    tree.register_manager(manager)
+    tree.register_provider(provider)
+    for agent in (root, manager, specialist):
+        tree.bind_provider(agent, provider, model="offline-model")
+    tree.register_tool(calc_tool)
+    tree.bind_tool(specialist, calc_tool)
+
+    store = SQLiteExecutionStore(tmp_path / "exec.sqlite")
+    runtime = ExecutionRuntime(store=store)
+    try:
+        task = Task(
+            id="exec-durable-tool-1",
+            objective="The Specialist must use its assigned calculator tool for 31 * 17 + 29.",
+            execution_mode=ExecutionMode.DEEP,
+        )
+        handle = runtime.submit(tree, task)
+        result = handle.result(timeout=15)
+        assert result.success is True
+        assert "556" in str(result.final_output)
+
+        trace_tool_types = [e.event_type for e in result.trace.events if ".tool." in e.event_type]
+        assert trace_tool_types == [
+            "specialist.tool.requested",
+            "specialist.tool.authorized",
+            "specialist.tool.started",
+            "specialist.tool.completed",
+        ]
+
+        durable = handle.events(after=0, limit=500)
+        durable_tool_events = [item.event for item in durable if ".tool." in item.event.event_type]
+        assert [e.event_type for e in durable_tool_events] == [
+            "specialist.tool.requested",
+            "specialist.tool.authorized",
+            "specialist.tool.started",
+            "specialist.tool.completed",
+        ]
+        completed = durable_tool_events[-1]
+        assert completed.metadata["tool_name"] == "Framework audit calculator"
+        assert completed.metadata["output_preview"] == {"expression": "31 * 17 + 29", "result": 556}
+    finally:
+        runtime.shutdown()
+
+
+def test_unverified_calculator_claim_rejected_deterministically():
+    from agenttree.core.result_integrity import deterministic_acceptance_issues
+    from agenttree.tools.runtime import _active_tool_session
+
+    specialist = SpecialistAgent(id="spec-claim", name="Specialist")
+    calc_tool = FunctionTool(
+        function=lambda expression: {"expression": expression, "result": 556},
+        name="Arithmetic Engine",
+        description="Deterministic calculator",
+        metadata={"source": "builtin", "builtin_kind": "calculator"},
+    )
+    registry = ToolRegistry()
+    registry.register(calc_tool)
+    bindings = ToolBindingRegistry()
+    bindings.assign(specialist.id, calc_tool.id)
+    session = ToolSession(registry, bindings, (specialist,), AgentTreeConfig(), "exec-claim-check")
+    task = Task("Compute 31 * 17 + 29 and explain.")
+
+    token = _active_tool_session.set(session)
+    try:
+        # Unverified claim of calculator use must be rejected deterministically.
+        issues = deterministic_acceptance_issues(task, "I used the calculator tool and computed 556.")
+        assert any("without recorded execution evidence" in item for item in issues)
+        # Explicit disclaimer of NOT using the tool must not trigger a false positive.
+        assert not deterministic_acceptance_issues(
+            task, "I did not use the calculator tool; the analytical sum is 556."
+        )
+        # Once the tool actually executes, the claim is verified and accepted.
+        res = session.invoke(ToolCall("c-1", calc_tool.name, specialist.id, "specialist", {"expression": "31 * 17 + 29"}, "exec-claim-check"))
+        assert res.success is True
+        assert not deterministic_acceptance_issues(task, "I used the calculator tool and computed 556.")
+    finally:
+        _active_tool_session.reset(token)

@@ -191,34 +191,43 @@ def create(payload: SessionCreate, request: Request, database: Session = Depends
 
 
 def create_primary_room(database, user, model_id, *, request_id=None, fingerprint=None):
-    from sqlalchemy.exc import IntegrityError
+    from random import uniform
+    from time import sleep
+    from sqlalchemy.exc import IntegrityError, OperationalError
 
-    if request_id:
-        previous = database.scalar(select(ChatSession).where(ChatSession.user_id == user.id,
-                                   ChatSession.create_request_id == request_id))
-        if previous:
+    for attempt in range(12):
+        if request_id:
+            previous = database.scalar(select(ChatSession).where(ChatSession.user_id == user.id,
+                                       ChatSession.create_request_id == request_id))
+            if previous:
+                if (previous.assistant_json or {}).get("create_fingerprint") != fingerprint:
+                    raise HTTPException(409, {"code": "REQUEST_ID_REUSED"})
+                return previous
+        state = {**conversations.NEW, "model_id": model_id}
+        if request_id:
+            state["create_fingerprint"] = fingerprint
+        item = ChatSession(user_id=user.id, assistant_json=state, create_request_id=request_id)
+        database.add(item)
+        try:
+            database.commit()
+            return item
+        except IntegrityError:
+            database.rollback()
+            if not request_id:
+                raise
+            previous = database.scalar(select(ChatSession).where(ChatSession.user_id == user.id,
+                                       ChatSession.create_request_id == request_id))
+            if previous is None:
+                raise
             if (previous.assistant_json or {}).get("create_fingerprint") != fingerprint:
-                raise HTTPException(409, {"code": "REQUEST_ID_REUSED"})
+                raise HTTPException(409, {"code": "REQUEST_ID_REUSED"}) from None
             return previous
-    state = {**conversations.NEW, "model_id": model_id}
-    if request_id:
-        state["create_fingerprint"] = fingerprint
-    item = ChatSession(user_id=user.id, assistant_json=state, create_request_id=request_id)
-    database.add(item)
-    try:
-        database.commit()
-    except IntegrityError:
-        database.rollback()
-        if not request_id:
+        except OperationalError:
+            database.rollback()
+            if attempt < 11:
+                sleep(min(0.02 * (attempt + 1), 0.15) + uniform(0.0, 0.02))
+                continue
             raise
-        previous = database.scalar(select(ChatSession).where(ChatSession.user_id == user.id,
-                                   ChatSession.create_request_id == request_id))
-        if previous is None:
-            raise
-        if (previous.assistant_json or {}).get("create_fingerprint") != fingerprint:
-            raise HTTPException(409, {"code": "REQUEST_ID_REUSED"}) from None
-        return previous
-    return item
 
 def validate_assistant_model(database, model_id):
     try:
@@ -342,10 +351,11 @@ def assistant_events(session_id: str, turn_id: UUID, request: Request, database:
 
 @router.get("/{session_id}")
 def detail(session_id: str, request: Request, database: Session = Depends(get_db)):
-    item = owned(database, current_user(request, database), session_id)
+    item = owned(database, current_user(request, database), session_id, lock=False)
     conversations.sync_run(database, item)
     conversations.expire(database, item)
-    database.commit()
+    if database.new or database.dirty or database.deleted:
+        database.commit()
     conversations.wake(database, item)
     return read(item, database)
 

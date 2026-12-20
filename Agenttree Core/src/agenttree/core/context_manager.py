@@ -5,12 +5,15 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
+import logging
 import math
 import re
 from typing import Any, Callable, Iterable, Mapping
 from uuid import uuid4
 
 from agenttree.models import ExecutionEvent
+
+logger = logging.getLogger(__name__)
 
 
 CONTEXT_EVENT_TYPES = (
@@ -63,8 +66,12 @@ def estimate_tokens(
             count = int(tokenizer(text))
             if count >= 0:
                 return TokenEstimate(count, "model_tokenizer", tokenizer_name or "custom_tokenizer", raw_bytes)
-        except Exception:
-            pass
+        except Exception as error:
+            logger.debug(
+                "Custom tokenizer %s failed (%s); falling back to script-aware estimation",
+                tokenizer_name or "custom_tokenizer",
+                type(error).__name__,
+            )
 
     # Script-aware conservative heuristic (never raw UTF-8 1-byte = 1-token):
     # - Thai / CJK characters encode roughly ~1.4-1.8 chars/token -> use 1.35 chars/token (conservative)
@@ -449,8 +456,12 @@ class IntelligentContextManager:
                 summary = self._summarizer(text, target_tokens, level)
                 if isinstance(summary, str) and summary.strip():
                     return summary.strip()
-            except Exception:
-                pass
+            except Exception as error:
+                logger.debug(
+                    "Custom summarizer failed at level %s (%s); falling back to extractive summarization",
+                    level,
+                    type(error).__name__,
+                )
         return _extractive_summarize(
             text, target_tokens,
             requirement_ids=requirement_ids, source_references=source_references,

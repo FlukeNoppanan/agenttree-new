@@ -9,14 +9,24 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.core.config import PROJECT_ROOT, settings
 
 def create_database_engine(database_url: str) -> Engine:
-    """Build a portable engine while retaining SQLite development safeguards."""
-    options = {"connect_args": {"check_same_thread": False}} if database_url.startswith("sqlite") else {}
+    """Build a portable engine while retaining SQLite and PostgreSQL concurrency safeguards."""
+    is_sqlite = database_url.startswith("sqlite")
+    if is_sqlite:
+        options = {"connect_args": {"check_same_thread": False, "timeout": 30}}
+    else:
+        options = {"pool_pre_ping": True, "pool_size": 10, "max_overflow": 20}
     database_engine = create_engine(database_url, hide_parameters=True, **options)
     if database_engine.dialect.name == "sqlite":
+        is_memory = ":memory:" in database_url
+
         @event.listens_for(database_engine, "connect")
-        def enable_sqlite_foreign_keys(dbapi_connection, _) -> None:
+        def configure_sqlite_connection(dbapi_connection, _) -> None:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            if not is_memory:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.close()
     return database_engine
 

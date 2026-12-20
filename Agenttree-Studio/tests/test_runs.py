@@ -526,3 +526,69 @@ def test_cancellation_does_not_claim_already_finished_core_run(database):
 
     state = service.cancel_run(run.id)
     assert state.status == "running" and run.cancellation_requested_at is None
+
+
+def test_hierarchical_deep_recovers_from_deterministic_format_revision_without_execution_error(database):
+    """Offline Studio RunService E2E for hierarchical_deep: verbose round-0 candidate -> clean revision -> completed."""
+    from agenttree.providers import BaseProvider, ProviderCapabilities, ProviderConfig, ProviderResponse
+
+    tree, _, _ = runtime_tree(database)
+
+    class _DeepRecoveryProvider(BaseProvider):
+        def __init__(self, name: str, model: str) -> None:
+            super().__init__(ProviderConfig(provider_name=name, model=model))
+            self.root_synth_calls = 0
+
+        @property
+        def capabilities(self):
+            return ProviderCapabilities(structured_output=True)
+
+        def generate(self, request):
+            strategy = request.metadata.get("strategy")
+            if strategy == "root_planning":
+                content = json.dumps({"delegate": True, "decision_reason": "independent_verification"})
+            elif strategy == "triage":
+                content = json.dumps({"objective": "Calculate 17 + 26", "required_capabilities": ["network"]})
+            elif strategy == "decomposition":
+                content = json.dumps({"subtasks": [{"objective": "Verify 17 + 26", "required_capabilities": ["log-analysis"]}]})
+            elif strategy == "manager_review":
+                content = json.dumps({"decision": "pass", "feedback": "Verified 17 + 26 = 43."})
+            elif strategy == "manager_synthesis":
+                content = json.dumps({"kind": "deliverable", "content": "Verified sum: 17 + 26 = 43.", "missing_requirements": []})
+            elif strategy == "root_synthesis":
+                self.root_synth_calls += 1
+                if self.root_synth_calls == 1:
+                    content = "43\n\nStep-by-step verification: 17 + 26 = 43."
+                else:
+                    assert "strictly adheres" not in request.context.get("revision_feedback", "")
+                    assert "Return ONLY the bare numeric value" in request.context.get("revision_feedback", "")
+                    content = "43"
+            elif strategy == "final_review":
+                content = json.dumps({
+                    "decision": "pass",
+                    "feedback": "The final candidate '43' strictly adheres to the instruction to answer with only the number.",
+                })
+            else:
+                content = "17 + 26 = 43 (independently verified)."
+            return ProviderResponse(content=content, provider=self.name, model=self.config.model)
+
+    builder = RuntimeBuilder(
+        database,
+        provider_factory=lambda _conn, model, _cred, name: _DeepRecoveryProvider(name, model),
+    )
+    service = RunService(database, builder)
+    run = service.prepare(
+        tree.id,
+        InvocationRequest(input={"input": "Calculate 17 + 26. Answer with only the number."}, execution_mode="deep"),
+        invocation_source="studio_test",
+        require_team_execution=True,
+    )
+    detail = service.execute(run.id)
+
+    assert detail.status.value == "completed", detail.error_message
+    assert detail.error_code is None
+    assert detail.output["value"] == "43"
+    event_types = [e.event_type for e in detail.trace]
+    assert "delivery.deterministic_validation_failed" in event_types
+    assert "orchestration.final_review_revision_requested" in event_types
+    assert "orchestration.final_review_passed" in event_types

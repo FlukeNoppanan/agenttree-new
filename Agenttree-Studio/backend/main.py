@@ -70,35 +70,58 @@ def public_error(request: Request, status: int, code: str, message: str) -> JSON
     }})
 
 
+_PRODUCTION_DEPLOYMENTS = frozenset({"production", "prod", "railway"})
+_DISALLOWED_PROD_PASSWORDS = frozenset({"admin", "password", "agenttree", "agenttree_dev_only"})
+
+
+def _deployment_mode() -> str:
+    return (os.getenv("AGENTTREE_STUDIO_DEPLOYMENT") or "").strip().lower()
+
+
+def validate_production_configuration() -> None:
+    """Fail fast on insecure defaults whenever deployed in any production mode."""
+    mode = _deployment_mode()
+    if mode not in _PRODUCTION_DEPLOYMENTS:
+        return
+    label = "Railway" if mode == "railway" else "Production"
+    required = (
+        "AGENTTREE_STUDIO_ENCRYPTION_KEY",
+        "AGENTTREE_STUDIO_ADMIN_USERNAME",
+        "AGENTTREE_STUDIO_ADMIN_PASSWORD",
+        "AGENTTREE_STUDIO_ARTIFACT_ROOT",
+        "AGENTTREE_STUDIO_PUBLIC_ORIGIN",
+    )
+    missing = [name for name in required if not os.getenv(name)]
+    if missing or not (os.getenv("AGENTTREE_STUDIO_DATABASE_URL") or os.getenv("DATABASE_URL")):
+        raise RuntimeError(f"{label} deployment configuration is incomplete")
+    if os.getenv("AGENTTREE_STUDIO_SECURE_COOKIES", "").strip().lower() != "true":
+        raise RuntimeError(f"{label} deployment requires secure cookies")
+    admin_password = os.getenv("AGENTTREE_STUDIO_ADMIN_PASSWORD", "")
+    if admin_password.strip().lower() in _DISALLOWED_PROD_PASSWORDS:
+        raise RuntimeError(f"{label} deployment requires a unique bootstrap password")
+    if len(admin_password) < 12:
+        raise RuntimeError(f"{label} bootstrap password must contain at least 12 characters")
+    if not settings.database_url.startswith("postgresql+psycopg://"):
+        raise RuntimeError(f"{label} deployment requires PostgreSQL")
+    if "agenttree_dev_only" in settings.database_url:
+        raise RuntimeError(f"{label} deployment cannot use the default development database password")
+    from cryptography.fernet import Fernet
+    try:
+        key = settings.encryption_key
+        if not key:
+            raise ValueError("Missing encryption key")
+        Fernet(key.encode())
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError(f"{label} encryption key is not a valid Fernet key") from exc
+    if not settings.public_origin:
+        raise RuntimeError(f"{label} deployment requires an HTTPS public origin")
+
+
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Initialize local infrastructure before accepting requests."""
-    if os.getenv("AGENTTREE_STUDIO_DEPLOYMENT") == "railway":
-        required = (
-            "AGENTTREE_STUDIO_ENCRYPTION_KEY",
-            "AGENTTREE_STUDIO_ADMIN_USERNAME",
-            "AGENTTREE_STUDIO_ADMIN_PASSWORD",
-            "AGENTTREE_STUDIO_ARTIFACT_ROOT",
-            "AGENTTREE_STUDIO_PUBLIC_ORIGIN",
-        )
-        missing = [name for name in required if not os.getenv(name)]
-        if missing or not (os.getenv("AGENTTREE_STUDIO_DATABASE_URL") or os.getenv("DATABASE_URL")):
-            raise RuntimeError("Railway deployment configuration is incomplete")
-        if os.getenv("AGENTTREE_STUDIO_SECURE_COOKIES", "").lower() != "true":
-            raise RuntimeError("Railway deployment requires secure cookies")
-        if os.getenv("AGENTTREE_STUDIO_ADMIN_PASSWORD") == "admin":
-            raise RuntimeError("Railway deployment requires a unique bootstrap password")
-        if len(os.getenv("AGENTTREE_STUDIO_ADMIN_PASSWORD", "")) < 12:
-            raise RuntimeError("Railway bootstrap password must contain at least 12 characters")
-        if not settings.database_url.startswith("postgresql+psycopg://"):
-            raise RuntimeError("Railway deployment requires PostgreSQL")
-        from cryptography.fernet import Fernet
-        try:
-            Fernet(settings.encryption_key.encode())
-        except (ValueError, TypeError) as exc:
-            raise RuntimeError("Railway encryption key is not a valid Fernet key") from exc
-        _ = settings.public_origin
-    if os.getenv("AGENTTREE_STUDIO_DEPLOYMENT") == "railway":
+    validate_production_configuration()
+    if _deployment_mode() == "railway":
         startup_logger.info("startup.migration.skipped reason=entrypoint")
     else:
         with startup_step("migration"):

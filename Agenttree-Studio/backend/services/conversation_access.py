@@ -1,5 +1,7 @@
 """Capabilities attached to a personal API key, including deferred work."""
 
+import os
+
 from sqlalchemy import func, select, update
 
 from backend.core.public_api import PublicAPIError
@@ -7,6 +9,8 @@ from backend.models.auth import ApiToken, User
 from backend.models.chat import ChatSession, ConversationLifecycle
 
 _ACTIVE = ("QUEUED", "DESIGNING", "SAVING", "VALIDATING", "BINDING", "STARTING", "EXECUTING")
+MAX_ACTIVE_PER_KEY = max(1, int(os.getenv("AGENTTREE_V3_MAX_ACTIVE_PER_KEY", "12")))
+MAX_ACTIVE_PER_OWNER = max(MAX_ACTIVE_PER_KEY, int(os.getenv("AGENTTREE_V3_MAX_ACTIVE_PER_OWNER", "24")))
 
 
 def admit(database, owner_id, token_id):
@@ -21,7 +25,7 @@ def admit(database, owner_id, token_id):
         jobs.where(ConversationLifecycle.api_token_id.is_not(None)))
     by_key = database.scalar(turns.where(turn_token == token_id)) + database.scalar(
         jobs.where(ConversationLifecycle.api_token_id == token_id))
-    if owned >= 8 or by_key >= 4:
+    if owned >= MAX_ACTIVE_PER_OWNER or by_key >= MAX_ACTIVE_PER_KEY:
         raise PublicAPIError(429, "operation_limit", "Wait for existing conversation work before submitting another operation.")
 
 

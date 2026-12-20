@@ -307,3 +307,108 @@ def test_root_pass_cannot_approve_missing_explicit_json_fields():
     result = tree.run(job)
     assert not result.success and result.final_output is None
     assert any(event.event_type == 'delivery.deterministic_validation_failed' for event in result.trace.events)
+
+
+def test_hierarchical_deep_deterministic_revision_strips_praising_pass_feedback_and_recovers():
+    """Reproduce live hierarchical_deep incident 35d00b83: verbose candidate + praising PASS -> clean revision -> COMPLETED."""
+    from agenttree.core.result_integrity import deterministic_acceptance_issues
+
+    prompt = "Calculate 17 + 26. Answer with only the number."
+    probe_task = Task(id="probe-numeric", objective=prompt)
+    fmt_issues = deterministic_acceptance_issues(probe_task, "43\n\nStep-by-step: 17 + 26 = 43.")
+    assert fmt_issues and "Return ONLY the bare numeric value" in fmt_issues[0]
+    val_issues = deterministic_acceptance_issues(probe_task, "44")
+    assert val_issues and "does not match the independently evaluated arithmetic expression" in val_issues[0]
+    assert deterministic_acceptance_issues(probe_task, "43") == []
+
+    praising_feedback = (
+        "The final candidate '43' correctly computes 17 + 26 and strictly adheres to the instruction "
+        "to 'Answer with only the number.' The deliverable is accurate, safe, and useful."
+    )
+    observed_root_synthesis: list[tuple[str, dict]] = []
+
+    class _DeepNumericProvider(BaseProvider):
+        def __init__(self) -> None:
+            super().__init__(ProviderConfig("deep-numeric-fixture", model="fixture"))
+            self.root_calls = 0
+
+        def generate(self, request):
+            strategy = request.metadata["strategy"]
+            context = request.context
+            if strategy == "root_planning":
+                output = {"delegate": True, "decision_reason": "independent_verification"}
+            elif strategy == "triage":
+                output = {"objective": prompt, "required_capabilities": ["verification"]}
+            elif strategy == "manager_synthesis":
+                output = {"kind": "deliverable", "content": "Verified calculation: 17 + 26 = 43.", "missing_requirements": []}
+            elif strategy == "root_synthesis":
+                self.root_calls += 1
+                observed_root_synthesis.append((request.system_prompt or "", dict(context)))
+                if self.root_calls == 1:
+                    output = "43\n\nStep-by-step breakdown: 17 + 26 = 43."
+                else:
+                    # Revision 1 must receive clean deterministic remediation without praising PASS text.
+                    assert "strictly adheres" not in context.get("revision_feedback", "")
+                    assert "Return ONLY the bare numeric value" in context.get("revision_feedback", "")
+                    assert "Step-by-step breakdown" in context.get("previous_candidate", "")
+                    assert "Mandatory revision feedback to fix in this response:" in (request.system_prompt or "")
+                    output = "43"
+            elif strategy == "final_review":
+                output = {"decision": "pass", "feedback": praising_feedback}
+            else:
+                raise AssertionError(f"Unexpected strategy {strategy}")
+            return ProviderResponse(
+                content=json.dumps(output) if isinstance(output, dict) else output,
+                provider=self.name,
+                model=self.config.model,
+            )
+
+    class _CalcDecomposer(BaseTaskDecomposer):
+        def decompose(self, task_obj, manager, triage):
+            return (Subtask(task_obj.id, manager.id, "Compute and verify 17 + 26", id="calc-1", required_capabilities=("math",)),)
+
+    class _CalcExecutor(BaseSpecialistExecutor):
+        def execute(self, task_obj, subtask, specialist):
+            return AgentResult(specialist.id, True, "17 + 26 = 43 (independently verified).")
+
+    provider = _DeepNumericProvider()
+    root = RootAgent(id="root-deep", name="Root Coordinator")
+    manager = ManagerAgent(id="mgr-deep", name="Planning Manager", capabilities=("verification",))
+    specialist = SpecialistAgent(id="spec-deep", name="Verification Specialist", capabilities=("math",))
+    manager.register_specialist(specialist)
+
+    tree = AgentTree(
+        root_agent=root,
+        triage=ProviderTaskTriage(provider),
+        decomposer=_CalcDecomposer(),
+        executor=_CalcExecutor(),
+        manager_reviewer=StaticManagerReviewer(),
+        final_reviewer=ProviderFinalReviewer(provider),
+        manager_synthesizer=ProviderManagerSynthesizer(provider),
+        root_synthesizer=ProviderRootSynthesizer(provider),
+        orchestration_backend=SequentialOrchestrationBackend(),
+        config=AgentTreeConfig(max_final_revisions=1),
+    )
+    tree.register_manager(manager)
+    tree.register_provider(provider)
+    for agent in (root, manager):
+        tree.bind_provider(agent, provider, model="fixture")
+
+    job = Task(
+        id="hierarchical-deep-numeric-recovery",
+        objective=prompt,
+        execution_mode=ExecutionMode.DEEP,
+        metadata={"require_team_execution": True},
+    )
+    result = tree.run(job)
+
+    assert result.success is True
+    assert result.status is FinalStatus.COMPLETED
+    assert result.final_output == "43"
+    assert result.revision_count == 1
+    assert len(observed_root_synthesis) == 2
+    rev_events = [e for e in result.trace.events if e.event_type == "orchestration.final_review_revision_requested"]
+    assert len(rev_events) == 1
+    assert "strictly adheres" not in rev_events[0].metadata["feedback"]
+    assert "Return ONLY the bare numeric value" in rev_events[0].metadata["feedback"]
+    assert any(e.event_type == "orchestration.final_review_passed" for e in result.trace.events)

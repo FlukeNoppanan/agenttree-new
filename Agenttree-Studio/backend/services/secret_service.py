@@ -119,7 +119,10 @@ class SecretService:
             kind = inspection.dependencies[0].type
             label = {"provider": "provider connection", "tool": "Tool connection", "destination": "result destination"}[kind]
             raise ResourceConflictError(f"Secret is used by a {label} and cannot be deleted")
-        self._database.delete(self._database.get(Secret, secret_id))
+        secret = self._database.get(Secret, secret_id)
+        if secret is None:
+            raise ResourceNotFoundError("Secret not found")
+        self._database.delete(secret)
         try:
             self._database.commit()
         except IntegrityError as error:

@@ -46,3 +46,10 @@ docs/verification-thesis-baseline-v0.1.3/publication-receipt.json
 
 # Locally built release artifacts and checksums
 /.release/
+
+# Local phase/audit/research report archives and screenshot dumps
+/*_reports/
+/phase_*/
+/christmas_edition*/
+/docs/research/
+/docs/stabilization/

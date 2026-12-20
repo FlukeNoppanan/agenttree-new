@@ -2,7 +2,7 @@
 
 AgentTree คือ hierarchical Multi-Agent orchestration framework สำหรับ Python จัดงานผ่าน **Root → Manager → Specialist** ด้วย Capability-based routing, Provider/Model bindings และ Tool/MCP runtime โดยไม่ผูกกับ domain เช่น security, network หรือ software development
 
-**Version: 0.2.2 alpha** · Python **3.10+** · research framework / โครงการปริญญานิพนธ์
+**Version: 0.2.3rc3** · Python **3.10+** · research framework / โครงการปริญญานิพนธ์
 
 ต้องการ Web Application สำหรับออกแบบและทดสอบ Tree: ดู [AgentTree Studio](https://github.com/FlukeNoppanan/agenttree-studio) ซึ่งเป็น repository แยกต่างหาก
 
@@ -49,14 +49,21 @@ Tool Registry จัดการ definitions/bindings ส่วน Tool Executor
 
 Tools เป็นทรัพยากรที่ Agent ใช้ ไม่ใช่ Agent อีกบทบาทหนึ่ง การอนุญาตให้ใช้ Tool, ขอบเขต filesystem และ Secret management ต้องกำหนดใน host application ไม่ได้ถือว่าทุก Tool ปลอดภัยโดยอัตโนมัติ
 
-## Execution Runtime
+## Execution Runtime & Reliability Modules
 
 - synchronous `AgentTree.run(Task(...))` คืน `FinalResult`
-- background `ExecutionRuntime` มี execution state, events, cancellation และ results
+- background `ExecutionRuntime` มี execution state, durable events, cancellation, results และ `runtime_instance_id` สำหรับป้องกันการเข้าใจผิดเมื่อ PID ซ้ำกันหลัง container restart (PID 1 crash recovery)
 - streaming ใช้ output deltas จาก Provider ที่รองรับจริง ไม่จำลองการพิมพ์ข้อความ
-- Trace และ usage accounting ช่วยตรวจขั้นตอนการมอบหมายงาน การ review/revision และการเรียก Tools
-- execution-store abstractions มี in-memory และ SQLite-backed persistence/checkpoints; recovery ขึ้นกับ runtime/store configuration ที่ใช้
+- Trace และ usage accounting ช่วยตรวจขั้นตอนการมอบหมายงาน การ review/revision และการเรียก Tools (รวม durable tool invocation events)
+- execution-store abstractions มี in-memory และ SQLite-backed persistence/checkpoints (พร้อม WAL mode, `busy_timeout` และ retry บน transient lock)
 - controlled Manager collaboration ใช้กติกาและขอบเขตที่กำหนด ไม่ใช่ A2A หรือ distributed execution
+- โมดูลความน่าเชื่อถือและควบคุมทรัพยากรใน `0.2.3rc3`:
+  - `core.context_manager` — script-aware token estimation, context budget calculation และ extractive/summarizer recovery
+  - `core.dependencies` — dependency graph validation และ topological execution ordering สำหรับ subtask ในโหมด hierarchical
+  - `core.model_recovery` — circuit breaker และ per-model recovery guard (แยก local queue saturation ออกจาก upstream provider outage)
+  - `core.result_integrity` — deterministic result/format verification, numeric/precision guard และ unverified tool-claim check
+  - `orchestration.delivery` — bounded delivery modes (`direct_single_shot`, `hierarchical_deep`) และการประกอบผลลัพธ์สุดท้าย
+  - `providers.token_budget` และ `providers.traffic_budget` — per-provider token/rate-limit budgeting และ traffic admission control
 
 Core recovery contract ไม่ได้เท่ากับ recovery ของ deployment ทุกแบบ เช่น Studio มีข้อจำกัด active Run เมื่อ backend process restart
 
@@ -121,13 +128,10 @@ python examples/basic_hierarchy.py
 python -m pytest -q
 ```
 
-## Thesis Baseline
+## Thesis Baseline & Current Test Status
 
-Frozen runtime baseline คือ annotated tag **`thesis-baseline-v0.1`** ที่ commit **`f01856b99a079c01e00c60988d3657819c95a188`** ดู tag ใน [GitHub repository](https://github.com/FlukeNoppanan/Agenttree/tree/thesis-baseline-v0.1)
-
-ผลตรวจ runtime ที่ freeze: **729 tests passed, 5 existing skips** ตัวเลขนี้เป็นผลตรวจ historical baseline ไม่ใช่การรับรอง runtime ใหม่จากการแก้ README
-
-Core branch HEAD อาจใหม่กว่า tag เพราะมี Thai README documentation commit แต่ runtime source ยังคงตรงกับ frozen baseline ไม่สร้าง Core `thesis-baseline-v0.1.1` สำหรับการเปลี่ยนเอกสาร
+- Current release candidate: **`0.2.3rc3`** (offline test suite ผ่าน **1,004 tests passed, 6 skipped** ด้วย `MockProvider` โดยไม่ต้องใช้ Live API key)
+- Frozen thesis baseline: annotated tag **`thesis-baseline-v0.1`** ที่ commit **`f01856b99a079c01e00c60988d3657819c95a188`** ดู tag ใน [GitHub repository](https://github.com/FlukeNoppanan/Agenttree/tree/thesis-baseline-v0.1) (historical baseline: 729 tests passed, 5 existing skips)
 
 ## สถานะและข้อจำกัด
 

@@ -156,15 +156,26 @@ def _design_request(db, room, user, scope, frozen, files):
 
 
 def _allowed_tool(db, user, scope, tool_id, files):
+    from backend.tools.builtin import BUILTIN_SPECS
+
     tool = db.scalar(select(ToolConnection).where(ToolConnection.id == tool_id).with_for_update())
     config = tool.config_json or {} if tool else {}
     # Arbitrary MCP or write-capable tools require their existing setup and
-    # review flow. A lifecycle scope can approve specific read-only HTTP tools.
-    return (tool_id in {str(item) for item in scope.approved_tool_ids}
-            and AuthService.has_permission(user, "manage_tools_mcp")
-            and tool and tool.enabled and tool.status == "connected" and tool.tool_type == "http_api"
-            and str(config.get("method", "")).upper() in {"GET", "HEAD"}
-            and (not files or scope.allow_external_files))
+    # review flow. A lifecycle scope can approve specific read-only HTTP tools
+    # or deterministic pure built-in reference tools (e.g. calculator).
+    if not (
+        tool_id in {str(item) for item in scope.approved_tool_ids}
+        and AuthService.has_permission(user, "manage_tools_mcp")
+        and tool and tool.enabled and tool.status == "connected"
+    ):
+        return False
+    if tool.tool_type == "builtin":
+        return str(config.get("builtin_kind") or "").strip() in BUILTIN_SPECS
+    return (
+        tool.tool_type == "http_api"
+        and str(config.get("method", "")).upper() in {"GET", "HEAD"}
+        and (not files or scope.allow_external_files)
+    )
 
 
 def _version_scope(db, user, scope, tree, version, files):
