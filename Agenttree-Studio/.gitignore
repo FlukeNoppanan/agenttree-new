@@ -1,0 +1,48 @@
+# Python
+.venv/
+/.venv-build/
+venv/
+**/.venv/
+__pycache__/
+*.py[cod]
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+!.env.railway.example
+/.aws/
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Node
+node_modules/
+frontend/node_modules/
+frontend/dist/
+docs/verification-v3/
+
+# Generated after the baseline commit; annotated tags retain revision identity.
+docs/verification-thesis-baseline-v0.1/freeze-receipt.json
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+/data/
+/workspace/*
+!/workspace/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Post-commit publication proof cannot be included in the commit it identifies.
+docs/verification-post-freeze-ui-polish/publication-receipt.json
+docs/verification-thesis-baseline-v0.1.2/publication-receipt.json
+docs/verification-thesis-baseline-v0.1.3/publication-receipt.json
+
+# Locally built release artifacts and checksums
+/.release/

@@ -1,0 +1,299 @@
+:root {
+  --motion-fast: 125ms;
+  --motion-hover: 190ms;
+  --motion-panel: 280ms;
+  --motion-page: 340ms;
+  --motion-reveal: 480ms;
+  --motion-out: cubic-bezier(.2,.74,.26,1);
+  --motion-spring: cubic-bezier(.2,1.28,.38,1);
+  --motion-beat: 8s;
+  --motion-ink: var(--primary);
+}
+:root[data-motion=standard] {
+  --motion-panel: 220ms;
+  --motion-page: 260ms;
+  --motion-reveal: 350ms;
+  --motion-beat: 12s;
+}
+
+@keyframes motion-rise {
+  from { opacity: .84; translate: 0 9px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes motion-pop {
+  from { opacity: .83; scale: .94; }
+  70% { opacity: 1; scale: 1.025; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes motion-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes motion-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes motion-drawer-in { from { opacity: .78; transform: translateX(36px); } to { opacity: 1; transform: none; } }
+@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(28px); } }
+@keyframes motion-turn { to { rotate: 1turn; } }
+@keyframes motion-float { 50% { translate: 0 -5px; } }
+@keyframes motion-breathe { 50% { scale: 1.075; opacity: .74; } }
+@keyframes motion-wave { from { scale: .84; opacity: .62; } to { scale: 1.28; opacity: .07; } }
+@keyframes motion-flow { to { stroke-dashoffset: -24; } }
+@keyframes motion-draw { from { stroke-dashoffset: 1; opacity: .28; } to { stroke-dashoffset: 0; } }
+@keyframes motion-shimmer { from { translate: -110% 0; } to { translate: 110% 0; } }
+
+.motion-button, .user-send-button, .motion-trigger, .orbit-directory-button {
+  transition: scale var(--motion-hover) var(--motion-spring), color var(--motion-hover),
+    background-color var(--motion-hover), border-color var(--motion-hover), box-shadow var(--motion-hover);
+}
+.motion-button:active:not(:disabled), .user-send-button:active:not(:disabled),
+.motion-trigger:active:not(:disabled), .orbit-directory-button:active:not(:disabled) {
+  scale: .954;
+  transition-duration: var(--motion-fast);
+}
+:is(.motion-button,.user-send-button,.motion-trigger,.orbit-directory-button) > svg {
+  transition: translate var(--motion-hover) var(--motion-spring), rotate var(--motion-hover) var(--motion-spring);
+}
+@media (hover:hover) {
+  :is(.motion-button,.user-send-button,.motion-trigger,.orbit-directory-button):hover:not(:disabled) > svg { translate: 0 -1px; }
+  .user-send-button:hover:not(:disabled) > svg { translate: 0 -3px; }
+}
+.motion-theme-icon { animation: motion-pop var(--motion-panel) var(--motion-spring); }
+:is(.motion-scope,.motion-dialog) :is(input[type=checkbox], input[type=radio]) { accent-color: var(--primary); }
+:is(.motion-scope,.motion-dialog) :is(input[type=checkbox], input[type=radio]):checked { animation: motion-pop var(--motion-panel) var(--motion-spring); }
+.motion-chip { animation: motion-pop var(--motion-panel) var(--motion-spring); }
+.studio-tabs > button::after {
+  content: "";
+  display: block;
+  height: 2px;
+  margin-block-end: -2px;
+  background: currentColor;
+  border-radius: 2px;
+  scale: 0 1;
+  opacity: 0;
+  transition: scale var(--motion-panel) var(--motion-spring), opacity var(--motion-fast);
+}
+.studio-tabs > button:is([aria-selected=true],[aria-pressed=true])::after { scale: 1; opacity: .7; }
+
+.approved-rail { transition: width var(--motion-panel) var(--motion-out); }
+.approved-workspace { transition: margin-inline-start var(--motion-panel) var(--motion-out); }
+.approved-rail .orbit-nav-link {
+  position: relative;
+  transition: color var(--motion-hover), background-color var(--motion-hover);
+}
+.approved-rail .orbit-nav-link::before {
+  content: "";
+  position: absolute;
+  inset: 8px auto 8px 2px;
+  width: 2px;
+  border-radius: 3px;
+  background: currentColor;
+  scale: 1 .2;
+  opacity: 0;
+  transition: scale var(--motion-panel) var(--motion-spring), opacity var(--motion-fast);
+}
+.approved-rail .studio-nav-active::before { scale: 1; opacity: .85; }
+.approved-rail .orbit-nav-link > svg { transition: scale var(--motion-hover) var(--motion-spring); }
+.approved-rail .orbit-nav-link:is(:hover,:focus-visible,.studio-nav-active) > svg { scale: 1.12; }
+.approved-rail[data-expanded=true] :is(.studio-nav-text,.approved-rail-group p,.approved-rail-toggle span) {
+  animation: motion-in var(--motion-panel) var(--motion-out);
+}
+@media (max-width: 700px) {
+  .approved-rail[data-expanded=true] { animation: motion-mobile-rail var(--motion-panel) var(--motion-out); }
+}
+@keyframes motion-mobile-rail { from { translate: -24px 0; opacity: .7; } to { translate: 0 0; opacity: 1; } }
+
+.motion-menu {
+  transform-origin: var(--motion-menu-origin, top right);
+  transition: opacity var(--motion-hover) var(--motion-out), scale var(--motion-hover) var(--motion-out),
+    translate var(--motion-hover) var(--motion-out);
+}
+.motion-menu[data-placement=above] { --motion-menu-origin: bottom left; }
+.motion-menu[hidden] { display: none; pointer-events: none; opacity: 0; scale: .97; translate: 0 -4px; }
+.motion-trigger[aria-expanded=true] > svg:last-child { rotate: 180deg; }
+.studio-overflow[open] > .studio-overflow-content {
+  animation: motion-rise var(--motion-panel) var(--motion-out);
+}
+@supports (transition-behavior: allow-discrete) {
+  .motion-menu { transition: opacity var(--motion-hover), scale var(--motion-hover), translate var(--motion-hover), display var(--motion-hover) allow-discrete; }
+  @starting-style { .motion-menu:not([hidden]) { opacity: 0; scale: .97; translate: 0 -4px; } }
+}
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  .motion-expand { interpolate-size: allow-keywords; }
+  .motion-expand::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size var(--motion-panel) var(--motion-out), content-visibility var(--motion-panel) allow-discrete;
+  }
+  .motion-expand[open]::details-content { block-size: auto; }
+}
+
+:is(.motion-card, .dashboard-team-tile, .dashboard-apps .user-app-card, .team-library-card, .studio-provider-card, .orbit-model-record) {
+  transition: translate var(--motion-hover) var(--motion-out), scale var(--motion-hover) var(--motion-spring),
+    border-color var(--motion-hover), box-shadow var(--motion-hover), background-color var(--motion-hover);
+}
+@media (hover:hover) {
+  :is(.motion-card, .dashboard-team-tile, .dashboard-apps .user-app-card, .team-library-card, .studio-provider-card, .orbit-model-record):hover {
+    translate: 0 -2px;
+    border-color: color-mix(in srgb, var(--primary) 33%, var(--border));
+    box-shadow: var(--shadow-soft);
+  }
+  :is(.motion-card, .dashboard-team-tile, .team-library-card, .studio-provider-card):hover
+  :is(.motion-card-icon,.dashboard-team-map svg,.team-card-glyph,.orbit-provider-mark) {
+    animation: motion-pop var(--motion-panel) var(--motion-spring);
+  }
+}
+:is(a.motion-card,a.dashboard-team-tile,a.dashboard-apps .user-app-card):active { scale: .983; }
+:is(.motion-grid,.dashboard-team-list,.orbit-provider-gallery,.orbit-model-grid,.team-library-grid) > :nth-child(-n+8) {
+  animation: motion-rise var(--motion-reveal) var(--motion-out) backwards;
+  animation-delay: var(--motion-delay, 0ms);
+}
+:is(.motion-grid,.dashboard-team-list,.orbit-provider-gallery,.orbit-model-grid,.team-library-grid) > :nth-child(2n) { --motion-delay: 38ms; }
+:is(.motion-grid,.dashboard-team-list,.orbit-provider-gallery,.orbit-model-grid,.team-library-grid) > :nth-child(3n) { --motion-delay: 75ms; }
+:is(.motion-grid,.dashboard-team-list,.orbit-provider-gallery,.orbit-model-grid,.team-library-grid) > :nth-child(4n) { --motion-delay: 110ms; }
+
+.motion-dialog-overlay[data-state=open] { animation: motion-in var(--motion-panel) var(--motion-out); }
+.motion-dialog-overlay[data-state=closed] { animation: motion-out var(--motion-hover) var(--motion-out); }
+.motion-dialog[data-state=open] { animation: motion-pop var(--motion-panel) var(--motion-out); }
+.motion-dialog[data-state=closed] { animation: motion-out var(--motion-hover) var(--motion-out); }
+.motion-dialog[data-motion-panel=drawer][data-state=open] { animation: motion-drawer-in var(--motion-panel) var(--motion-spring); }
+.motion-dialog[data-motion-panel=drawer][data-state=closed] { animation: motion-drawer-out var(--motion-hover) var(--motion-out); }
+
+.motion-skeleton { position: relative; overflow: hidden; }
+.motion-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 20%, color-mix(in srgb,var(--primary) 11%,transparent) 49%, transparent 80%);
+  animation: motion-shimmer 1.8s linear 4;
+}
+.motion-loading { display: flex; align-items: center; gap: 10px; padding: 1.5rem; color: var(--muted-foreground); }
+.motion-waves { display: inline-flex; flex: none; gap: 3px; align-items: center; height: 22px; color: var(--motion-ink); }
+.motion-waves > i { width: 3px; height: 14px; border-radius: 2px; background: currentColor; animation: motion-meter 1.45s ease-in-out infinite alternate; }
+.motion-waves > i:nth-child(2), .motion-waves > i:nth-child(4) { animation-delay: -300ms; }
+.motion-waves > i:nth-child(3) { animation-delay: -580ms; }
+.motion-waves > i:nth-child(5) { animation-delay: -150ms; }
+@keyframes motion-meter { from { scale: 1 .32; opacity: .55; } to { scale: 1 1; opacity: .9; } }
+.motion-result, .motion-reveal { animation: motion-rise var(--motion-panel) var(--motion-out); }
+.motion-check {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 1.3em;
+  height: 1.3em;
+  color: var(--success);
+}
+.motion-check svg { width: 1em; height: 1em; animation: motion-pop var(--motion-reveal) var(--motion-spring); }
+.motion-check::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  opacity: 0;
+  animation: motion-success-ring var(--motion-reveal) var(--motion-out);
+}
+@keyframes motion-success-ring { from { scale: .62; opacity: .8; } to { scale: 1.6; opacity: 0; } }
+
+.approved-core {
+  --core-tempo: var(--motion-beat);
+  --core-signal: #14b8a6;
+}
+.approved-core:is([data-core-state=generating],[data-core-state=processing]) { --core-tempo: 6s; }
+.approved-core[data-core-state=thinking] { --core-tempo: 7s; }
+.approved-core[data-core-state=waiting] { --core-tempo: 12s; --core-signal: var(--warning); }
+.approved-core[data-core-state=retrying] { --core-tempo: 5s; --core-signal: var(--warning); }
+.approved-core[data-core-state=recovering] { --core-tempo: 7s; --core-signal: #6366f1; }
+.approved-core[data-core-state=failed] { --core-signal: var(--danger); }
+.approved-core[data-core-state=completed] { --core-signal: var(--success); }
+.approved-core .core-ring, .approved-core .core-nucleus, .approved-core .core-wave { transform-origin: 140px 140px; }
+.approved-core[data-core-active=true] .core-ring-outer { animation: motion-turn var(--core-tempo) linear infinite; }
+.approved-core[data-core-active=true] .core-ring-inner { animation: motion-turn calc(var(--core-tempo) * 1.42) linear infinite reverse; }
+.approved-core[data-core-active=true] .core-nucleus { animation: motion-breathe calc(var(--core-tempo) * .52) ease-in-out infinite; }
+.approved-core[data-core-active=true] .core-spark { animation: motion-float calc(var(--core-tempo) * .76) ease-in-out infinite; }
+.approved-core[data-core-active=true] .core-wave { animation: motion-wave calc(var(--core-tempo) * .6) ease-out infinite; }
+.approved-core[data-core-active=true] .core-wave + .core-wave { animation-delay: calc(var(--core-tempo) * -.3); }
+.approved-core .core-wave { stroke: var(--core-signal); opacity: 0; }
+.approved-core .core-signal { fill: var(--core-signal); transition: fill var(--motion-panel); }
+.approved-core :is(.core-terminal,.core-terminal-halo) { stroke: var(--core-signal); }
+.approved-core .core-terminal { transform-origin: 140px 140px; animation: motion-pop var(--motion-reveal) var(--motion-spring); }
+.approved-core .core-terminal-halo { opacity: 0; transform-origin: 140px 140px; animation: motion-success-ring var(--motion-reveal) var(--motion-out); }
+:root[data-motion=standard] .approved-core :is(.core-ring-outer,.core-spark,.core-wave + .core-wave) { animation: none; }
+.dashboard-hero .approved-core { filter: none; }
+.dashboard-hero:has([data-motion-visible=true]) .dashboard-hero-art::before {
+  animation: motion-breathe var(--motion-beat) ease-in-out infinite;
+}
+:root[data-motion-hidden=true] .dashboard-hero .dashboard-hero-art::before { animation-play-state: paused; }
+
+.motion-progress-track { position: relative; height: 7px; margin-block: 12px; overflow: hidden; border-radius: 999px; background: var(--muted); }
+.motion-progress-fill { display: block; height: 100%; background: var(--primary); transform-origin: left; transform: scaleX(var(--motion-progress)); transition: transform var(--motion-reveal) var(--motion-out); }
+.motion-progress-track[data-indeterminate=true] .motion-progress-fill { width: 36%; animation: motion-progress-across 1.45s ease-in-out infinite; }
+@keyframes motion-progress-across { from { translate: -105% 0; } to { translate: 280% 0; } }
+.motion-scan-visual { position: relative; display: grid; place-items: center; }
+.motion-count { display: inline-block; animation: motion-pop var(--motion-panel) var(--motion-spring); }
+.motion-cooldown { display: block; font-variant-numeric: tabular-nums; color: var(--warning); }
+.motion-provider-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.team-graph-node { transition: scale var(--motion-panel) var(--motion-spring), border-color var(--motion-hover), box-shadow var(--motion-hover), background-color var(--motion-hover); }
+.team-graph-node:is(:hover,:focus-visible) { scale: 1.014; }
+.team-graph-node:active { scale: .977; }
+.team-graph-node:is([aria-pressed=true],[aria-expanded=true]) { scale: 1.014; }
+.team-graph-node:is(:hover,[aria-pressed=true],[aria-expanded=true]) .team-agent-avatar > svg { animation: motion-pop var(--motion-panel) var(--motion-spring); }
+.team-graph-node[data-role=manager] .team-agent-avatar > svg { --motion-spring: cubic-bezier(.21,1.34,.36,1); }
+.team-graph-node[data-role=specialist] .team-agent-avatar > svg { --motion-panel: 220ms; }
+.team-graph-wires path { transition: stroke var(--motion-hover), stroke-opacity var(--motion-hover), stroke-width var(--motion-hover); }
+.architect-blueprint:not([data-large=true]) .team-graph-node { animation: motion-pop var(--motion-reveal) var(--motion-out) backwards; animation-delay: var(--node-delay); }
+.architect-blueprint:not([data-large=true]) .team-graph-wires path {
+  stroke-dasharray: 1;
+  animation: motion-draw var(--motion-reveal) var(--motion-out) backwards;
+  animation-delay: var(--node-delay);
+}
+.architect-proposal-actions, .architect-proposal-inspector { animation: motion-rise var(--motion-reveal) var(--motion-out) backwards; animation-delay: 190ms; }
+.architect-inspector-content > .motion-reveal { display: contents; }
+.architect-inspector-content > .motion-reveal > :first-child { animation: motion-rise var(--motion-panel) var(--motion-out); }
+
+.builder-agent, .builder-resource { transition: scale var(--motion-panel) var(--motion-spring), box-shadow var(--motion-hover), border-color var(--motion-hover), opacity var(--motion-hover); }
+.builder-canvas:not(.playground-observer) .react-flow__node:not(.dragging) :is(.builder-agent,.builder-resource):hover { scale: 1.016; }
+.builder-canvas .is-selected .builder-role-icon { animation: motion-pop var(--motion-panel) var(--motion-spring); }
+.builder-canvas .motion-live-edge { stroke: var(--primary); stroke-width: 2; fill: none; stroke-linecap: round; stroke-dasharray: 3 21; animation: motion-flow 1.3s linear infinite; }
+.builder-canvas .builder-execution-halo {
+  position: absolute; inset: -4px; border: 2px solid var(--primary); opacity: 0; border-radius: inherit;
+  pointer-events: none; animation: motion-halo 2.6s ease-out infinite;
+}
+@keyframes motion-halo { from { scale: 1; opacity: .45; } to { scale: 1.06; opacity: 0; } }
+
+.user-chat-message.motion-message { animation: motion-rise var(--motion-panel) var(--motion-out); }
+.motion-chat-activity { display: inline-flex; gap: 8px; align-items: center; }
+.user-chat-compose textarea { transition: border-color var(--motion-hover), box-shadow var(--motion-hover); }
+.user-chat-compose textarea:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent); }
+.motion-message .motion-chat-code { animation: motion-rise var(--motion-panel) var(--motion-out); }
+.motion-live-event { animation: motion-rise var(--motion-panel) var(--motion-out); }
+.motion-live-event[data-event-state=waiting], .motion-live-event[data-event-state=retrying] { --motion-ink: var(--warning); }
+.motion-live-event[data-event-state=recovering] { --motion-ink: #6366f1; }
+.motion-live-event[data-event-state=failed] { --motion-ink: var(--danger); }
+
+:root[data-motion-hidden=true] :is(.approved-core *, .motion-progress-fill, .motion-waves > i, .motion-live-edge, .builder-execution-halo),
+:root[data-motion-hidden=true] .motion-skeleton::after,
+[data-motion-visible=false] :is(.core-ring,.core-wave,.core-nucleus,.core-spark,.motion-progress-fill,.motion-waves > i,.motion-live-edge,.builder-execution-halo) {
+  animation-play-state: paused !important;
+}
+:root[data-motion=reduced] :is(.motion-scope,.motion-scope *, .motion-dialog, .motion-dialog *, .motion-dialog-overlay) {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+:root[data-motion=reduced] :is(.motion-scope *, .motion-dialog *)::before,
+:root[data-motion=reduced] :is(.motion-scope *, .motion-dialog *)::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.motion-scope,.motion-scope *, .motion-dialog, .motion-dialog *, .motion-dialog-overlay) {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  :is(.motion-scope *, .motion-dialog *)::before,
+  :is(.motion-scope *, .motion-dialog *)::after { animation: none !important; transition: none !important; }
+}
+
+.motion-empty-icon { animation: motion-pop var(--motion-reveal) var(--motion-spring); }
+.motion-chat-identity { display: inline-flex; align-items: center; gap: 6px; }
+.user-chat-message.motion-message:not(:nth-last-of-type(-n+3)),
+.user-chat-message.motion-message:not(:nth-last-of-type(-n+3)) .motion-chat-code { animation: none; }
+[data-event-state] .motion-event-kind { color: var(--motion-ink); }
+.builder-canvas .is-selected:is(.builder-agent,.builder-resource) { scale: 1.008; }

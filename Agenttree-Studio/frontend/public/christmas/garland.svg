@@ -1,0 +1,30 @@
+<svg viewBox="0 0 260 94" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="green" x2="0" y2="1"><stop stop-color="#5cb6a0"/><stop offset="1" stop-color="#17654d"/></linearGradient>
+    <linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fff3bd"/><stop offset=".44" stop-color="#db9e43"/><stop offset=".75" stop-color="#ffe09b"/><stop offset="1" stop-color="#ad7036"/></linearGradient>
+    <g id="pine">
+      <path d="M1 25Q36 23 77 6" fill="none" stroke="#92dccd" stroke-width="1.4"/>
+      <path d="M4 23Q10 11 31 4l-9 9 21-7-8 10 23-8-10 10 27-9-7 8 12-4C60 35 22 32 4 23Z" fill="url(#green)"/>
+      <path d="m11 24 19-6m1 5 25-9m-11 10 31-11" stroke="#a3e3cc" fill="none" stroke-opacity=".7"/>
+      <path d="m15 19 16-7 6 2 19-6m-13 7 15-4 12 1" fill="none" stroke="#d3f1ff" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <path d="M6 9q124 45 248 0" fill="none" stroke="#d4eaff" stroke-opacity=".76" stroke-width="2.2" stroke-dasharray="2 8"/>
+  <use href="#pine" transform="translate(25 0) rotate(14)"/>
+  <use href="#pine" transform="translate(52 20) rotate(9)"/>
+  <use href="#pine" transform="translate(235 0) scale(-1 1) rotate(14)"/>
+  <use href="#pine" transform="translate(210 20) scale(-1 1) rotate(9)"/>
+  <path d="M119 31c-7-9-20-13-25-6-3 7 11 12 25 11m5-4c12-13 24-15 27-7 2 7-14 11-27 12m-6-3-12 17 9-2 3 7 7-20 11 16 4-9 8 1-15-13" fill="#d74e67" stroke="#ff9a9e" stroke-width="1"/>
+  <circle cx="125" cy="34" r="6" fill="#b9334f" stroke="#f88b94"/>
+  <g transform="translate(103 56) rotate(20)">
+    <path d="M6 8q0-7 8-7t8 7l2 10 4 4H0l4-4Z" fill="url(#gold)" stroke="#ab7038"/>
+    <path d="M0 23q14 5 28 0m-17 3q4 8 8 0" stroke="#edb960" stroke-width="2" fill="none"/>
+  </g>
+  <g transform="translate(132 52) rotate(-17)">
+    <path d="M6 8q0-7 8-7t8 7l2 10 4 4H0l4-4Z" fill="url(#gold)" stroke="#ab7038"/>
+    <path d="M0 23q14 5 28 0m-17 3q4 8 8 0" stroke="#edb960" stroke-width="2" fill="none"/>
+  </g>
+  <path d="M74 36 61 62m13-26c5-11 19-5 17 4" stroke="#fff1e9" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M74 36 61 62m13-26c5-11 19-5 17 4" stroke="#e95064" stroke-width="6" stroke-dasharray="4 4" fill="none"/>
+  <g fill="#f28291" stroke="#c3405b"><circle cx="78" cy="26" r="3.5"/><circle cx="86" cy="25" r="3.5"/><circle cx="83" cy="20" r="3.5"/><circle cx="181" cy="26" r="3.5"/><circle cx="174" cy="25" r="3.5"/><circle cx="177" cy="20" r="3.5"/></g>
+</svg>

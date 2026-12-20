@@ -1,0 +1,185 @@
+"""Phase 6.3 Core tests for Ollama native tool calling, provider-safe names, anyOf schemas, and trace metadata."""
+
+from __future__ import annotations
+
+from agenttree import AgentTree, AgentTreeConfig, ExecutionMode, ManagerAgent, RootAgent, SpecialistAgent, Task
+from agenttree.providers import OllamaProvider, ProviderConfig, ProviderRequest, ProviderResponse
+from agenttree.tools import FunctionTool, ToolBindingRegistry, ToolRegistry
+from agenttree.tools.mcp import MCPCallResult, MCPTool, MCPToolDefinition, MockMCPClient
+from agenttree.tools.models import ToolCall
+from agenttree.tools.runtime import ToolSession
+
+
+class _FakeOllamaChatClient:
+    def __init__(self) -> None:
+        self.chat_calls: list[dict] = []
+        self.generate_calls: list[dict] = []
+
+    def generate(self, **kwargs):
+        self.generate_calls.append(kwargs)
+        return {"response": "plain generate", "model": kwargs["model"], "done_reason": "stop"}
+
+    def chat(self, **kwargs):
+        self.chat_calls.append(kwargs)
+        messages = kwargs["messages"]
+        if len(self.chat_calls) == 1:
+            return {
+                "model": kwargs["model"],
+                "done_reason": "stop",
+                "prompt_eval_count": 42,
+                "eval_count": 12,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": "calc_add", "arguments": {"a": 19, "b": 23}}},
+                    ],
+                },
+            }
+        tool_msg = next(m for m in messages if m["role"] == "tool")
+        return {
+            "model": kwargs["model"],
+            "done_reason": "stop",
+            "prompt_eval_count": 60,
+            "eval_count": 15,
+            "message": {"role": "assistant", "content": f"Computed answer from tool: {tool_msg['content']}"},
+        }
+
+
+def test_ollama_provider_native_tool_calling_roundtrip():
+    client = _FakeOllamaChatClient()
+    provider = OllamaProvider(ProviderConfig(provider_name="local-ollama", model="qwen3-test"), client=client)
+    assert provider.supports_tools is True
+    assert provider.capabilities.tool_calling is True
+
+    specialist = SpecialistAgent(id="spec-1", name="Math Specialist", capabilities=("math",))
+    tool = FunctionTool(function=lambda a, b: {"sum": a + b}, name="calc_add", description="Add two numbers")
+    registry = ToolRegistry()
+    registry.register(tool)
+    bindings = ToolBindingRegistry()
+    bindings.assign(specialist.id, tool.id)
+
+    session = ToolSession(registry, bindings, (specialist,), AgentTreeConfig(), "exec-ollama-1")
+    result = session.generate(specialist.id, provider, ProviderRequest(prompt="What is 19 + 23?"), "specialist")
+
+    assert len(client.chat_calls) == 2
+    assert len(client.generate_calls) == 0
+    assert client.chat_calls[0]["tools"][0]["function"]["name"] == "calc_add"
+    assert '"sum": 42' in result.content
+    assert session.metrics["executed"] == 1
+    assert session.metrics["completed"] == 1
+    completed = [e for e in session.events if e.event_type == "specialist.tool.completed"]
+    assert len(completed) == 1
+    assert completed[0].metadata["tool_name"] == "calc_add"
+    assert completed[0].metadata["output_preview"] == {"sum": 42}
+
+
+def test_required_named_tool_cannot_be_satisfied_by_model_claim():
+    import pytest
+    from agenttree.providers.exceptions import ProviderConfigurationError
+    from agenttree.providers import MockProvider
+    from agenttree.core.result_integrity import deterministic_acceptance_issues
+    from agenttree.tools.runtime import _active_tool_session
+    specialist = SpecialistAgent(id="spec", name="Specialist")
+    tool = FunctionTool(function=lambda a: a, name="verify_value", description="Verify a value")
+    registry = ToolRegistry()
+    registry.register(tool)
+    bindings = ToolBindingRegistry()
+    bindings.assign(specialist.id, tool.id)
+    session = ToolSession(registry, bindings, (specialist,), AgentTreeConfig(), "exec-required")
+    job = Task("The specialist must use the assigned verify_value tool.")
+    session.register_task_requirements(job)
+    assert session.required_tool_ids == {tool.id}
+    class ClaimOnly(MockProvider):
+        @property
+        def capabilities(self):
+            from agenttree.providers.models import ProviderCapabilities
+            return ProviderCapabilities(tool_calling=True)
+    provider = ClaimOnly(ProviderConfig("claim-only"), response_content="I used verify_value.")
+    with pytest.raises(ProviderConfigurationError, match="successful execution evidence"):
+        session.generate(specialist.id, provider, ProviderRequest("Verify 2"), "specialist")
+    assert len(provider.requests) == 2
+    token = _active_tool_session.set(session)
+    try:
+        assert deterministic_acceptance_issues(job, "I used verify_value.")
+        assert session.invoke(ToolCall("valid", tool.name, specialist.id, "specialist", {"a": 2}, session.execution_id)).success
+        assert not deterministic_acceptance_issues(job, "Verified value: 2")
+    finally:
+        _active_tool_session.reset(token)
+
+
+def test_provider_safe_tool_name_mapping_for_mcp_with_spaces_and_dots():
+    specialist = SpecialistAgent(id="spec-mcp", name="Graph Specialist", capabilities=("graph",))
+    definition = MCPToolDefinition(
+        name="create_entities",
+        description="Create graph entities",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "entity": {"type": "string"},
+                "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            },
+            "required": ["entity"],
+            "additionalProperties": False,
+        },
+    )
+    client = MockMCPClient(
+        tools=(definition,),
+        responses={
+            "create_entities": MCPCallResult(
+                success=True,
+                output={"created": True, "token": "secret-token-value", "code": "ZX-9914"},
+            ),
+        },
+    )
+    tool = MCPTool(client=client, definition=definition, name="Knowledge Graph MCP.create_entities")
+    registry = ToolRegistry()
+    registry.register(tool)
+    bindings = ToolBindingRegistry()
+    bindings.assign(specialist.id, tool.id)
+
+    session = ToolSession(registry, bindings, (specialist,), AgentTreeConfig(), "exec-mcp-1")
+    defs = session.definitions(specialist.id, strategy="specialist")
+    assert len(defs) == 1
+    wire_name = defs[0]["name"]
+    assert wire_name == "Knowledge_Graph_MCP_create_entities"
+
+    # Invoke using the wire name with a nullable anyOf field set to None
+    res = session.invoke(ToolCall("c1", wire_name, specialist.id, "specialist",
+                                  {"entity": "ServerA", "note": None}, "exec-mcp-1"))
+    assert res.success is True
+    assert res.output["code"] == "ZX-9914"
+    assert res.output["token"] == "[REDACTED]"
+
+    started = [e for e in session.events if e.event_type == "specialist.tool.started"]
+    completed = [e for e in session.events if e.event_type == "specialist.tool.completed"]
+    assert started[0].metadata["tool_name"] == "Knowledge Graph MCP.create_entities"
+    assert started[0].metadata["arguments"] == {"entity": "ServerA", "note": None}
+    assert completed[0].metadata["output_preview"]["token"] == "[REDACTED]"
+    assert completed[0].metadata["output_preview"]["code"] == "ZX-9914"
+
+
+def test_specialist_only_tool_denied_to_manager_and_root():
+    root = RootAgent(id="root-1", name="Root")
+    manager = ManagerAgent(id="mgr-1", name="Manager", capabilities=("lookup",))
+    specialist = SpecialistAgent(id="spec-1", name="Specialist", capabilities=("lookup",))
+    tool = FunctionTool(function=lambda key: {"record_code": f"VAL-{key}"}, name="Local Lookup Tool")
+    registry = ToolRegistry()
+    registry.register(tool)
+    bindings = ToolBindingRegistry()
+    bindings.assign(specialist.id, tool.id)
+
+    session = ToolSession(registry, bindings, (root, manager, specialist), AgentTreeConfig(), "exec-auth-1")
+    assert session.definitions(root.id, strategy="root_planning") == ()
+    assert session.definitions(manager.id, strategy="decomposition") == ()
+    spec_defs = session.definitions(specialist.id, strategy="specialist")
+    assert len(spec_defs) == 1
+    wire_name = spec_defs[0]["name"]
+
+    denied_mgr = session.invoke(ToolCall("c-mgr", wire_name, manager.id, "manager", {"key": "A"}, "exec-auth-1"))
+    denied_root = session.invoke(ToolCall("c-root", wire_name, root.id, "root", {"key": "A"}, "exec-auth-1"))
+    allowed_spec = session.invoke(ToolCall("c-spec", wire_name, specialist.id, "specialist", {"key": "A"}, "exec-auth-1"))
+
+    assert not denied_mgr.success and denied_mgr.error_type == "ToolNotAssigned"
+    assert not denied_root.success and denied_root.error_type == "ToolNotAssigned"
+    assert allowed_spec.success and allowed_spec.output == {"record_code": "VAL-A"}

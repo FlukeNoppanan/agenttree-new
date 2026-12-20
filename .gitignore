@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv-build/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.pyright/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+!.env.railway.example
+*.key
+*.pem
+*.p12
+*.pfx
+.aws/
+
+# Local databases, runtime data, and release archives
+*.db
+*.sqlite
+*.sqlite3
+data/
+.release/
+Agenttree-Studio/workspace/*
+!Agenttree-Studio/workspace/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

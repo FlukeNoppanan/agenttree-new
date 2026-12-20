@@ -1,0 +1,11 @@
+{
+  "objective": "Produce an actionable kitchen plan from a limited set of listed supplies and independently verify the result.",
+  "reviewed_work": {
+    "inventory": "Ingredient analysis and compatible methods. This is a work note.",
+    "constraints": "Constraints and substitutions to check. This is a work note.",
+    "verification": "Verified the supplied constraints for the proposed method."
+  },
+  "initial_root_feedback": "The manager workflow passed. The supplied material is an internal handoff and the final deliverable is missing.",
+  "assembled_answer": "Preparation plan\n\n1. Measure the listed ingredients.\n2. Follow the agreed method.\n\nIndependent verification: the plan uses the listed equipment and ingredients.",
+  "partial_answer": "Ingredient analysis completed. Confirm the available equipment before preparing the dish."
+}

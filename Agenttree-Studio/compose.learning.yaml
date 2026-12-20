@@ -1,0 +1,12 @@
+# Optional overlay. Run it with the existing Studio Compose project.
+services:
+  backend:
+    environment:
+      AGENTTREE_LEARNING_SEARXNG_ORIGIN: http://searxng:8080
+  searxng:
+    image: ${AGENTTREE_LEARNING_SEARXNG_IMAGE:-searxng/searxng@sha256:a20a461d9fc6b6ac3715291d8aa2b180ba0ce479a0663cbe068a5ee95e77f7b9}
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${AGENTTREE_LEARNING_SEARXNG_SECRET:?Set a private SearXNG secret before enabling the optional Compose overlay}
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro

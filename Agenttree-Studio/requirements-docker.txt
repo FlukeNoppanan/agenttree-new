@@ -1,0 +1,5 @@
+-r requirements-base.txt
+-c requirements-release-constraints.txt
+
+# Stage the checksummed release candidate before building either Dockerfile.
+agenttree[providers,mcp] @ file:///app/.release/core/agenttree-0.2.3rc3-py3-none-any.whl

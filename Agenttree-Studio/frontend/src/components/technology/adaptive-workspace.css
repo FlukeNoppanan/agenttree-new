@@ -1,0 +1,101 @@
+.approved-shell .orbit-main {
+  --workspace-gutter:clamp(16px,2.25vw,40px);
+  position:relative;
+  isolation:isolate;
+  max-width:var(--page-max-width, 1500px);
+  padding-inline:var(--workspace-gutter);
+  padding-block-start:clamp(18px,2vw,35px);
+}
+.approved-shell .orbit-main[data-workspace=canvas] {
+  max-width:none;
+}
+.approved-shell .orbit-main[data-workspace=standard] > :not(.tech-main-environment) {
+  margin-inline:0;
+}
+.approved-shell :is(.team-detail,.orbit-architect,.orbit-architect-progress,.orbit-qualification,.users-workspace,.orbit-chat,.settings-workspace) {
+  inline-size:100%;
+  max-inline-size:none;
+}
+.approved-shell .orbit-architect-stage { max-width:none; }
+.approved-shell .orbit-architect-stage[data-proposal=false] {
+  grid-template-columns:minmax(0,1.26fr) minmax(290px,1fr);
+  gap:clamp(16px,2vw,36px);
+}
+.approved-shell .orbit-architect-stage[data-proposal=false] :is(textarea,[role=listbox]) { max-inline-size:92ch; }
+.approved-shell .orbit-architect-stage .orbit-brief-label { position:relative; }
+.approved-shell .orbit-architect-stage .approved-architect-intent,
+.approved-shell .orbit-generation-art,
+.approved-shell .orbit-scan-stage { align-self:stretch; }
+.approved-shell .orbit-architect-stage .approved-architect-intent .architect-assembly {
+  width:min(100%,360px); height:auto; max-height:370px;
+}
+.approved-shell .orbit-generation-art .architect-assembly,
+.approved-shell .orbit-scan-stage .discovery-scanner {
+  width:min(100%,350px); height:auto; max-height:340px;
+}
+.approved-shell .orbit-generation-status :is(p,li), .approved-shell .orbit-scan-details p { max-inline-size:82ch; }
+.approved-shell :is(.orbit-generation-status,.orbit-scan-details) { min-inline-size:0; }
+.approved-shell .architect-proposal-workspace { grid-template-columns:minmax(0,1fr) minmax(290px,29%); gap:clamp(12px,1.25vw,28px); }
+.approved-shell .architect-proposal-inspector { max-height:clamp(490px,65dvh,780px); }
+.approved-shell .team-graph-viewport { max-height:clamp(565px,68dvh,820px); }
+.approved-shell .team-graph-content { margin-inline:auto; }
+.approved-shell .architect-blueprint-frame > .team-graph-content { margin:0; }
+.approved-shell .team-library-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,294px),1fr)); gap:clamp(12px,1.15vw,22px); }
+.approved-shell .team-library-grid .team-card-glyph { width:clamp(75px,6.1vw,111px); }
+.approved-shell .team-card-title p { max-inline-size:58ch; }
+.approved-shell .orbit-model-library .orbit-provider-gallery {
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));
+  gap:clamp(12px,1.2vw,24px);
+}
+.approved-shell .orbit-model-library .studio-provider-card:has(.studio-provider-catalog) { grid-column:1/-1; }
+.approved-shell .orbit-model-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr)); }
+.tech-tool-catalog { grid-template-columns:repeat(auto-fill,minmax(min(100%,275px),1fr)); }
+.tech-tool-catalog article p { max-inline-size:52ch; }
+.approved-shell .orbit-chat .orbit-chat-layout { grid-template-columns:minmax(200px,clamp(218px,20vw,325px)) minmax(0,1fr); }
+.approved-shell .orbit-chat .chat-conversation { min-width:0; }
+.approved-shell .orbit-chat :is(.user-chat-messages,.user-chat-compose) { padding-inline:clamp(12px,4vw,82px); }
+.approved-shell .orbit-chat .user-chat-message { max-inline-size:min(100%,92ch); }
+.approved-shell .orbit-chat .user-chat-compose form { max-inline-size:1180px; margin-inline:auto; }
+.approved-shell .orbit-policy-workspace { grid-template-columns:minmax(176px,clamp(220px,18vw,295px)) minmax(0,1fr); gap:clamp(15px,2vw,40px); }
+.approved-shell .studio-setting-row > div:first-child p { max-inline-size:86ch; }
+.approved-shell .orbit-qualification-job.studio-job-panel { grid-template-columns:minmax(245px,.78fr) minmax(0,1.22fr); }
+.approved-shell .orbit-health-brief { gap:clamp(12px,1.5vw,25px); }
+.approved-shell .approved-health .orbit-queue-bars { max-inline-size:920px; }
+
+@media(min-width:1450px) {
+  .approved-shell .orbit-main .approved-run-inspector { grid-template-columns:minmax(165px,218px) minmax(0,1fr); gap:24px; }
+  .approved-shell .approved-run-inspector .studio-run-links { position:sticky; top:69px; flex-direction:column; align-items:stretch; }
+  .approved-shell .approved-run-inspector .studio-run-links a { text-align:start; }
+}
+@media(min-width:1780px) {
+  .approved-shell .approved-playground .playground-workspace { grid-template-columns:minmax(290px,.75fr) minmax(0,1.7fr) minmax(255px,.65fr); }
+  .approved-shell .approved-playground .playground-live { order:0; }
+  .approved-shell .approved-playground .playground-test { grid-column:auto; max-height:clamp(555px,70dvh,760px); }
+  .approved-shell .approved-playground .playground-test form { display:block; }
+  .approved-shell .approved-playground .playground-test form > * + * { margin-block-start:10px; }
+  .approved-shell .approved-playground .playground-activity { grid-column:auto; max-height:clamp(555px,70dvh,760px); }
+  .approved-shell .approved-health .orbit-health-brief { grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+}
+@media(max-width:900px) {
+  .approved-shell .architect-proposal-workspace { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:760px) {
+  .approved-shell .orbit-architect-stage[data-proposal=false],
+  .approved-shell .orbit-qualification-job.studio-job-panel,
+  .approved-shell .orbit-policy-workspace { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:700px) {
+  .approved-shell .orbit-main { --workspace-gutter:16px; }
+  .approved-shell .orbit-chat .orbit-chat-layout { grid-template-columns:minmax(0,1fr); }
+}
+
+
+.approved-shell .user-workspace { max-inline-size:1720px; }
+
+.approved-shell .studio-dashboard.approved-home { max-width:none; }
+.approved-shell .dashboard-hero-copy > p { max-inline-size:72ch; }
+@media(min-width:1780px) {
+  .approved-shell .dashboard-content[data-has-activity=true] { grid-template-columns:minmax(0,1fr) minmax(365px,29%); }
+  .approved-shell .dashboard-panel dd { overflow-wrap:anywhere; }
+  .approved-shell .dashboard-apps .user-app-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

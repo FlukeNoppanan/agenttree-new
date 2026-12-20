@@ -1,0 +1,17 @@
+.architect-save-dialog { max-width: min(560px,calc(100% - 28px)); }
+.team-save-station { position:relative; }
+.team-save-station > svg { position:absolute; inset:-76px 16px auto auto; width:105px; height:62px; opacity:.67; pointer-events:none; }
+.team-save-choices { display:grid; gap:8px; }
+.team-save-choices label { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:start; gap:10px; padding:11px; border:1px solid var(--border); border-radius:10px; cursor:pointer; }
+.team-save-choices label[data-selected=true] { background:var(--accent); border-color:var(--primary); }
+.team-save-choices input { margin-top:4px; }
+.team-save-choices label > svg { color:var(--primary); }
+.team-save-choices small { display:block; color:var(--muted-foreground); margin-top:3px; }
+.team-save-feedback { color:var(--muted-foreground); border-inline-start:2px solid var(--primary); padding-inline-start:11px; font-size:.86rem; }
+.team-graph-node[data-validation-issue=true] { border-style:dashed; border-color:var(--warning); }
+.architect-proposal:is([data-save-stage=validating],[data-save-stage=approving]) .team-graph-wires path { stroke:var(--primary); animation:activation-wave 1.8s ease-in-out 2; }
+@keyframes activation-wave { 50% { stroke-opacity:.4; stroke-width:3.5; } }
+.team-save-confirmed { position:relative; isolation:isolate; display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid color-mix(in srgb,var(--success) 45%,var(--border)); border-radius:10px; background:var(--card); padding:7px 12px; margin-block-end:12px; color:var(--success); }
+.team-save-confirmed p { display:flex; align-items:center; gap:7px; font-weight:650; }
+.team-save-confirmed > svg { position:absolute; inset:0 65px auto auto; z-index:-1; width:91px; height:100%; opacity:.55; }
+.team-save-confirmed .tech-packet { animation:tech-signal-travel 1.6s var(--motion-out); }

@@ -1,0 +1,4 @@
+-r requirements-base.txt
+
+# Local development uses the sibling AgentTree Core checkout.
+-e "../Agenttree Core[providers,mcp]"

@@ -1,0 +1,322 @@
+"""Compose and review the exact candidate the caller may receive."""
+
+from contextlib import nullcontext
+from dataclasses import replace
+
+from agenttree.core.candidates import RECOVERABLE_QUALITY_ERRORS
+from agenttree.core.execution_control import check_execution
+from agenttree.core.manager_output import manager_work, normalize_manager_output
+from agenttree.core.result_integrity import claims_runtime_failure, deliverable, deterministic_acceptance_issues
+from agenttree.exceptions import DecisionOutputError
+from agenttree.models import ExecutionEvent, ReviewDecision, ReviewResult
+from agenttree.orchestration.engine import _journal_action
+from agenttree.orchestration.models import FinalResult, FinalRevisionRecord, FinalStatus
+
+
+def _review_scope(review, current):
+    metadata = review.metadata
+    managers = {item.manager_id: item for item in current.manager_results}
+    subtasks = {outcome.subtask_id: outcome for group in managers.values() for outcome in group.subtask_outcomes}
+
+    def targets(key, valid):
+        values = metadata.get(key, ())
+        return {value for value in values if isinstance(value, str) and value in valid} if isinstance(values, (list, tuple)) else set()
+
+    scope = metadata.get("revision_scope")
+    manager_ids = targets("target_manager_ids", managers)
+    subtask_ids = targets("target_subtask_ids", subtasks)
+    if scope not in ("root_synthesis", "manager_synthesis", "specialist", "unrecoverable"):
+        scope = "specialist" if subtask_ids else "manager_synthesis" if manager_ids else "root_synthesis"
+    if scope == "manager_synthesis" and not manager_ids:
+        manager_ids = {key for key, manager in managers.items() if "synthesis_error" in manager.metadata}
+        if not manager_ids and len(managers) == 1:
+            manager_ids = set(managers)
+    if scope == "specialist" and not subtask_ids:
+        subtask_ids = {key for key, item in subtasks.items() if item.decision is not ReviewDecision.PASS}
+    return scope, manager_ids, subtask_ids
+
+
+def finalize_delivery(context, current):
+    task, root = context.task, context._root
+    engine = context._engine
+    trace = current.trace.clone()
+    reviews, revisions = [], []
+    pending_managers = {item.manager_id for item in current.manager_results}
+    time_budget = context._time_budget
+    feedback = ""
+    completed_revision = None
+    approved_output = partial = None
+    approved_operation = None
+    stop = "revision_budget"
+    attempts = 0
+    last_provider_error = None
+    required_managers = set(current.metadata.get("required_manager_ids", ()))
+    plan = context.state.orchestration_plan
+    if plan and plan.triage_result:
+        required_managers.update(plan.triage_result.metadata.get("required_manager_ids", ()))
+
+    def emit(event_type, actor_id=root.id, **metadata):
+        trace.append(ExecutionEvent(task_id=task.id, event_type=event_type,
+                                    actor_id=actor_id, metadata=metadata))
+
+    def synthesize_managers(current, index):
+        groups = []
+        remaining_syntheses = sum(group.manager_id in pending_managers for group in current.manager_results)
+        for group in current.manager_results:
+            if group.manager_id not in pending_managers:
+                groups.append(group)
+                continue
+            check_execution()
+            remaining_syntheses -= 1
+            manager = engine._get_selected_manager(group.manager_id)
+            work = manager_work(group)
+            metadata = {key: value for key, value in group.metadata.items()
+                        if key not in {"manager_output", "synthesis_error"}}
+            if not any(item["accepted_outputs"] for item in work):
+                groups.append(replace(group, metadata={**metadata, "synthesis_error": "no_reviewed_work"}))
+                continue
+            emit("manager.synthesis.started", manager.id, revision=index)
+            previous = group.metadata.get("manager_output")
+            try:
+                reserve = time_budget.synthesis_reserve(remaining_syntheses+2, remaining_syntheses+3) if time_budget else 0.
+                with time_budget.provider_slot(reserve) if time_budget else nullcontext():
+                    output = _journal_action(
+                        f"manager:{group.manager_id}:synthesis:{index}", "manager.synthesis",
+                        (task.id, group.manager_id, work, feedback, previous),
+                        lambda: normalize_manager_output(context._manager_synthesizer.synthesize(
+                            task, manager, work, feedback=feedback, previous=previous)), manager.id,
+                    )
+            except RECOVERABLE_QUALITY_ERRORS as error:
+                check_execution()
+                metadata["synthesis_error"] = type(error).__name__
+                emit("manager.synthesis.failed", manager.id, revision=index, error_type=type(error).__name__)
+            else:
+                metadata["manager_output"] = output
+                emit("manager.synthesis.completed", manager.id, revision=index, kind=output["kind"],
+                     missing_count=len(output["missing_requirements"]))
+            groups.append(replace(group, metadata=metadata))
+        return replace(current, manager_results=tuple(groups), trace=trace)
+
+    def make_result():
+        is_partial = partial is not None and approved_output is None
+        success = approved_output is not None
+        status = FinalStatus.COMPLETED if success else FinalStatus.PARTIAL if is_partial else FinalStatus.FAILED
+        review = reviews[-1] if reviews else ReviewResult(
+            ReviewDecision.FAIL, root.id, "No final candidate was reviewed", {"review_performed": False})
+        content = engine._aggregate_final_content(current)
+        return FinalResult(
+            task.id, root.id, success, content, status, current.manager_results, review, tuple(reviews),
+            attempts, tuple(revisions), trace,
+            metadata={"candidate_selection": {"selected_round": completed_revision, "stop_reason": stop},
+                      "root_artifact_operation": approved_operation,
+                      "reviewed_delivery_route": True, "revision_feedback": feedback,
+                      "required_manager_ids": tuple(sorted(required_managers)),
+                      **({"partial_delivery": {"limitations": partial[1], "stop_reason": stop}}
+                         if is_partial else {})},
+            final_output=approved_output, usage=context._usage.summary(),
+            error=None if success else {"type": "IncompleteDeliverable" if is_partial else last_provider_error or "NoUsableResult",
+                                        "message": "Final requirements remain unresolved" if is_partial else
+                                        "No reviewed deliverable was available"},
+            partial_output=partial[0] if is_partial else None,
+        )
+
+    for index in range(context._config.max_final_revisions + 1):
+        check_execution()
+        current = synthesize_managers(current, index)
+        if index:
+            revisions.append(FinalRevisionRecord(index, feedback, replace(current, trace=trace.clone())))
+            emit("orchestration.final_revision_completed", revision_number=index)
+
+        operation = f"root:delivery_synthesis:{index}"
+        candidate = None
+        review_stage = "final_delivery"
+        emit("root.synthesis.started", revision=index)
+        try:
+            from agenttree.core.root import synthesis_context
+            snapshot = make_result()
+            reserve = time_budget.synthesis_reserve(1, 2) if time_budget else 0.
+            with time_budget.provider_slot(reserve) if time_budget else nullcontext():
+                candidate = _journal_action(operation, "root.synthesis", (task.id, synthesis_context(task, snapshot), feedback),
+                                            lambda: context._root_synthesizer.synthesize(task, root, snapshot), root.id)
+            if not deliverable(candidate, task):
+                raise DecisionOutputError("Root synthesis returned no usable deliverable")
+            last_provider_error = None
+            emit("root.synthesis.completed", revision=index)
+        except RECOVERABLE_QUALITY_ERRORS as error:
+            check_execution()
+            last_provider_error = type(error).__name__
+            emit("root.synthesis.failed", revision=index, error_type=type(error).__name__)
+            scoped = [(group.manager_id, group.metadata.get("manager_output")) for group in current.manager_results]
+            candidate = "\n\n".join(output["content"] for _, output in scoped if output and output["kind"] == "deliverable")
+            review_stage = "partial_delivery"
+            if not deliverable(candidate, task):
+                stop = "synthesis_unavailable"
+                if index < context._config.max_final_revisions:
+                    feedback = "Root synthesis did not produce a complete response. Retry with the existing reviewed Manager work."
+                    pending_managers = {group.manager_id for group in current.manager_results
+                                        if group.metadata.get("synthesis_error") not in (None, "no_reviewed_work")}
+                    attempts += 1
+                    emit("orchestration.final_revision_started", revision_number=attempts, revision_scope="root_synthesis")
+                    continue
+                break
+
+        candidate = candidate.strip()
+        from agenttree.core.artifacts import current_artifact_session
+        artifacts = current_artifact_session()
+        refs = artifacts.final_refs(current.manager_results, success=True, root_operation=operation) if artifacts else ()
+        missing_managers = {group.manager_id for group in current.manager_results
+                            if not group.metadata.get("manager_output") or
+                            group.metadata["manager_output"]["missing_requirements"]}
+        missing_required = (required_managers - {group.manager_id for group in current.manager_results}) | (required_managers & missing_managers)
+        budget_gaps = {group.manager_id for group in current.manager_results if any(
+            item.metadata.get("execution_budget_exhausted") or item.metadata.get("blocked_dependencies")
+            for item in group.subtask_outcomes
+        )} if time_budget else set()
+        missing_required |= budget_gaps
+        review_context = replace(current, metadata={**current.metadata, "review_stage": review_stage,
+            "final_candidate": candidate, "revision_feedback": feedback,
+            "missing_required_manager_ids": tuple(sorted(missing_required)),
+            "produced_files": [{"name": ref.name, "path": ref.path, "media_type": ref.media_type} for ref in refs]})
+        emit("orchestration.final_review_started", review_number=index + 1, review_stage=review_stage)
+        try:
+            review = _journal_action(f"root:delivery_review:{index}", "root.final_review",
+                (task.id, review_context.metadata, current.manager_results),
+                lambda: context._final_reviewer.review(task, root, review_context), root.id)
+        except RECOVERABLE_QUALITY_ERRORS as error:
+            check_execution()
+            last_provider_error = type(error).__name__
+            stop = "review_unavailable"
+            emit("orchestration.final_review_failed", review_number=index + 1, error_type=type(error).__name__)
+            break
+        engine._validate_final_review_result(root.id, review)
+        findings = deterministic_acceptance_issues(task, candidate)
+        if findings:
+            emit("delivery.deterministic_validation_failed", revision=index, findings=findings)
+            metadata = {**review.metadata, "partial_delivery_allowed": False, "deliverable_usable": False}
+            decision = review.decision
+            if decision is ReviewDecision.PASS and not missing_required:
+                decision = ReviewDecision.REVISE
+                metadata["revision_scope"] = "root_synthesis"
+                from agenttree.tools.runtime import _active_tool_session
+                session = _active_tool_session.get()
+                if session is not None and (missing_tools := session.missing_required_tools()):
+                    targets = [outcome.subtask_id for group in current.manager_results
+                               for outcome in group.subtask_outcomes
+                               if any(missing_tools.intersection(session.bindings.tool_ids_for(item.specialist_id))
+                                      for item in outcome.executions)]
+                    if targets:
+                        metadata.update(revision_scope="specialist", target_subtask_ids=targets)
+                    else:
+                        managers = [group.manager_id for group in current.manager_results
+                                    if missing_tools.intersection(session.bindings.tool_ids_for(group.manager_id))]
+                        if managers:
+                            metadata.update(revision_scope="manager_synthesis", target_manager_ids=managers)
+            review = replace(review, decision=decision, metadata=metadata,
+                             feedback=" ".join([review.feedback, *findings]).strip())
+        reviews.append(review)
+        status_conflict = claims_runtime_failure(candidate)
+        if status_conflict:
+            stop = "runtime_status_conflict"
+            emit("delivery.runtime_status_conflict", revision=index, review_decision=review.decision.value)
+            if review.decision is ReviewDecision.FAIL:
+                if partial is not None:
+                    context._discard_partial_candidate(index + 1)
+                partial = None
+                break
+            if index == context._config.max_final_revisions:
+                emit("orchestration.final_revision_limit_reached", max_final_revisions=context._config.max_final_revisions)
+                break
+            if ((review.decision is ReviewDecision.PASS and not missing_required)
+                    or (review.decision is ReviewDecision.REVISE and _review_scope(review, current)[0] == "root_synthesis")):
+                feedback = "Remove the claim about overall execution failure. Report verified work and specific limitations; the application reports run status."
+                pending_managers = set()
+                attempts += 1
+                emit("orchestration.final_revision_started", revision_number=attempts, revision_scope="root_synthesis")
+                continue
+        explicit_partial = (not status_conflict and review.metadata.get("partial_delivery_allowed") is True
+                            and bool(review.feedback.strip()))
+        if explicit_partial:
+            partial = candidate, review.feedback.strip()
+        if (review.decision is ReviewDecision.PASS and review_stage == "final_delivery" and not missing_required
+                and review.metadata.get("deliverable_usable") is not False):
+            completed_revision, approved_output, approved_operation = index, candidate, operation
+            stop = "quality_target"
+            emit("orchestration.final_review_passed", review_number=index + 1)
+            break
+        if explicit_partial:
+            context._remember_candidate(make_result())
+        if review_stage == "partial_delivery":
+            stop = "synthesis_unavailable"
+            if index < context._config.max_final_revisions and review.decision is not ReviewDecision.FAIL:
+                feedback = review.feedback
+                pending_managers = set()
+                attempts += 1
+                emit("orchestration.final_revision_started", revision_number=attempts, revision_scope="root_synthesis")
+                continue
+        required_gate = review.decision is ReviewDecision.PASS and bool(missing_required) and review_stage == "final_delivery"
+        if (review.decision is not ReviewDecision.REVISE and not required_gate) or review_stage == "partial_delivery":
+            if not explicit_partial and review.decision is ReviewDecision.FAIL:
+                if partial is not None:
+                    context._discard_partial_candidate(index + 1)
+                partial = None
+            stop = "synthesis_unavailable" if review_stage == "partial_delivery" else "required_manager_work_missing" if missing_required else "review_ended"
+            emit("orchestration.final_review_failed", review_number=index + 1, feedback=review.feedback, decision=review.decision.value)
+            break
+
+        scope, pending_managers, targets = _review_scope(review, current)
+        feedback = review.feedback
+        if required_gate:
+            groups = [group for group in current.manager_results if group.manager_id in missing_required]
+            pending_managers = {group.manager_id for group in groups}
+            targets = {row["subtask_id"] for group in groups for row in manager_work(group) if not row["accepted_outputs"]}
+            scope = "specialist" if targets else "manager_synthesis"
+            feedback = "Required Manager evidence is missing or incomplete. Satisfy the assigned requirements with verified work before claiming completion."
+            emit("delivery.requirements.missing", manager_ids=tuple(sorted(missing_required)))
+        emit("orchestration.final_review_revision_requested", feedback=feedback, revision_scope=scope,
+             manager_ids=tuple(sorted(pending_managers)), subtask_ids=tuple(sorted(targets)))
+        if index == context._config.max_final_revisions:
+            stop = "revision_budget"
+            emit("orchestration.final_revision_limit_reached", max_final_revisions=context._config.max_final_revisions)
+            break
+        if scope == "unrecoverable" or (scope == "specialist" and not targets) or (scope == "manager_synthesis" and not pending_managers):
+            stop = "no_targeted_work" if scope != "unrecoverable" else "review_ended"
+            break
+        if scope == "specialist" and time_budget and time_budget.work_remaining() <= 0:
+            stop = "execution_budget_exhausted"
+            break
+        if scope in ("manager_synthesis", "specialist") and partial is not None:
+            context._discard_partial_candidate(index + 1)
+            partial = None
+        attempts += 1
+        emit("orchestration.final_revision_started", revision_number=attempts, revision_scope=scope)
+        if scope == "specialist":
+            if current.execution is None or current.execution.delegation is None:
+                stop = "no_targeted_work"
+                break
+            revision_task = engine._final_revision_task(task=task, root_agent_id=root.id,
+                                                       revision_number=attempts, feedback=feedback)
+            revision_task.metadata["final_revision"]["targets"] = tuple(sorted(targets))
+            prior = {group.manager_id: group for group in current.manager_results}
+            try:
+                updated = engine._reconsider(current, engine._execution_from_manager_review(current), revision_task,
+                                             targets, feedback, context._manager_reviewer, context.executor,
+                                             context._config.max_manager_revisions, invalidate_on_change=True,
+                                             time_budget=time_budget)
+            except RECOVERABLE_QUALITY_ERRORS as error:
+                check_execution()
+                stop = type(error).__name__
+                break
+            trace = updated.trace.clone()
+            changed = {group.manager_id for group in updated.manager_results
+                       if group.subtask_outcomes != prior[group.manager_id].subtask_outcomes}
+            current = replace(updated, trace=trace,
+                              manager_results=tuple(group if group.manager_id in changed else prior[group.manager_id]
+                                                    for group in updated.manager_results))
+            pending_managers = changed
+
+    emit("candidate.final.selected", selected_round=completed_revision, stop_reason=stop,
+         partial_available=partial is not None and approved_output is None)
+    emit("orchestration.final_result_created", success=approved_output is not None,
+         partial=partial is not None and approved_output is None)
+    emit("execution.completed" if approved_output is not None else "execution.failed")
+    return make_result()
