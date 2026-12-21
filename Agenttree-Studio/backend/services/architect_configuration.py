@@ -162,8 +162,19 @@ def pick_member(db, settings, role, *, needs_tool, needs_stream, preferred, sugg
     if settings.requested.model_mode == "manual" and preferred in by_id:
         return by_id[preferred], "preferred"
     # Provider prices are not in the registry. A remote model must be explicitly
-    # selected before it can become a new binding with an unknown price.
-    candidates = [model for model in candidates if model.local_endpoint or model.id == settings.architect_model_id]
+    # selected (via role_model_ids, preferred model, or an explicit Team Provider
+    # choice in automatic mode) before it can become a new binding.
+    explicit_team_provider = (
+        settings.requested.team_provider_id
+        if settings.requested.model_mode == "automatic"
+        else None
+    )
+    candidates = [
+        model for model in candidates
+        if model.local_endpoint
+        or model.id == settings.architect_model_id
+        or (explicit_team_provider and model.provider_connection_id == explicit_team_provider)
+    ]
     if not candidates:
         return None, "missing"
 

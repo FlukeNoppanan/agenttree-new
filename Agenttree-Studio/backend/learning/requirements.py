@@ -1,5 +1,6 @@
 """Deterministic analysis and privacy-limited public research topics."""
 
+import json
 import re
 from unicodedata import normalize
 
@@ -10,6 +11,26 @@ TOPICS = {
     "translation": ("literary translation terminology and editorial review", (
         "translation", "translate", "chinese novels", "literary", "glossary", "terminology",
         "แปลภาษา", "แปลนิยาย", "แปลบทความ", "แปลเอกสาร", "การแปล", "นักแปล", "นิยายจีน", "วรรณกรรมแปล", "อภิธานศัพท์")),
+    "security": ("web application security, RBAC and audit controls", (
+        "web security", "security audit", "rbac", "owasp", "jwt", "cors", "rate limiting",
+        "authentication", "authorization", "vulnerability", "penetration test", "appsec",
+        "ความปลอดภัยเว็บ", "ความปลอดภัยแอปพลิเคชัน", "ตรวจสอบสิทธิ์", "ตรวจสอบความปลอดภัย", "ช่องโหว่")),
+    "devops": ("DevOps, SRE incident response, backup and observability", (
+        "devops", "sre", "incident response", "runbook", "backup/restore", "zero-downtime",
+        "docker compose", "kubernetes", "ci/cd", "site reliability", "postmortem",
+        "แผนรับมือเหตุฉุกเฉิน", "สำรองข้อมูล", "กู้คืนระบบ", "รันบุ๊ก")),
+    "ai_systems": ("multi-provider LLM routing, caching, fallback and model evaluation", (
+        "llm routing", "multi-provider llm", "semantic caching", "fallback policy", "model evaluation",
+        "benchmark", "ollama", "cerebras", "prompt engineering", "multi-agent",
+        "กลยุทธ์การจัดการ llm", "การจัดการ llm", "ประเมินโมเดล", "เปรียบเทียบโมเดล")),
+    "product": ("product positioning, pricing tiers and go-to-market strategy", (
+        "go-to-market", "gtm", "product positioning", "pricing tier", "value proposition",
+        "audience messaging", "product strategy", "launch plan",
+        "กลยุทธ์ผลิตภัณฑ์", "แผนการตลาด", "จุดขายผลิตภัณฑ์", "โครงสร้างราคา")),
+    "backend_api": ("backend API, notification, webhook and resilient queue architecture", (
+        "webhook delivery", "notification", "dead-letter queue", "dlq", "idempotency",
+        "exponential backoff", "hmac signature", "message queue", "event-driven",
+        "ระบบส่งแจ้งเตือน", "สถาปัตยกรรมระบบส่งแจ้งเตือน", "ออกแบบ api")),
     "network": ("enterprise campus network design", (
         "network architecture", "network design", "enterprise network", "campus network", "vlan",
         "routing", "dhcp", "dns", "firewall", "acl", "subnet", "subnetting", "ip addressing",
@@ -25,6 +46,7 @@ TOPICS = {
         "วิดีโอเกม", "ออกแบบเกม", "พัฒนาเกม", "เกม rpg")),
     "document": ("document review and editorial quality assurance", (
         "document", "editorial", "report", "draft", "review", "legal document", "contract review",
+        "technical specification", "design document", "tdd",
         "เอกสาร", "รายงาน", "ตรวจแก้", "บรรณาธิการ")),
     "data": ("retail sales data analytics and statistical modeling", (
         "dataset", "statistics", "statistical", "data analysis", "sales analytics", "retail analytics",
@@ -152,8 +174,62 @@ _PRIVATE = re.compile(
 )
 
 
+def unwrap_structured_brief(value: str) -> str:
+    """Extract clean human-readable prose if a caller passed a JSON requirement envelope."""
+    if not isinstance(value, str):
+        return ""
+    stripped = value.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return value
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return value
+    if not isinstance(parsed, dict):
+        return value
+    # Only unwrap known requirement / lifecycle envelopes (never arbitrary JSON user text).
+    envelope_keys = {"specification", "attachment_ids", "conversation_id", "message_id", "goal", "summary", "objective", "requirements"}
+    if not (envelope_keys & set(parsed.keys())):
+        return value
+    spec = parsed.get("specification") if isinstance(parsed.get("specification"), dict) else parsed
+    lines: list[str] = []
+    for field, label in (
+        ("objective", ""),
+        ("goal", ""),
+        ("summary", ""),
+    ):
+        text = spec.get(field) if isinstance(spec, dict) else None
+        if isinstance(text, str) and text.strip():
+            lines.append(f"{label}{text.strip()}")
+    if isinstance(spec, dict):
+        for field, label in (
+            ("deliverables", "Deliverables"),
+            ("constraints", "Constraints"),
+            ("capabilities", "Capabilities"),
+            ("verification", "Verification"),
+        ):
+            items = spec.get(field)
+            if isinstance(items, list):
+                cleaned = [str(item).strip() for item in items if isinstance(item, str) and item.strip()]
+                if cleaned:
+                    lines.append(f"{label}: " + "; ".join(cleaned))
+            elif isinstance(items, str) and items.strip():
+                lines.append(f"{label}: {items.strip()}")
+        for field, label in (("audience", "Audience"), ("domain", "Domain"), ("language", "Language")):
+            val = spec.get(field)
+            if isinstance(val, str) and val.strip():
+                lines.append(f"{label}: {val.strip()}")
+    size_note = parsed.get("original_team_size_requirement")
+    if isinstance(size_note, str) and size_note.strip() and size_note.strip() not in "\n".join(lines):
+        lines.append(size_note.strip())
+    if not lines:
+        return value
+    return "\n".join(lines)
+
+
 def private_text(value: str, limit: int = 6000) -> str:
-    return _PRIVATE.sub("[redacted]", sanitize_value(value))[:limit]
+    unwrapped = unwrap_structured_brief(value)
+    return _PRIVATE.sub("[redacted]", sanitize_value(unwrapped))[:limit]
 
 
 def classify_clause(clause: str, default_domain: str = "general") -> tuple[str, set[str], set[str]]:
@@ -192,6 +268,9 @@ def classify_clause(clause: str, default_domain: str = "general") -> tuple[str, 
                 # Generic 'monitoring' / 'telemetry' / 'เฝ้าระวัง' only maps to IT network/monitoring
                 # when IT/networking context is actually present (never ecology, agriculture, medical, ocean, etc.).
                 dom_facets.discard("monitoring")
+            if "identity_management" in dom_facets and not has_net_ctx:
+                # App-level RBAC / JWT / web security belongs to 'security', not enterprise 'network'.
+                dom_facets.discard("identity_management")
         if dom_name == "translation":
             # translation_fiction is a bilingual Experience Memory similarity facet;
             # only explicit glossary/terminology or serial continuity governance requires domain knowledge verification.

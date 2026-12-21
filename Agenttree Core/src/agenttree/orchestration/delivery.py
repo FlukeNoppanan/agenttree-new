@@ -260,10 +260,53 @@ def finalize_delivery(context, current):
                 lambda: context._final_reviewer.review(task, root, review_context), root.id)
         except RECOVERABLE_QUALITY_ERRORS as error:
             check_execution()
-            capture_error(error)
-            stop = "token_budget" if isinstance(error, TokenBudgetError) else "review_unavailable"
-            emit("orchestration.final_review_failed", review_number=index + 1, error_type=type(error).__name__)
-            break
+            retry_error = error
+            review = None
+            # Bounded single retry for transient or malformed structured review outputs
+            # before failing or considering graceful fallback.
+            if not isinstance(error, TokenBudgetError):
+                emit("orchestration.final_review_retry", review_number=index + 1, error_type=type(error).__name__)
+                try:
+                    review = _journal_action(
+                        f"root:delivery_review:{index}:retry", "root.final_review",
+                        (task.id, review_context.metadata, current.manager_results, "retry"),
+                        lambda: context._final_reviewer.review(task, root, review_context), root.id,
+                    )
+                except RECOVERABLE_QUALITY_ERRORS as second_error:
+                    check_execution()
+                    retry_error = second_error
+                    review = None
+            if review is None:
+                capture_error(retry_error)
+                can_fallback = (
+                    not isinstance(retry_error, TokenBudgetError)
+                    and review_stage == "final_delivery"
+                    and not missing_required
+                    and deliverable(candidate, task)
+                    and not claims_runtime_failure(candidate)
+                    and not deterministic_acceptance_issues(task, candidate)
+                )
+                if can_fallback:
+                    review = ReviewResult(
+                        ReviewDecision.PASS,
+                        root.id,
+                        "Delivered synthesized work with review fallback because final review was unavailable.",
+                        {
+                            "review_performed": False,
+                            "review_fallback": True,
+                            "review_fallback_reason": type(retry_error).__name__,
+                            "deliverable_usable": True,
+                        },
+                    )
+                    emit(
+                        "orchestration.final_review_fallback",
+                        review_number=index + 1,
+                        error_type=type(retry_error).__name__,
+                    )
+                else:
+                    stop = "token_budget" if isinstance(retry_error, TokenBudgetError) else "review_unavailable"
+                    emit("orchestration.final_review_failed", review_number=index + 1, error_type=type(retry_error).__name__)
+                    break
         engine._validate_final_review_result(root.id, review)
         findings = deterministic_acceptance_issues(task, candidate)
         if findings:

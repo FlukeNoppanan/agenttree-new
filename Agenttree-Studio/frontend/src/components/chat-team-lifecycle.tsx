@@ -7,6 +7,7 @@ import { summarizeFiveStepProgress } from "@/lib/chat-activity"
 import { FiveStepProgressList } from "@/components/chat-run-activity"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/select"
+import { useChatFirstBridge } from "@/components/chat-first/context"
 import { useChatFirst } from "@/components/chat-first/experience"
 
 export function lifecycleBusy(state?: string) {
@@ -26,10 +27,12 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   lifecycle: TeamLifecycle | null | undefined
   preferences?: { approval: Scope["mode"]; knowledge: ArchitectKnowledge }
   authorize: (scope: Scope) => Promise<void>
-  update: (action: "approve"|"execute"|"retry"|"cancel", approval?:{proposal_id:string;execute:boolean}, research?:boolean) => Promise<void>
+  update: (action: "approve"|"execute"|"retry"|"cancel", approval?:{proposal_id:string;execute:boolean}, research?:boolean, disableKnowledge?:boolean) => Promise<void>
 }) {
   const { t } = useTranslation()
   const preview = useChatFirst()
+  const { openSettings, hasTopBarHost } = useChatFirstBridge()
+  const useSettingsModal = preview || hasTopBarHost
   const [action, setAction] = useState<Scope["action"]>()
   const [approvalMode, setApprovalMode] = useState<Scope["mode"]>("manual")
   const [catalog, setCatalog] = useState<ArchitectCatalog>()
@@ -43,16 +46,29 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   const [pending, setPending] = useState(false)
   const operation = useRef(false)
   const [error, setError] = useState("")
+  const [errorCode, setErrorCode] = useState<string | undefined>()
   const eligible = catalog?.models.filter(item=>item.architect_eligible) || []
   const existing = lifecycle?.requirement_version === version ? lifecycle : undefined
 
   async function work(fn:()=>Promise<void>) {
     if (operation.current) return
-    operation.current=true;setPending(true);setError("")
+    operation.current=true;setPending(true);setError("");setErrorCode(undefined)
     try { await fn() }
-    catch (error) { setError(error instanceof ApiError ? error.message : t("teamLifecycle.actionError")) }
+    catch (err) {
+      if (err instanceof ApiError) { setError(err.message); setErrorCode(err.code) }
+      else { setError(t("teamLifecycle.actionError")); setErrorCode(undefined) }
+    }
     finally { operation.current=false;setPending(false) }
   }
+
+  const isKnowledgeDeadlock = Boolean(
+    (lifecycle?.state === "BLOCKED" && lifecycle.error_code === "LIFECYCLE_KNOWLEDGE_GATE")
+    || errorCode === "LIFECYCLE_RESEARCH_PERMISSION"
+    || errorCode === "LIFECYCLE_LEARNING_DISABLED"
+  )
+  const isBillingLimit = Boolean(
+    errorCode === "LIFECYCLE_BILLING_LIMIT" || lifecycle?.error_code === "LIFECYCLE_BILLING_LIMIT"
+  )
 
   function start(next:Scope["action"]) {
     setAction(next)
@@ -121,6 +137,23 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
         {lifecycle.can_retry && <Button size="sm" variant="outline" disabled={pending||busy}
           onClick={()=>void work(()=>update("retry",undefined,lifecycle.can_continue_research))}>
           {t(lifecycle.can_continue_research?"teamLifecycle.continueResearch":"workspace.retry")}</Button>}
+        {lifecycle.state==="BLOCKED" && lifecycle.error_code==="LIFECYCLE_KNOWLEDGE_GATE" && (
+          <>
+            <Button size="sm" variant="default" disabled={pending||busy}
+              onClick={()=>void work(()=>update("retry",undefined,false,true))}>
+              {t("teamLifecycle.proceedWithoutKnowledge")}
+            </Button>
+            {useSettingsModal ? (
+              <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("learning")}>
+                {t("teamLifecycle.openLearningSettings")}
+              </Button>
+            ) : (
+              <Button asChild size="sm" variant="outline">
+                <Link to="/settings?tab=learning">{t("teamLifecycle.openLearningSettings")}</Link>
+              </Button>
+            )}
+          </>
+        )}
         {(lifecycleBusy(lifecycle.state)||lifecycle.state==="TEAM_READY") && <Button size="sm" variant="ghost"
           disabled={pending||lifecycle.cancel_requested} onClick={()=>void work(()=>update("cancel"))}>{t("common.cancel")}</Button>}
       </div>
@@ -168,6 +201,54 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
       <p className="chat-compose-note">{t("teamLifecycle.budget")}</p>
       <Button type="submit" size="sm" disabled={pending||busy||(action==="create_team"&&!model)}>{t("teamLifecycle.authorize")}</Button>
     </form>}
-    {error && <p role="alert">{error}</p>}
+    {error && <div role="alert" className="space-y-2">
+      <p>{error}</p>
+      <div className="chat-assistant-selection">
+        {isBillingLimit && (useSettingsModal ? (
+          <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("runtime")}>
+            {t("teamLifecycle.configureProviderQuota")}
+          </Button>
+        ) : (
+          <Button asChild size="sm" variant="outline">
+            <Link to="/settings?tab=runtime">{t("teamLifecycle.configureProviderQuota")}</Link>
+          </Button>
+        ))}
+        {isKnowledgeDeadlock && !lifecycle && action === "create_team" && model && (
+          <Button type="button" size="sm" variant="default" disabled={pending||busy} onClick={()=>{
+            setKnowledge("off")
+            setRetain(false)
+            void work(()=>authorize({
+              action: "create_team", mode: approvalMode, execute, architect_model_id: model,
+              knowledge: "off", retain_knowledge: false, allow_external_models: allowModels,
+              allow_external_files: allowModels && allowFiles, execution_mode: mode, approved_tool_ids: tools,
+            }))
+          }}>
+            {t("teamLifecycle.proceedWithoutKnowledge")}
+          </Button>
+        )}
+        {isKnowledgeDeadlock && !lifecycle && (useSettingsModal ? (
+          <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("learning")}>
+            {t("teamLifecycle.openLearningSettings")}
+          </Button>
+        ) : (
+          <Button asChild size="sm" variant="outline">
+            <Link to="/settings?tab=learning">{t("teamLifecycle.openLearningSettings")}</Link>
+          </Button>
+        ))}
+      </div>
+    </div>}
+    {!error && isBillingLimit && (
+      <div className="chat-assistant-selection">
+        {useSettingsModal ? (
+          <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("runtime")}>
+            {t("teamLifecycle.configureProviderQuota")}
+          </Button>
+        ) : (
+          <Button asChild size="sm" variant="outline">
+            <Link to="/settings?tab=runtime">{t("teamLifecycle.configureProviderQuota")}</Link>
+          </Button>
+        )}
+      </div>
+    )}
   </section>
 }

@@ -208,43 +208,69 @@ class RunService:
             if self._execution is not None:
                 result = self._execution.execute(bundle, task)
             else:
-                self._lock_run(run)
-                if run.status == "cancelled":
-                    return self._read(run, detail=True)
-                handle = (self._core_runtime.recover(run.id, bundle) if recover
-                          else self._core_runtime.submit(
-                              run.id, bundle, task, timeout=self._remaining_timeout(deadline, timeout_seconds)))
-                self._database.commit()
-                while True:
-                    try:
-                        result = handle.result(timeout=0.1)
-                        break
-                    except ExecutionFailed:
-                        # A negative framework result remains inspectable; actual runtime
-                        # exceptions still propagate and retain their safe error category.
-                        state = bundle.runtime.last_state
-                        if state is None or state.final_result is None:
-                            raise
-                        result = state.final_result
-                        break
-                    except TimeoutError:
-                        info = handle.status()
-                        self._lock_run(run)
-                        if run.status not in {"cancelled", "cancellation_requested"}:
-                            run.status = (
-                                "cancellation_requested"
-                                if info.state is ExecutionState.CANCELLATION_REQUESTED
-                                else "running"
+                from contextlib import nullcontext
+                from backend.services.local_provider_guard import (
+                    acquire_local_ollama_slots,
+                    local_ollama_connection_ids,
+                )
+
+                local_ollama_ids = local_ollama_connection_ids(version)
+
+                def _on_local_ollama_wait(conn_id: str) -> None:
+                    self._append_public_event(run, "provider.local_queue.waiting", {
+                        "run_id": run.id,
+                        "provider_connection_id": conn_id,
+                        "reason": "local_ollama_gpu_busy",
+                    })
+                    self._database.commit()
+
+                local_guard = (
+                    acquire_local_ollama_slots(
+                        local_ollama_ids,
+                        timeout=self._remaining_timeout(deadline, timeout_seconds),
+                        on_waiting=_on_local_ollama_wait,
+                    )
+                    if local_ollama_ids
+                    else nullcontext()
+                )
+                with local_guard:
+                    self._lock_run(run)
+                    if run.status == "cancelled":
+                        return self._read(run, detail=True)
+                    handle = (self._core_runtime.recover(run.id, bundle) if recover
+                              else self._core_runtime.submit(
+                                  run.id, bundle, task, timeout=self._remaining_timeout(deadline, timeout_seconds)))
+                    self._database.commit()
+                    while True:
+                        try:
+                            result = handle.result(timeout=0.1)
+                            break
+                        except ExecutionFailed:
+                            # A negative framework result remains inspectable; actual runtime
+                            # exceptions still propagate and retain their safe error category.
+                            state = bundle.runtime.last_state
+                            if state is None or state.final_result is None:
+                                raise
+                            result = state.final_result
+                            break
+                        except TimeoutError:
+                            info = handle.status()
+                            self._lock_run(run)
+                            if run.status not in {"cancelled", "cancellation_requested"}:
+                                run.status = (
+                                    "cancellation_requested"
+                                    if info.state is ExecutionState.CANCELLATION_REQUESTED
+                                    else "running"
+                                )
+                                run.cancellation_requested_at = info.cancellation_requested_at
+                            run.metrics_json = sanitize_for_persistence(
+                                info.metrics, bundle.sensitive_values,
                             )
-                            run.cancellation_requested_at = info.cancellation_requested_at
-                        run.metrics_json = sanitize_for_persistence(
-                            info.metrics, bundle.sensitive_values,
-                        )
-                        self._drain_core_events(run, handle, bundle)
-                        self._persist_artifact_refs(
-                            run, handle.artifacts(), bundle.sensitive_values,
-                        )
-                        self._database.commit()
+                            self._drain_core_events(run, handle, bundle)
+                            self._persist_artifact_refs(
+                                run, handle.artifacts(), bundle.sensitive_values,
+                            )
+                            self._database.commit()
             # Cancellation may have been committed by another request while
             # this worker waited for Core. Reload before writing a late result.
             self._lock_run(run)

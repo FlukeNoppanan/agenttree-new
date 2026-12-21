@@ -35,6 +35,13 @@ def manager_work(manager_result):
     return rows
 
 
+_EMPTY_MISSING_MARKERS = frozenset({
+    "none", "n/a", "na", "nil", "null", "-", "—", "nothing", "no",
+    "none missing", "nothing missing", "no missing requirements", "all requirements met",
+    "ไม่มี", "ไม่มีข้อขาดตกบกพร่อง", "ครบถ้วน", "ครบถ้วนแล้ว",
+})
+
+
 def normalize_manager_output(value):
     if not isinstance(value, dict) or value.get("kind") not in ("handoff", "deliverable"):
         raise DecisionOutputError("Manager synthesis must identify a handoff or a scoped deliverable")
@@ -42,7 +49,12 @@ def normalize_manager_output(value):
     missing = value.get("missing_requirements", [])
     if not isinstance(missing, list) or len(missing) > 24 or any(not isinstance(item, str) for item in missing):
         raise DecisionOutputError("missing_requirements must be an array of brief text entries")
-    return {"kind": value["kind"], "content": body, "missing_requirements": [item.strip() for item in missing if item.strip()]}
+    cleaned = [
+        item.strip()
+        for item in missing
+        if item.strip() and item.strip().casefold().rstrip(".") not in _EMPTY_MISSING_MARKERS
+    ]
+    return {"kind": value["kind"], "content": body, "missing_requirements": cleaned}
 
 
 class BaseManagerSynthesizer(ABC):

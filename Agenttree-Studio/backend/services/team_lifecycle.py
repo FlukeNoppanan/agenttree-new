@@ -138,7 +138,11 @@ def _design_request(db, room, user, scope, frozen, files):
             problem("LIFECYCLE_RETENTION_PERMISSION", "Knowledge retention is disabled by policy.", 403)
         learning = LearningOptions(knowledge_mode="akaa", external_research=scope.knowledge == "research",
                                    retain=scope.retain_knowledge)
-    brief = {key: val for key, val in frozen.items() if key != "input_documents"}
+    brief = {
+        key: val for key, val in frozen.items()
+        if key not in {"input_documents", "attachment_ids", "conversation_id", "message_id", "version", "status", "reason"}
+        and (key != "user_answers" or bool(val))
+    }
     # The assistant's normalized requirement can omit an explicit team size.
     # Recover that constraint from the original authorized user message.
     source = next((message.get("text", "") for message in room.messages_json
@@ -283,6 +287,10 @@ def _proposal_tools(db, user, scope, signed, files):
 
 
 def _find_job(db, record, room):
+    if record.architect_job_id:
+        linked = db.get(ArchitectJob, record.architect_job_id)
+        if linked and linked.owner == room.user_id:
+            return linked
     return db.scalar(select(ArchitectJob).where(ArchitectJob.owner == room.user_id,
                      ArchitectJob.submission == record.id))
 
@@ -423,7 +431,8 @@ def check_run(db, run):
 
 
 def check_architect(db, job, payload):
-    record = db.get(ConversationLifecycle, job.submission)
+    submission_id = str(job.submission or "").split(":", 1)[0]
+    record = db.get(ConversationLifecycle, submission_id)
     if not record:
         return
     room = db.get(ChatSession, record.session_id)
@@ -477,7 +486,11 @@ def _advance(db, record, room):
     if record.state in {"QUEUED", "DESIGNING", "SAVING", "VALIDATING"}:
         payload = _design_request(db, room, user, scope, record.requirements, files)
     if record.state == "QUEUED":
-        job_id = job.id if job else architect_jobs.submit(db, user, payload, record.id)["id"]
+        if job and job.state in architect_jobs.TERMINAL and scope.knowledge == "off":
+            submission_key = f"{record.id}:knowledge_off:{uuid4().hex[:8]}"
+            job_id = architect_jobs.submit(db, user, payload, submission_key)["id"]
+        else:
+            job_id = job.id if job else architect_jobs.submit(db, user, payload, record.id)["id"]
         record.architect_job_id = job_id
         _set(db, record, "DESIGNING")
     elif record.state == "DESIGNING":
@@ -575,7 +588,7 @@ def cancel(db, record):
     return record
 
 
-def retry(db, record, *, continue_research=False, request_id=None):
+def retry(db, record, *, continue_research=False, disable_knowledge=False, request_id=None):
     record = _lock(db, record.id)
     room = _lock_room(db, record.session_id)
     scope = _scope(record)
@@ -585,10 +598,14 @@ def retry(db, record, *, continue_research=False, request_id=None):
         problem("LIFECYCLE_RETRY_UNAVAILABLE", "Authorize a new Requirement Version to redesign the Team.")
     data = room.assistant_json or {}
     receipts = data.get("team_run_retries", {})
-    receipt = {"lifecycle_id": record.id, "continue_research": continue_research}
+    receipt = {
+        "lifecycle_id": record.id,
+        "continue_research": continue_research,
+        **({"disable_knowledge": True} if disable_knowledge else {}),
+    }
     if request_id and request_id in receipts:
         previous = receipts[request_id]
-        if previous != receipt and (previous != record.id or continue_research):
+        if previous != receipt and (previous != record.id or continue_research or disable_knowledge):
             problem("LIFECYCLE_REQUEST_REUSED", "This retry identity already belongs to a different request.")
         return record
     if record.state in ACTIVE:
@@ -624,6 +641,16 @@ def retry(db, record, *, continue_research=False, request_id=None):
         # A failed validation or binding may be retried only against the
         # immutable version originally authorized for this request.
         _set(db, record, "VALIDATING" if scope.action == "create_team" else "BINDING")
+        return record
+    if disable_knowledge and record.state == "BLOCKED" and scope.action == "create_team":
+        updated_scope = scope.model_copy(update={"knowledge": "off", "retain_knowledge": False})
+        _design_request(db, room, user, updated_scope, record.requirements, files)
+        old_job = _find_job(db, record, room)
+        if old_job and old_job.state not in architect_jobs.TERMINAL:
+            architect_jobs.cancel(db, old_job)
+        record.authorization = updated_scope.model_dump(mode="json")
+        record.architect_job_id = None
+        _set(db, record, "QUEUED")
         return record
     _design_request(db, room, user, scope, record.requirements, files)
     job = _find_job(db, record, room)

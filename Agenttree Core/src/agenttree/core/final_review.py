@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from agenttree.core.review_context import manager_evidence
+from agenttree.core.review_context import compact_final_review_evidence, compact_review_evidence, manager_evidence
+from agenttree.providers.token_budget import TokenBudgetError
 from typing import TYPE_CHECKING
 
 from agenttree.agents import RootAgent
@@ -96,20 +97,33 @@ class ProviderFinalReviewer(_ProviderDecision, BaseFinalReviewer):
                 "only decide whether this explicitly limited work is safe and useful to show. Do not claim it fulfills the whole request. "
                 "Do not create or modify artifacts during review."
             )
-        return self._generate(
-            "final_review", REVIEW_PROMPT,
-            prompt,
-            {"task": context, "root": {
+        payload = compact_review_evidence({
+            "task": context,
+            "root": {
                 "id": root_agent.id,
-                "name": root_agent.name, "description": root_agent.description,
+                "name": root_agent.name,
+                "description": root_agent.description,
                 "capabilities": root_agent.capabilities,
-            }, "manager_review_result": {
+            },
+            "manager_review_result": {
                 "status": manager_review_result.status.value,
                 "manager_results": [manager_evidence(item) for item in manager_review_result.manager_results],
                 "metadata": manager_review_result.metadata,
-            }},
-            validate=validate,
-        )
+            },
+        })
+        try:
+            return self._generate("final_review", REVIEW_PROMPT, prompt, payload, validate=validate)
+        except TokenBudgetError:
+            compacted = compact_final_review_evidence(
+                payload, max_evidence_chars=6_000, max_item_chars=1_200,
+            )
+            try:
+                return self._generate("final_review", REVIEW_PROMPT, prompt, compacted, validate=validate)
+            except TokenBudgetError:
+                tight = compact_final_review_evidence(
+                    payload, max_evidence_chars=2_400, max_item_chars=600, max_candidate_chars=16_000,
+                )
+                return self._generate("final_review", REVIEW_PROMPT, prompt, tight, validate=validate)
 
 
 class StaticFinalReviewer(BaseFinalReviewer):

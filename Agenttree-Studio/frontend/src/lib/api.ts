@@ -1236,9 +1236,11 @@ export const api = {
     request<TeamLifecycle>(`/api/workspace/chats/${session}/lifecycle`,{method:"POST",body:JSON.stringify(scope)}),
   getTeamLifecycle: (session:string,id:string) =>
     request<TeamLifecycle>(`/api/workspace/chats/${session}/lifecycle/${id}`),
-  changeTeamLifecycle: (session:string,id:string,action:"approve"|"execute"|"cancel"|"retry",body?:{proposal_id:string;execute:boolean},research=false,retryId?:string) =>
+  changeTeamLifecycle: (session:string,id:string,action:"approve"|"execute"|"cancel"|"retry",body?:{proposal_id:string;execute:boolean},research=false,retryId?:string,disableKnowledge=false) =>
     request<TeamLifecycle>(`/api/workspace/chats/${session}/lifecycle/${id}/${action}?${new URLSearchParams({
-      ...(research ? {continue_research:"true"} : {}), ...(retryId ? {request_id:retryId} : {}),
+      ...(research ? {continue_research:"true"} : {}),
+      ...(disableKnowledge ? {disable_knowledge:"true"} : {}),
+      ...(retryId ? {request_id:retryId} : {}),
     })}`,
       {method:"POST",...(body ? {body:JSON.stringify(body)} : {})}),
   switchConversationTeam: (id:string,tree_id:string|null,conversation_version:number) =>

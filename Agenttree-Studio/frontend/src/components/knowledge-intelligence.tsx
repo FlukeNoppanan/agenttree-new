@@ -2,7 +2,9 @@ import { useEffect, useState } from "react"
 import { Activity, ArrowUpRight, BookOpen, BrainCircuit, Layers3, Network, ScanSearch } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { api, type KnowledgeAudit, type KnowledgeWorkspace } from "@/lib/api"
+import { api, type KnowledgeAudit, type KnowledgeWorkspace, type LearningReadiness } from "@/lib/api"
+import { useChatFirstBridge } from "@/components/chat-first/context"
+import { useChatFirst } from "@/components/chat-first/experience"
 import { domainLabel, evidenceLink, localizedDate } from "@/lib/learning-presentation"
 import { ProductMetrics } from "@/components/product-metrics"
 import { Button } from "@/components/ui/button"
@@ -125,6 +127,10 @@ function LearningGrowth({ days, limited }: { days: NonNullable<KnowledgeWorkspac
 
 export function KnowledgeIntelligence({ view, auditId, domain }: { view: KnowledgeView; auditId?: string | null; domain?: string | null }) {
   const { t, i18n } = useTranslation()
+  const preview = useChatFirst()
+  const { openSettings, hasTopBarHost } = useChatFirstBridge()
+  const useSettingsModal = preview || hasTopBarHost
+  const [readiness, setReadiness] = useState<LearningReadiness | null>(null)
   const [values, setValues] = useState<KnowledgeWorkspace>()
   const [audit, setAudit] = useState<KnowledgeAudit>()
   const [query, setQuery] = useState("")
@@ -149,6 +155,14 @@ export function KnowledgeIntelligence({ view, auditId, domain }: { view: Knowled
       .catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [query, offset, revision, domainFilter, statusFilter, sourceFilter, sort])
+  useEffect(() => {
+    if (view !== "knowledge" && view !== "patterns") return
+    let active = true
+    if (typeof api.learningReadiness === "function") {
+      api.learningReadiness().then(result => { if (active) setReadiness(result) }).catch(() => {})
+    }
+    return () => { active = false }
+  }, [view])
   useEffect(() => {
     let active = true
     setAudit(undefined)
@@ -206,6 +220,20 @@ export function KnowledgeIntelligence({ view, auditId, domain }: { view: Knowled
     {values && activeList?.length === 0 && <div className="knowledge-panel knowledge-empty">
       <Icon size={26} aria-hidden /><p className="font-semibold">{t(view === "patterns" ? "productPolish.noPatterns" : "akaa.empty")}</p>
       {view === "patterns" && <p>{t("productPolish.patternRules")}</p>}
+      {(view === "knowledge" || view === "patterns") && readiness && (!readiness.research_enabled || !readiness.embedding_available) && (
+        <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+          <p>{t("productPolish.emptyKnowledgeSetupHint")}</p>
+          {useSettingsModal ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => openSettings("learning")}>
+              {t("productPolish.openLearningSettings")}
+            </Button>
+          ) : (
+            <Button asChild size="sm" variant="outline">
+              <Link to="/settings?tab=learning">{t("productPolish.openLearningSettings")}</Link>
+            </Button>
+          )}
+        </div>
+      )}
     </div>}
     {view === "knowledge" && <ul className="knowledge-cards">
       {groupVerifiedStatements(values?.items ?? []).map(group => {

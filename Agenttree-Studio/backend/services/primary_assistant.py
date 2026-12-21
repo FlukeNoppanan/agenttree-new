@@ -14,7 +14,12 @@ from agenttree.core.model_recovery import CallBudget, Candidate, RecoveryPolicy,
 from agenttree.core.structured_output import incomplete_response_code, normalize_decision_output
 from agenttree.exceptions import DecisionOutputError
 from agenttree.providers import ProviderRequest
-from agenttree.providers.exceptions import MalformedProviderResponseError, ProviderError, ProviderInvalidRequestError
+from agenttree.providers.exceptions import (
+    MalformedProviderResponseError,
+    ProviderError,
+    ProviderInvalidRequestError,
+    ProviderRateLimitError,
+)
 from agenttree.providers.token_budget import TokenBudgetError
 from agenttree.providers.traffic import traffic_context
 from pydantic import ValidationError
@@ -46,7 +51,11 @@ A bound Team's follow-up work (revising a deliverable or assigning further execu
 when clear. For general questions or explanations about existing results, use DIRECT_RESPONSE.
 Mark a clear change in task scope as new_requirements so the user can review their Team choice.
 Choose CLARIFICATION_REQUIRED when an essential user decision is missing or constraints conflict.
-Use DIRECT_RESPONSE for ordinary questions or work one assistant can deliver independently.
+Use DIRECT_RESPONSE for ordinary questions, architecture or technology comparisons (such as Monolith vs
+Modular Monolith), database indexing or query-tuning advice, sprint/technical-debt prioritization,
+coding Q&A, brainstorming, or work one assistant can deliver independently. Do NOT return TEAM_REQUIRED
+for straightforward advice or Q&A unless the user explicitly asks to build/use a team or explicitly
+requests multi-role independent verification.
 
 For a direct question such as "What is the capital of Thailand?", return exactly
 {"route":"DIRECT_RESPONSE","reason":"general_conversation"}.
@@ -85,9 +94,10 @@ _PRIVATE_TAG = re.compile(r"<\s*(/?)\s*(?:think|thinking|reasoning|analysis)\b[^
 
 
 class AssistantFailure(RuntimeError):
-    def __init__(self, code):
+    def __init__(self, code, *, retry_after: float | None = None):
         super().__init__(code)
         self.code = code
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -313,18 +323,36 @@ def _generate(target, payload, policy, credential, control, budget, run_budget, 
 def _operation(candidates, recovery, control, payload, progress, metrics, *, classify):
     attempts = CallBudget(recovery.attempts)
     last_error, previous, switches = None, recovery.primary, 0
+    circuit_skipped_primary = False
+    retry_after_hint: float | None = None
     for model, limits, selected, credential in candidates:
         control.check()
-        if selected != recovery.primary and (
-            not recovery.mode or switches >= recovery.switches or not attempts.remaining or
-            (last_error is not None and not eligible_after(
+        is_fallback = selected != recovery.primary
+        if is_fallback:
+            rate_limited_or_open = (
+                circuit_skipped_primary
+                or isinstance(last_error, ProviderRateLimitError)
+                or (getattr(last_error, "status_code", None) == 429)
+            )
+            if not recovery.mode or switches >= recovery.switches or not attempts.remaining:
+                continue
+            cross_conn_local = (
+                selected.connection != previous.connection
+                and _private_local(model)
+            )
+            independent_rate_failover = rate_limited_or_open and (
+                selected.independent_quota or cross_conn_local
+            )
+            if last_error is not None and not independent_rate_failover and not eligible_after(
                 last_error, previous, selected, allow_cross_connection=recovery.allow_cross_connection,
-            ))
-        ):
-            continue
+            ):
+                continue
         if not circuits.allow(selected):
+            if not is_fallback:
+                circuit_skipped_primary = True
+                retry_after_hint = retry_after_hint or float(recovery.cooldown or 30)
             continue
-        if selected != recovery.primary:
+        if is_fallback:
             switches += 1
         previous = selected
         emitted = False
@@ -346,6 +374,12 @@ def _operation(candidates, recovery, control, payload, progress, metrics, *, cla
         except (ProviderError, DecisionOutputError, TokenBudgetError, ServiceConfigurationError) as error:
             circuits.finish(selected, error, recovery)
             last_error = error
+            if isinstance(error, ProviderRateLimitError) or getattr(error, "status_code", None) == 429:
+                ra = getattr(error, "retry_after", None)
+                if isinstance(ra, (int, float)) and ra > 0:
+                    retry_after_hint = min(retry_after_hint, float(ra)) if retry_after_hint else float(ra)
+                else:
+                    retry_after_hint = retry_after_hint or float(recovery.cooldown or 30)
             if emitted:
                 break
         except (ExecutionCancelled, TimeoutError, ExternalCallCapacityError) as error:
@@ -354,8 +388,8 @@ def _operation(candidates, recovery, control, payload, progress, metrics, *, cla
         else:
             circuits.finish(selected, None, recovery)
             return result, selected
-    raise AssistantFailure("ASSISTANT_CONTEXT_LIMIT" if isinstance(last_error, TokenBudgetError)
-                           else "ASSISTANT_PROVIDER_FAILED")
+    code = "ASSISTANT_CONTEXT_LIMIT" if isinstance(last_error, TokenBudgetError) else "ASSISTANT_PROVIDER_FAILED"
+    raise AssistantFailure(code, retry_after=retry_after_hint)
 
 
 class _APIExecutionControl(ExecutionControl):
@@ -412,7 +446,10 @@ def answer_turn(db, room, user, source, cancelled, progress, *, access_check=Non
                 continue
             same_conn = model.provider_connection_id == primary.provider_connection_id
             if not same_conn:
-                if not allow_cross:
+                # Allow cloud -> local fallback (residency-safe) for 429/circuit-breaker recovery
+                # even if general cross-connection failover is off, while never sending local -> cloud.
+                downward_local_safe = not _private_local(primary) and _private_local(model)
+                if not allow_cross and not downward_local_safe:
                     continue
                 if not cross_connection_residency_allows(
                     primary_type, model.provider_connection.provider_type, allow_local_to_cloud=False,

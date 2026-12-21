@@ -432,6 +432,69 @@ class PipelineValidationResult(PipelineContract):
         )
 
 
+_DELIVERABLE_CAPABILITY_RULES: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("pricing", ("pricing", "price tier", "pricing tier", "โครงสร้างราคา", "แพ็กเกจราคา"), "design-pricing-tiers"),
+    ("gtm", ("go-to-market", "gtm", "launch plan", "90-day", "แผนการตลาด", "90 วัน"), "plan-go-to-market"),
+    ("positioning", ("positioning", "value proposition", "messaging", "จุดขาย"), "craft-product-positioning"),
+    ("security", ("security audit", "owasp", "rbac", "jwt", "cors", "rate limit", "ตรวจสอบสิทธิ์", "ความปลอดภัย"), "audit-application-security"),
+    ("webhook", ("webhook", "notification", "dlq", "dead-letter", "idempotency", "hmac", "ระบบส่งแจ้งเตือน"), "design-notification-delivery"),
+    ("database", ("database schema", "postgresql", "migration", "index", "ฐานข้อมูล", "สกีมา"), "design-database-schema"),
+    ("incident", ("incident response", "runbook", "backup", "restore", "rpo", "rto", "สำรองข้อมูล", "กู้คืนระบบ"), "author-incident-runbooks"),
+    ("llm_ops", ("llm routing", "semantic caching", "fallback policy", "benchmark", "evaluation", "กลยุทธ์การจัดการ llm"), "optimize-llm-routing"),
+    ("tech_spec", ("technical design", "design document", "specification", "tdd", "mcp", "เอกสารออกแบบระบบ"), "author-technical-specification"),
+)
+
+
+def missing_brief_deliverable_capabilities(
+    brief: str,
+    agent_definitions: dict[str, AgentDefinition],
+) -> list[tuple[str, str]]:
+    """Return (topic_key, canonical_capability) pairs demanded by brief but absent from all specialists."""
+    folded_brief = " ".join((brief or "").casefold().split())
+    if not folded_brief:
+        return []
+    specialists = [a for a in agent_definitions.values() if a.role == "specialist"]
+    if not specialists:
+        return []
+    spec_corpus = " ".join(
+        " ".join([sp.name, sp.system_instructions, *sp.capabilities, *sp.responsibilities]).casefold()
+        for sp in specialists
+    )
+    missing: list[tuple[str, str]] = []
+    for topic_key, keywords, canonical_cap in _DELIVERABLE_CAPABILITY_RULES:
+        if not any(kw in folded_brief for kw in keywords):
+            continue
+        cap_words = [w for w in canonical_cap.split("-") if len(w) >= 4]
+        covered = any(kw in spec_corpus for kw in keywords) or (
+            cap_words and all(w in spec_corpus for w in cap_words[-1:])
+            and any(canonical_cap in sp.capabilities for sp in specialists)
+        )
+        if not covered:
+            missing.append((topic_key, canonical_cap))
+    return missing
+
+
+def ensure_specialist_deliverable_coverage(
+    brief: str,
+    agent_definitions: dict[str, AgentDefinition],
+) -> list[tuple[str, str]]:
+    """Augment narrow specialist capabilities so explicit brief deliverables never hit NO_MATCHING_AGENT."""
+    missing = missing_brief_deliverable_capabilities(brief, agent_definitions)
+    if not missing:
+        return []
+    specialists = [a for a in agent_definitions.values() if a.role == "specialist"]
+    if not specialists:
+        return []
+    added: list[tuple[str, str]] = []
+    # Distribute missing deliverable capabilities onto the specialist with fewest capabilities
+    for _, canonical_cap in missing:
+        target = min(specialists, key=lambda sp: len(sp.capabilities))
+        if canonical_cap not in target.capabilities and len(target.capabilities) < 8:
+            target.capabilities.append(canonical_cap)
+            added.append((target.agent_id, canonical_cap))
+    return added
+
+
 def validate_team_pipeline(
     *,
     blueprint: TeamBlueprint,
@@ -518,6 +581,17 @@ def validate_team_pipeline(
             ))
         if agent.model_selection is None or agent.role not in agent.model_selection.roles:
             issues.append(PipelineValidationIssue(stage="stage_2_agents", code="MODEL_INCOMPATIBLE", message=f"Model for '{agent.name}' is not qualified for role '{agent.role}'.", agent_id=aid))
+
+    # Stage 2/7 deliverable coverage check (prevents NO_MATCHING_AGENT on explicit brief deliverables)
+    uncovered = missing_brief_deliverable_capabilities(brief, agent_definitions)
+    if uncovered and specialists:
+        missing_caps_str = ", ".join(cap for _, cap in uncovered)
+        issues.append(PipelineValidationIssue(
+            stage="stage_2_agents",
+            code="NARROW_SPECIALIST_CAPABILITIES",
+            message=f"Specialist capabilities do not cover explicit brief deliverable(s): {missing_caps_str}.",
+            agent_id=specialists[0].agent_id,
+        ))
 
     # Stage 3 checks (strictly forbid fake/nonexistent tools)
     for aid, res in assignments.items():

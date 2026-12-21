@@ -615,10 +615,12 @@ def execute_team(session_id: str, lifecycle_id: UUID, request: Request, database
 
 @router.post("/{session_id}/lifecycle/{lifecycle_id}/retry", status_code=202)
 def retry_team(session_id: str, lifecycle_id: UUID, request: Request, continue_research: bool = False,
-               request_id: UUID | None = None, database: Session = Depends(get_db)):
+               disable_knowledge: bool = False, request_id: UUID | None = None, database: Session = Depends(get_db)):
     _, record = _owned_lifecycle(database, current_user(request, database), session_id, lifecycle_id)
-    return team_lifecycle.snapshot(database, team_lifecycle.retry(database, record, continue_research=continue_research,
-                                   request_id=str(request_id) if request_id else None))
+    return team_lifecycle.snapshot(database, team_lifecycle.retry(
+        database, record, continue_research=continue_research, disable_knowledge=disable_knowledge,
+        request_id=str(request_id) if request_id else None,
+    ))
 
 
 @router.post("/{session_id}/lifecycle/{lifecycle_id}/cancel", status_code=202)

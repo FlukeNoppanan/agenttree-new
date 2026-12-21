@@ -447,13 +447,16 @@ export function UserChatPage() {
   const snapshot=await api.authorizeTeamLifecycle(sessionId,{...scope,requirement_version:version,request_id:lifecycleSubmission.current.id})
   if(current===epoch.current) applyLifecycle(snapshot)
  }
- async function changeLifecycle(action:"approve"|"execute"|"cancel"|"retry", approval?:{proposal_id:string;execute:boolean}, research=false) {
+ async function changeLifecycle(action:"approve"|"execute"|"cancel"|"retry", approval?:{proposal_id:string;execute:boolean}, research=false, disableKnowledge=false) {
   if(!sessionId||!lifecycleId) throw new Error("Lifecycle unavailable")
   const current=epoch.current
-  const key=JSON.stringify([sessionId,lifecycleId,session?.lifecycle?.run_id])
+  const key=JSON.stringify([sessionId,lifecycleId,session?.lifecycle?.run_id,research,disableKnowledge])
   if(action==="retry"&&lifecycleRetry.current?.key!==key) lifecycleRetry.current={key,id:requestIdentity()}
-  const snapshot=await api.changeTeamLifecycle(sessionId,lifecycleId,action,approval,research,
-    action==="retry"?lifecycleRetry.current?.id:undefined)
+  const snapshot=disableKnowledge
+    ? await api.changeTeamLifecycle(sessionId,lifecycleId,action,approval,research,
+        action==="retry"?lifecycleRetry.current?.id:undefined, true)
+    : await api.changeTeamLifecycle(sessionId,lifecycleId,action,approval,research,
+        action==="retry"?lifecycleRetry.current?.id:undefined)
   if(current===epoch.current) applyLifecycle(snapshot)
  }
  async function selectTeam(id:string) {

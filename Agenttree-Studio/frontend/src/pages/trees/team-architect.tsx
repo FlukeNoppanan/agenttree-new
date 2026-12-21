@@ -494,13 +494,53 @@ export function TeamArchitectPage() {
       value.agent_id !== item.agent_id || value.tool_id !== item.tool_id))
   }
 
-  const eligible = catalog?.models.filter(item => item.architect_eligible) ?? []
+  const eligible = [...(catalog?.models.filter(item => item.architect_eligible) ?? [])].sort((a, b) => {
+    const aVerified = a.architect_status === "verified" ? 0 : 1
+    const bVerified = b.architect_status === "verified" ? 0 : 1
+    return aVerified - bVerified
+  })
   const teamModels = (catalog?.models ?? []).filter(item => item.roles.length > 0
     && item.provider_connection_id === (teamProvider || architectModel?.provider_connection_id))
   const providerOptions = [...new Map((catalog?.models ?? []).filter(item => item.roles.length > 0).map(item => [item.provider_connection_id,item])).values()]
   const learners = catalog?.models.filter(item => item.learning_eligible ?? item.architect_eligible) ?? []
   const proposal = signed?.proposal
   const savePending = Boolean(saveState && busySaveStages.has(saveState.stage))
+
+  async function proceedWithoutExternalKnowledge() {
+    if (!effectiveModel || requirements.trim().length < 12 || busy) return
+    setLearningChoice(false)
+    setResearch(false)
+    setRetain(false)
+    setLearningModel("")
+    setBusy("generate")
+    setError("")
+    setNotice("")
+    try {
+      const payload: ArchitectInput = {
+        requirements: requirements.trim(),
+        architect_model_id: effectiveModel,
+        preferred_model_id: modelMode === "manual" ? preferred || null : null,
+        ...(countMode === "manual" ? { max_agents: maxAgents } : {}),
+        budget: strategy === "economy" ? "low_cost" : "balanced",
+        configuration: {
+          model_mode: modelMode,
+          count_mode: countMode,
+          strategy,
+          ...(teamProvider ? { team_provider_id: teamProvider } : {}),
+          ...(modelMode === "manual" ? { role_model_ids: roleModels } : {}),
+        },
+      }
+      const next = await api.submitArchitectJob(payload, crypto.randomUUID())
+      previousRequest.current = payload
+      setResumeFrom(undefined)
+      setJob(next)
+      setParams(creationParams(origin, { job: next.id }), { replace: true })
+    } catch (caught) {
+      setError(message(caught, t("architect.failed")))
+    } finally {
+      setBusy(null)
+    }
+  }
 
   if (jobId && !draftId && !signed) {
     function edit(resume: boolean) {
@@ -521,6 +561,7 @@ export function TeamArchitectPage() {
         onExtendBudget={opts => void extendActiveBudget(opts)}
         onReclassifyDomain={payload => void reclassifyActiveDomain(payload)}
         onOverrideGate={reason => void overrideBlockedGate(reason)}
+        onProceedWithoutKnowledge={() => void proceedWithoutExternalKnowledge()}
         onCancel={() => void stopGeneration()} onEdit={edit} onRefresh={() => setPollRetry(n => n + 1)}>
         <GenerationBudget job={job} />
       </ArchitectJobWorkspace>
@@ -631,6 +672,11 @@ export function TeamArchitectPage() {
                 {item.provider_name} · {item.label}{item.architect_status ? ` · ${t(`architect.modelStatus.${item.architect_status}`)}` : ""}
               </option>)}
             </Select>
+            {architectModel?.architect_status && architectModel.architect_status !== "verified" && (
+              <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100">
+                {t("architect.unverifiedModelWarning")}
+              </p>
+            )}
             {catalog && !eligible.length && <p className="text-sm text-muted-foreground">
               {t(catalog.can_view_models ? "architect.noModel" : "architect.noModelPermission")}
               {catalog.can_view_models && <Link className="ml-1 underline" to="/providers">{t("architect.providers")}</Link>}

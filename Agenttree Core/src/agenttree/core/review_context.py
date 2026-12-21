@@ -67,6 +67,107 @@ def compact_review_evidence(context):
     result["agenttree_review_evidence"] = {"identical_output_at": references}
     return result
 
+def _compact_text_preserving_facts(text: str, limit: int) -> tuple[str, bool]:
+    """Bound oversized prose while preserving headings, numeric facts, and head/tail."""
+    if not isinstance(text, str) or len(text) <= limit or limit < 240:
+        return text, False
+    lines = text.splitlines()
+    fact_lines: list[str] = []
+    fact_budget = max(120, limit // 3)
+    fact_used = 0
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        is_heading = stripped.startswith("#")
+        has_number = any(ch.isdigit() for ch in stripped)
+        if is_heading or has_number:
+            if fact_used + len(stripped) + 1 <= fact_budget:
+                fact_lines.append(stripped)
+                fact_used += len(stripped) + 1
+    head_budget = max(100, (limit - fact_used - 80) * 2 // 3)
+    tail_budget = max(80, (limit - fact_used - 80) // 3)
+    head = text[:head_budget].rstrip()
+    tail = text[-tail_budget:].lstrip()
+    marker = f"\n...[compacted {len(text)} chars -> bounded review excerpt]...\n"
+    if fact_lines:
+        facts_block = "\n[Key headings/figures]\n" + "\n".join(fact_lines) + "\n"
+        combined = f"{head}{marker}{facts_block}{tail}"
+    else:
+        combined = f"{head}{marker}{tail}"
+    return combined[:limit], True
+
+
+def compact_final_review_evidence(
+    context: dict,
+    *,
+    max_evidence_chars: int = 12_000,
+    max_item_chars: int = 2_400,
+    max_candidate_chars: int | None = None,
+) -> dict:
+    """Compact redundant specialist/manager prose for final_review without dropping key facts."""
+    result = deepcopy(compact_review_evidence(context))
+    compacted_paths: list[str] = []
+
+    manager_review = result.get("manager_review_result")
+    if isinstance(manager_review, dict):
+        manager_results = manager_review.get("manager_results")
+        if isinstance(manager_results, list):
+            try:
+                raw_len = len(json.dumps(manager_results, ensure_ascii=False, allow_nan=False))
+            except (ValueError, TypeError, RecursionError):
+                raw_len = max_evidence_chars + 1
+            if raw_len > max_evidence_chars:
+                item_count = max(1, sum(
+                    1 + len(m.get("subtask_outcomes", []))
+                    for m in manager_results if isinstance(m, dict)
+                ))
+                per_item = max(320, min(max_item_chars, max_evidence_chars // item_count))
+                for m_idx, manager in enumerate(manager_results):
+                    if not isinstance(manager, dict):
+                        continue
+                    m_out = manager.get("manager_output")
+                    if isinstance(m_out, dict) and isinstance(m_out.get("content"), str):
+                        bounded, changed = _compact_text_preserving_facts(m_out["content"], per_item)
+                        if changed:
+                            m_out["content"] = bounded
+                            compacted_paths.append(f"/manager_review_result/manager_results/{m_idx}/manager_output/content")
+                    for o_idx, outcome in enumerate(manager.get("subtask_outcomes") or ()):
+                        if not isinstance(outcome, dict):
+                            continue
+                        for e_idx, execution in enumerate(outcome.get("executions") or ()):
+                            if not isinstance(execution, dict):
+                                continue
+                            agent_res = execution.get("agent_result")
+                            if not isinstance(agent_res, dict):
+                                continue
+                            out_val = agent_res.get("output")
+                            if isinstance(out_val, str):
+                                bounded, changed = _compact_text_preserving_facts(out_val, per_item)
+                                if changed:
+                                    agent_res["output"] = bounded
+                                    compacted_paths.append(
+                                        f"/manager_review_result/manager_results/{m_idx}/subtask_outcomes/{o_idx}/executions/{e_idx}/agent_result/output"
+                                    )
+        if max_candidate_chars is not None:
+            meta = manager_review.get("metadata")
+            if isinstance(meta, dict):
+                for key in ("final_candidate", "direct_output"):
+                    val = meta.get(key)
+                    if isinstance(val, str) and len(val) > max_candidate_chars:
+                        bounded, changed = _compact_text_preserving_facts(val, max_candidate_chars)
+                        if changed:
+                            meta[key] = bounded
+                            compacted_paths.append(f"/manager_review_result/metadata/{key}")
+
+    if compacted_paths:
+        ev = dict(result.get("agenttree_review_evidence") or {})
+        ev["compacted"] = True
+        ev["compacted_paths"] = compacted_paths
+        result["agenttree_review_evidence"] = ev
+    return result
+
+
 def execution_evidence(execution):
     result = execution.agent_result
     return {"subtask_id": execution.subtask_id, "specialist_id": execution.specialist_id,

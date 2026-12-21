@@ -1939,6 +1939,13 @@ def run_multistage_generation(
         # STAGE 5 (Trace 8): Team Validation (with Targeted Stage Attribution)
         # ------------------------------------------------------------------
         _update_stage("team_validation", "running", summary="Validating Team Blueprint, Agent Contracts, Capabilities & DAG...")
+        from backend.services.team_pipeline import ensure_specialist_deliverable_coverage
+        augmented_caps = ensure_specialist_deliverable_coverage(brief, agent_definitions)
+        if augmented_caps:
+            for agent_key, new_cap in augmented_caps:
+                contract = agent_contracts.get(agent_key)
+                if contract is not None and new_cap not in contract.capabilities:
+                    contract.capabilities.append(new_cap)
         pipeline_validation = validate_team_pipeline(
             blueprint=pipeline_bp,
             agent_definitions=agent_definitions,

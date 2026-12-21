@@ -443,8 +443,12 @@ def _run(factory, room_id, user_id, identity, cancelled):
                 db, item, identity, state="FAILED", code="ASSISTANT_WRITE_CONFLICT",
             ))
     except AssistantFailure as error:
+        retry_note = ""
+        if getattr(error, "retry_after", None):
+            secs = max(1, int(round(error.retry_after)))
+            retry_note = f"Provider rate limit or cooldown active; retry after ~{secs}s."
         _turn_update(factory, room_id, user_id, identity, lambda db, item: _finish(
-            db, item, identity, state="FAILED", code=error.code,
+            db, item, identity, state="FAILED", text=retry_note, code=error.code,
         ))
     except Exception:
         # Provider and DB errors may echo private input or connection material.
@@ -478,6 +482,16 @@ def _complete(db, room, identity, source, result, scopes, metrics):
     missing.update(key for key in ("objective", "deliverables") if not getattr(spec, key))
     if spec.constraints is None:
         missing.add("constraints")
+    # Deterministically clear slots the user has already answered or populated in spec.
+    for satisfied in list(missing):
+        if satisfied in answered and str(answered[satisfied]).strip():
+            missing.discard(satisfied)
+        elif satisfied == "constraints" and isinstance(spec.constraints, list) and len(spec.constraints) > 0:
+            missing.discard(satisfied)
+        elif satisfied == "objective" and spec.objective:
+            missing.discard(satisfied)
+        elif satisfied == "deliverables" and spec.deliverables:
+            missing.discard(satisfied)
     from backend.services.architect_configuration import explicit_team_size
     from backend.services.errors import RunRequestError
 
@@ -534,8 +548,12 @@ def _complete(db, room, identity, source, result, scopes, metrics):
     # unreadable required input as outstanding when the classifier identifies it.
     questions = [q for q in result.questions if (q.field in missing or q.optional)
                  and q.field not in asked and q.field not in answered]
-    ready = not missing and not conflicts
     rounds = 0 if new_requirements else data.get("rounds", 0)
+    # Prevent infinite CLARIFYING deadlock once the clarification cap is reached and
+    # core requirements (objective + deliverables) are present without hard conflicts.
+    if not conflicts and rounds >= CLARIFICATION_LIMIT and spec.objective and spec.deliverables:
+        missing.clear()
+    ready = not missing and not conflicts
     thai = inferred_thai_conflict or bool(_HAS_THAI.search(source["text"])) or bool(spec.language and (
         spec.language.casefold() in {"th", "th-th"} or "thai" in spec.language.casefold() or "ไทย" in spec.language
     ))
