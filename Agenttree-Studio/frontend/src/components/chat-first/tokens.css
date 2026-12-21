@@ -166,8 +166,9 @@
 }
 .cf-settings-hub-header {
   flex: none;
-  padding: 1rem 1.25rem .85rem;
+  padding: 1rem 3rem 1rem 1.35rem;
   border-bottom: 1px solid var(--cf-line);
+  text-align: start;
 }
 .cf-settings-modal-shell {
   display: grid;
@@ -180,7 +181,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: .75rem .6rem;
+  padding: .85rem .65rem;
   border-inline-end: 1px solid var(--cf-line);
   background: var(--cf-rail);
 }
@@ -232,22 +233,172 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
-  padding: 1.15rem 1.35rem;
+  padding: 1.25rem 1.35rem;
   background: var(--cf-bg);
 }
 .cf-settings-modal-pane > * {
   max-width: 100%;
+  min-width: 0;
   padding: 0 !important;
   margin: 0 !important;
 }
 .cf-settings-modal-pane h1 {
-  font-size: 1.2rem !important;
+  font-size: 1.18rem !important;
   line-height: 1.3 !important;
   font-weight: 720 !important;
   letter-spacing: -.02em;
 }
-.cf-settings-modal-pane :is(.tech-environment, .tech-corner, .orbit-vault-art) { display: none; }
+.cf-settings-modal-pane :is(.tech-environment, .tech-corner, .tech-art, .orbit-vault-art) {
+  display: none !important;
+}
+.cf-settings-modal-pane .studio-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-bottom: .9rem;
+  min-width: 0;
+}
+.cf-settings-modal-pane .studio-page-header .tech-title-lockup {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+.cf-settings-modal-pane .studio-page-header p {
+  font-size: .84rem;
+  color: var(--cf-muted);
+}
+/* Collapse inner sidebars inside Settings Modal so tabs never nest two sidebars */
+.cf-settings-modal-pane .orbit-policy-workspace,
+.cf-settings-modal-pane .orbit-settings-environment:not([hidden]),
+.cf-settings-modal-pane .orbit-account-workspace,
+.cf-settings-modal-pane .cf-learning-split,
+.cf-settings-modal-pane .orbit-health-brief {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: .9rem !important;
+  min-width: 0;
+}
+.cf-settings-modal-pane .orbit-policy.studio-policy,
+.cf-settings-modal-pane .orbit-settings-environment section,
+.cf-settings-modal-pane .orbit-account-content,
+.cf-settings-modal-pane .orbit-health-brief section {
+  padding: 1rem !important;
+  border-radius: .75rem !important;
+  background: var(--cf-panel) !important;
+  border: 1px solid var(--cf-line) !important;
+  color: var(--cf-text) !important;
+  min-width: 0;
+}
+.cf-settings-modal-pane .orbit-health-brief section > p {
+  color: var(--cf-muted) !important;
+}
+.cf-settings-modal-pane .orbit-policy-categories,
+.cf-settings-modal-pane .orbit-account-identity .studio-tabs,
+.cf-settings-modal-pane .cf-learning-split > .product-navigation {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: .35rem !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin-bottom: .25rem;
+}
+.cf-settings-modal-pane .orbit-policy-categories h3 {
+  width: 100%;
+  margin: 0 0 .2rem;
+  font-size: .72rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--cf-muted);
+}
+.cf-settings-modal-pane .orbit-policy-categories button,
+.cf-settings-modal-pane .orbit-account-identity .studio-tabs button,
+.cf-settings-modal-pane .cf-learning-split > .product-navigation button {
+  width: auto !important;
+  min-height: 2rem !important;
+  padding: .32rem .65rem !important;
+  border-radius: .5rem !important;
+  font-size: .8rem !important;
+  border: 1px solid var(--cf-line);
+  background: var(--cf-rail);
+  color: var(--cf-muted);
+}
+.cf-settings-modal-pane .orbit-policy-categories button[aria-pressed="true"],
+.cf-settings-modal-pane .orbit-account-identity .studio-tabs button[aria-selected="true"],
+.cf-settings-modal-pane .cf-learning-split > .product-navigation button[aria-pressed="true"] {
+  background: var(--cf-wash) !important;
+  color: var(--cf-accent) !important;
+  border-color: var(--cf-accent) !important;
+  font-weight: 650;
+}
+.cf-settings-modal-pane .orbit-policy .studio-policy-filters {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr)) !important;
+  gap: .65rem !important;
+  padding: .75rem !important;
+  background: var(--cf-rail) !important;
+  border-radius: .65rem;
+}
+.cf-settings-modal-pane .orbit-policy .studio-policy-actions {
+  background: var(--cf-rail) !important;
+  border-radius: .65rem;
+  padding: .75rem !important;
+  gap: .5rem;
+}
+.cf-settings-modal-pane .orbit-policy-content,
+.cf-settings-modal-pane .orbit-policy-content :is(form, fieldset, .studio-setting-row, .studio-setting-row > *) {
+  min-width: 0;
+  max-width: 100%;
+}
+.cf-settings-modal-pane .studio-setting-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem) !important;
+  align-items: start;
+  gap: .5rem 1.25rem !important;
+  padding-block: .85rem !important;
+}
+.cf-settings-modal-pane .studio-setting-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .5rem;
+  width: 100%;
+  min-width: 0;
+}
+.cf-settings-modal-pane .studio-setting-input :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.cf-settings-modal-pane .orbit-account-cover {
+  display: flex !important;
+  align-items: center;
+  gap: .75rem;
+  min-height: auto !important;
+  padding: .75rem 1rem !important;
+  margin-bottom: .5rem !important;
+  border-radius: .75rem !important;
+  background: var(--cf-panel) !important;
+  border: 1px solid var(--cf-line) !important;
+  color: var(--cf-text) !important;
+}
+.cf-settings-modal-pane .orbit-account-cover svg {
+  width: 2.25rem !important;
+  height: 2.25rem !important;
+  flex: none;
+}
+.cf-settings-modal-pane .orbit-settings-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.cf-settings-modal-pane table {
+  width: 100%;
+}
 .cf-settings-general { display: grid; gap: .95rem; }
 .cf-settings-general h2 { font-size: 1.15rem; font-weight: 720; margin: 0; }
 .cf-settings-general-sub { font-size: .84rem; color: var(--cf-muted); margin-top: -.45rem; }
@@ -305,13 +456,15 @@
 }
 .cf-settings-hub-legacy:hover { background: var(--cf-wash); color: var(--cf-accent); }
 .cf-provider-header-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.cf-provider-primary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.cf-provider-primary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; align-items: stretch; }
 .cf-provider-choice {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   gap: .15rem;
-  padding: .62rem .72rem;
+  min-width: 0;
+  padding: .65rem .75rem;
   border-radius: .65rem;
   border: 1px solid var(--cf-line);
   background: var(--cf-bg);
@@ -338,6 +491,7 @@
 .cf-provider-more-toggle:hover { color: var(--cf-accent); }
 .cf-key-mode-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: .25rem;
   padding: .2rem;
   border-radius: .58rem;
@@ -357,13 +511,44 @@
   color: var(--cf-accent);
   box-shadow: 0 1px 2px #00000012;
 }
-@media (max-width: 720px) {
-  .cf-settings-modal-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .cf-settings-modal-nav { border-inline-end: 0; border-bottom: 1px solid var(--cf-line); padding: .5rem; }
-  .cf-settings-modal-tabs { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
-  .cf-settings-tab { width: auto; white-space: nowrap; }
-  .cf-settings-tab-group, .cf-settings-modal-footer { display: none; }
+@media (max-width: 900px) {
+  .cf-settings-modal-pane .studio-setting-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+@media (max-width: 768px) {
+  .cf-settings-hub-dialog {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    height: min(88dvh, 720px);
+  }
+  .cf-settings-modal-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .cf-settings-modal-nav {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--cf-line);
+    padding: .55rem .75rem;
+    gap: .35rem;
+  }
+  .cf-settings-modal-tabs {
+    flex-direction: row;
+    align-items: center;
+    gap: .3rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 2px;
+  }
+  .cf-settings-tab { width: auto; white-space: nowrap; flex: none; }
+  .cf-settings-tab-group { display: none; }
+  .cf-settings-modal-footer { padding-top: .35rem; margin-top: 0; }
+  .cf-settings-modal-pane { padding: 1rem; }
+}
+@media (max-width: 560px) {
   .cf-provider-primary-grid { grid-template-columns: minmax(0, 1fr); }
+  .cf-bar { gap: .35rem; padding-inline: .5rem; }
+  .cf-model-pill { max-width: 44vw; padding: .24rem .52rem; font-size: .78rem; }
 }
 .cf-nav-rule { border-top: 1px solid var(--cf-line); margin-block: .4rem; }
 .cf-workspace { display: grid; grid-template-rows: 3.35rem minmax(0, 1fr); min-height: 0; min-width: 0; }
@@ -413,7 +598,7 @@
 .cf-icon { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; flex: none; border-radius: .55rem; color: var(--cf-muted); }
 .cf-icon:hover, .cf-icon[aria-current="page"] { background: var(--cf-wash); color: var(--cf-accent); }
 .cf-main { min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere; }
-.cf-main > :is(.cf-page, .team-list-layout, .learning-workspace, .tools-workspace, .settings-workspace, .orbit-account, .orbit-architect, .architect-workbench) {
+.cf-main > :is(.cf-page, .team-list-layout, .learning-workspace, .tools-workspace, .settings-workspace, .orbit-account, .orbit-architect, .architect-workbench, .operational-page, .orbit-run-ledger, .orbit-health) {
   width: min(100%, 68rem);
   margin-inline: auto;
   padding: var(--cf-page-gutter);
@@ -469,7 +654,7 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
 .cf-chat .chat-library-search input { flex: 1; min-width: 0; }
 .cf-chat .chat-library-search kbd { flex: none; color: var(--cf-muted); font-size: .65rem; white-space: nowrap; }
 .cf-chat .chat-transcript { overflow-x: hidden; }
-.cf-chat .chat-welcome { width: min(100% - 2.5rem, 44rem); padding: clamp(1.1rem, 5vh, 4.5rem) 0; align-content: center; }
+.cf-chat .chat-welcome { width: min(100% - 2rem, 44rem); margin-inline: auto; padding: clamp(1.1rem, 5vh, 4.5rem) 0; align-content: center; }
 .cf-welcome-mark { width: 3.2rem; height: 3.2rem; margin-bottom: .65rem; }
 .cf-chat .chat-welcome h1 { font-size: clamp(1.65rem, 4.1vw, 3rem); line-height: 1.2; letter-spacing: -.055em; text-wrap: balance; }
 .cf-chat .chat-welcome > p { font-size: .95rem; line-height: 1.6; color: var(--cf-muted); }

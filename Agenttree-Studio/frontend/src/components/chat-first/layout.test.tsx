@@ -149,6 +149,12 @@ it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside 
   expect(within(tablist).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true")
   expect(screen.getByTestId("current-path")).toHaveTextContent("/")
 
+  // Switch to Runtime Settings tab in-place inside the modal pane without changing URL
+  fireEvent.click(within(tablist).getByRole("tab", { name: "Runtime Settings" }))
+  expect(within(tablist).getByRole("tab", { name: "Runtime Settings" })).toHaveAttribute("aria-selected", "true")
+  expect(within(dialog).getByRole("tabpanel", { name: "runtime" })).toHaveClass("cf-settings-modal-pane")
+  expect(screen.getByTestId("current-path")).toHaveTextContent("/")
+
   // Close modal via Escape key
   fireEvent.keyDown(dialog, { key: "Escape" })
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument())

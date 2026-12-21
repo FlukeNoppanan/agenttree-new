@@ -43,6 +43,7 @@
     "manageSecrets": "Manage API Keys (Secrets)",
     "presetOllamaSub": "Local AI",
     "presetGeminiSub": "Google",
+    "presetCerebrasSub": "Cerebras Cloud",
     "presetClaudeSub": "Anthropic",
     "moreProviders": "More providers",
     "hideMoreProviders": "Hide other providers",

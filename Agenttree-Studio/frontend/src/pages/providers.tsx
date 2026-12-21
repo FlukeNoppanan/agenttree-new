@@ -125,7 +125,7 @@ const emptyForm: ProviderPayload = {
   base_url: null,
 }
 
-type PrimaryProviderPreset = "ollama" | "gemini" | "claude"
+type PrimaryProviderPreset = "ollama" | "gemini" | "cerebras"
 
 const PRIMARY_PRESETS: ReadonlyArray<{
   id: PrimaryProviderPreset
@@ -155,18 +155,18 @@ const PRIMARY_PRESETS: ReadonlyArray<{
     namePlaceholder: "Gemini Main",
   },
   {
-    id: "claude",
-    label: "Claude",
-    subtitleKey: "chatFirst.presetClaudeSub",
-    providerType: "openai_compatible",
-    baseUrl: "https://api.anthropic.com/v1",
-    defaultSecretName: "Claude API Key",
-    namePlaceholder: "Claude Main",
+    id: "cerebras",
+    label: "Cerebras",
+    subtitleKey: "chatFirst.presetCerebrasSub",
+    providerType: "cerebras",
+    baseUrl: "https://api.cerebras.ai/v1",
+    defaultSecretName: "Cerebras API Key",
+    namePlaceholder: "Cerebras Main",
   },
 ]
 
 function defaultSecretNameFor(providerType: ProviderType, preset: PrimaryProviderPreset | null): string {
-  if (preset === "claude") return "Claude API Key"
+  if (preset === "cerebras") return "Cerebras API Key"
   if (preset === "gemini") return "Gemini API Key"
   return `${providerLabels[providerType]} API Key`
 }
@@ -296,7 +296,15 @@ export function ProvidersPage() {
   }
 
   function setProviderType(providerType: ProviderType) {
-    setSelectedPreset(providerType === "ollama" ? "ollama" : providerType === "gemini" ? "gemini" : null)
+    setSelectedPreset(
+      providerType === "ollama"
+        ? "ollama"
+        : providerType === "gemini"
+          ? "gemini"
+          : providerType === "cerebras"
+            ? "cerebras"
+            : null,
+    )
     if (providerType === "ollama") {
       setNewKey(null)
     } else if (chatFirst && canManageSecrets && (newKey !== null || secrets.length === 0)) {
@@ -308,8 +316,25 @@ export function ProvidersPage() {
       ...current,
       provider_type: providerType,
       secret_id: providerType === "ollama" ? null : current.secret_id,
-      base_url: providerType === "ollama" ? "http://localhost:11434" : null,
+      base_url:
+        providerType === "ollama"
+          ? "http://localhost:11434"
+          : providerType === "cerebras"
+            ? "https://api.cerebras.ai/v1"
+            : null,
     }))
+  }
+
+  function applyClaudeCompatible() {
+    setSelectedPreset(null)
+    setForm(current => ({
+      ...current,
+      provider_type: "openai_compatible",
+      base_url: "https://api.anthropic.com/v1",
+    }))
+    if (chatFirst && canManageSecrets && (newKey !== null || secrets.length === 0)) {
+      setNewKey(current => ({ name: "Claude API Key", value: current?.value ?? "" }))
+    }
   }
 
   async function submit(event: FormEvent) {
@@ -747,15 +772,24 @@ export function ProvidersPage() {
                     {t(showMoreProviders ? "chatFirst.hideMoreProviders" : "chatFirst.moreProviders")}
                   </button>
                   {showMoreProviders && (
-                    <Select id="provider-type" aria-label={t("uiCopy.providerType")} value={form.provider_type} onChange={(e) => setProviderType(e.target.value as ProviderType)}>
-                      <option value="openai">OpenAI</option>
-                      <option value="gemini">Gemini</option>
-                      <option value="groq">Groq</option>
-                      <option value="openrouter">OpenRouter</option>
-                      <option value="cerebras">Cerebras</option>
-                      <option value="openai_compatible">Custom OpenAI-compatible</option>
-                      <option value="ollama">Ollama</option>
-                    </Select>
+                    <div className="space-y-2">
+                      <Select id="provider-type" aria-label={t("uiCopy.providerType")} value={form.provider_type} onChange={(e) => setProviderType(e.target.value as ProviderType)}>
+                        <option value="openai">OpenAI</option>
+                        <option value="gemini">Gemini</option>
+                        <option value="groq">Groq</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="cerebras">Cerebras</option>
+                        <option value="openai_compatible">Custom OpenAI-compatible</option>
+                        <option value="ollama">Ollama</option>
+                      </Select>
+                      <button
+                        type="button"
+                        className="cf-provider-more-toggle"
+                        onClick={applyClaudeCompatible}
+                      >
+                        Claude (Anthropic) · OpenAI-compatible
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : (

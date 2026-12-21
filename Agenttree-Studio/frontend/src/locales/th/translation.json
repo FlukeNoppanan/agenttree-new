@@ -43,6 +43,7 @@
     "manageSecrets": "จัดการ API Key (Secrets)",
     "presetOllamaSub": "Local AI บนเครื่อง",
     "presetGeminiSub": "Google",
+    "presetCerebrasSub": "Cerebras Cloud",
     "presetClaudeSub": "Anthropic",
     "moreProviders": "ตัวเลือกอื่น",
     "hideMoreProviders": "ซ่อนตัวเลือกอื่น",
