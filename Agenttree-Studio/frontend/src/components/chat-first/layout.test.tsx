@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -344,4 +346,113 @@ it("renders 5-step Codex-style Progress Bubble for active runs, provider waits, 
   expect(within(progressLists[0]).getByText("Synthesizing Final Answer")).toBeInTheDocument()
   expect(screen.getByText("2/5")).toBeInTheDocument()
   expect(screen.getByRole("link", { name: /View run details/ })).toHaveAttribute("href", "/executions/run-42?trace=1")
+})
+
+it("keeps Learning header and sub-tab bar identical when switching between Overview and Experiences in Settings Modal", async () => {
+  vi.spyOn(api, "listExperience").mockResolvedValue([])
+  vi.spyOn(api, "knowledgeWorkspace").mockResolvedValue({
+    overview: {
+      experiences: 0,
+      verified: 0,
+      sources: 0,
+      domains: 0,
+      reused: 0,
+      external_sessions: 0,
+      pending: 0,
+      patterns: 0,
+      sessions: [],
+      outcomes: {},
+      sample_limited: false,
+    },
+    items: [],
+    total: 0,
+    patterns: [],
+    readiness: [],
+    activity: [],
+    timeline: [],
+  } as never)
+
+  render(
+    <MemoryRouter initialEntries={["/"]}>
+      <Routes>
+        <Route element={<ProductExperience loading={null} />}>
+          <Route index element={<UserChatPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  const sidebar = await screen.findByRole("complementary", { name: "Product navigation" })
+  expect(document.documentElement.dataset.experience).toBe("chat-first")
+
+  fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
+  const dialog = await screen.findByRole("dialog", { name: "Settings" })
+  const tablist = within(dialog).getByRole("tablist")
+
+  fireEvent.click(within(tablist).getByRole("tab", { name: "Learning" }))
+  const learningPane = within(dialog).getByRole("tabpanel", { name: "learning" })
+
+  const navOnOverview = await within(learningPane).findByRole("navigation", { name: "AgentTree Learning Center" })
+  const headerOnOverview = learningPane.querySelector(".studio-page-header")
+  expect(headerOnOverview).not.toBeNull()
+  expect(navOnOverview).toHaveClass("product-navigation")
+  expect(within(navOnOverview).getByRole("button", { name: "Overview" })).toHaveAttribute("aria-pressed", "true")
+  expect(learningPane.querySelector(".memory-overview-head")).toBeNull()
+
+  fireEvent.click(within(navOnOverview).getByRole("button", { name: "Experiences" }))
+  await within(learningPane).findByText("No experiences yet")
+
+  const navOnExperiences = within(learningPane).getByRole("navigation", { name: "AgentTree Learning Center" })
+  const headerOnExperiences = learningPane.querySelector(".studio-page-header")
+  expect(navOnExperiences).toBe(navOnOverview)
+  expect(headerOnExperiences).toBe(headerOnOverview)
+  expect(within(navOnExperiences).getByRole("button", { name: "Experiences" })).toHaveAttribute("aria-pressed", "true")
+  expect(within(headerOnExperiences as HTMLElement).getByRole("button", { name: /Import/i })).toBeInTheDocument()
+  expect(learningPane.querySelector(".memory-overview-head")).toBeNull()
+})
+
+it("isolates Chat-First CSS tokens from legacy purple/navy theme leaks and unifies sub-tab bars", () => {
+  const tokensCss = readFileSync(resolve(__dirname, "tokens.css"), "utf8")
+  const requiredOverrides = [
+    "--orbit-paper: var(--cf-bg)",
+    "--orbit-white: var(--cf-panel)",
+    "--orbit-purple: var(--cf-wash)",
+    "--orbit-soft: var(--cf-wash)",
+    "--orbit-line: var(--cf-line)",
+    "--surface-secondary: var(--cf-rail)",
+    "--product-panel: var(--cf-panel)",
+    "--learning-line: var(--cf-line)",
+    "--learning-soft: var(--cf-rail)",
+    "--learning-accent: var(--cf-accent)",
+    "--color-primary: var(--cf-primary)",
+    "--color-card: var(--cf-panel)",
+    "--color-border: var(--cf-line)",
+    "--cf-primary: #2c5c3f",
+    ":root[data-experience=\"chat-first\"]:is(.dark,",
+    ".product-navigation,",
+    ".studio-tabs,",
+    ".orbit-policy-categories,",
+    ".orbit-settings-switch",
+  ]
+  for (const rule of requiredOverrides) {
+    expect(tokensCss).toContain(rule)
+  }
+
+  const forbiddenLegacyHex = [
+    "#513ac5",
+    "#4f39f6",
+    "#37265a",
+    "#403164",
+    "#443451",
+    "#1e1c29",
+    "#282534",
+    "#101427",
+    "#181d34",
+    "#beaeff",
+    "#7d6cf1",
+  ]
+  const lower = tokensCss.toLowerCase()
+  for (const hex of forbiddenLegacyHex) {
+    expect(lower).not.toContain(hex)
+  }
 })

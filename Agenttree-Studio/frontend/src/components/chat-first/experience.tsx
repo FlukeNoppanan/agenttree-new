@@ -25,6 +25,11 @@ export function ProductExperience({ loading }: { loading: ReactNode }) {
   }, [preferenceKey, requested])
   const legacyEntry = pathname === "/workspace"
   const preview = requested === "chat-first" || (requested !== "legacy" && stored !== "legacy" && !legacyEntry)
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.experience = preview ? "chat-first" : "legacy"
+    return () => { delete root.dataset.experience }
+  }, [preview])
   return <Preview.Provider value={preview}><Suspense fallback={loading}>
     {preview ? <ChatFirstLayout /> : <LegacyLayout />}
   </Suspense></Preview.Provider>

@@ -192,48 +192,56 @@ export function LearningPage() {
     {views.map(view => <button key={view} type="button" aria-pressed={view === (activeView ?? "experience")}
       onClick={() => setParams(view === "overview" ? {} : { view })}>{t(`globalProduct.learningViews.${view}`)}</button>)}
   </nav>
-  if (activeView) return <div className={`experience-memory space-y-5${preview ? " cf-page cf-learning" : ""}`}>
-    <PageHeader title={t("globalProduct.learningTitle")} description={t("productPolish.knowledgeCenterDescription")} />
-    {preview ? <div className="cf-learning-split">{navigation}<div className="cf-learning-content">
-      <KnowledgeIntelligence key={`${activeView}:${params.get("domain") ?? ""}`} view={activeView} auditId={params.get("audit")} domain={params.get("domain")} />
-    </div></div> : <>{navigation}<KnowledgeIntelligence key={`${activeView}:${params.get("domain") ?? ""}`} view={activeView} auditId={params.get("audit")} domain={params.get("domain")} /></>}
-  </div>
-  return <div className={`experience-memory space-y-5${preview ? " cf-page cf-learning" : ""}`}>
+  const header = <PageHeader
+    title={t("globalProduct.learningTitle")}
+    description={t("productPolish.knowledgeCenterDescription")}
+    action={!activeView && !selected ? (
+      <Button size="sm" onClick={() => { setTree(""); setImportOpen(true) }}>
+        <Download size={16} aria-hidden="true" />
+        {t("experience.import")}
+      </Button>
+    ) : undefined}
+  />
+
+  return <div className={`experience-memory space-y-5${preview ? " cf-page cf-learning" : ""}`} ref={overview} tabIndex={-1}>
     {!selected ? <>
-      <div className="memory-overview-head" ref={overview} tabIndex={-1}>
-        <PageHeader title={t("globalProduct.learningTitle")} description={t("productPolish.knowledgeCenterDescription")} />
-        <Button onClick={() => {setTree(""); setImportOpen(true)}}><Download size={17} aria-hidden="true" />{t("experience.import")}</Button>
-      </div>
+      {header}
       {navigation}
-      <h2 className="text-xl font-semibold">{t("experience.title")}</h2>
-      <dl className="memory-metrics" aria-label={t("learningUx.listCounts")}>{metrics.map(({ icon: Icon, label, value }) =>
-        <div key={label}><Icon size={19} aria-hidden="true" /><div><dt>{t(`learningUx.list.${label}`)}</dt><dd>{value ?? "—"}</dd></div></div>)}</dl>
-      <div className="memory-controls">
-        <form role="search" onSubmit={event => { event.preventDefault(); setQuery(input.trim()) }}>
-          <Input value={input} onChange={event => setInput(event.target.value)} aria-label={t("experience.search")}
-            placeholder={t("experience.search")} maxLength={120} />
-          <Button type="submit" variant="outline"><Search size={17} aria-hidden="true" />{t("experience.searchAction")}</Button>
-        </form>
-        <div className="memory-filters">
-          <Select aria-label={t("learningUx.statusFilter")} value={stateFilter} onChange={event => setStateFilter(event.target.value)}>
-            <option value="">{t("learningUx.allStatuses")}</option>{states.map(state => <option key={state} value={state}>{t(`learningUx.lifecycle.${state}`, { defaultValue: t(`experience.state.${state}`) })}</option>)}
-          </Select>
-          <Select aria-label={t("learningUx.domainFilter")} value={domainFilter} onChange={event => setDomainFilter(event.target.value)}>
-            <option value="">{t("learningUx.allDomains")}</option>{domains.map(domain => <option key={domain} value={domain}>{domainLabel(domain)}</option>)}
-          </Select>
-          <Select aria-label={t("learningUx.eligibilityFilter")} value={eligibleFilter} onChange={event => setEligibleFilter(event.target.value)}>
-            <option value="">{t("learningUx.allEligibility")}</option>{eligibilities.map(state => <option key={state} value={state}>{t(`learningUx.eligibility.${state}`)}</option>)}
-          </Select>
+      {activeView ? (
+        <div className="cf-learning-content">
+          <KnowledgeIntelligence key={`${activeView}:${params.get("domain") ?? ""}`} view={activeView} auditId={params.get("audit")} domain={params.get("domain")} />
         </div>
-      </div>
+      ) : <>
+        <h2 className="text-xl font-semibold">{t("experience.title")}</h2>
+        <dl className="memory-metrics" aria-label={t("learningUx.listCounts")}>{metrics.map(({ icon: Icon, label, value }) =>
+          <div key={label}><Icon size={19} aria-hidden="true" /><div><dt>{t(`learningUx.list.${label}`)}</dt><dd>{value ?? "—"}</dd></div></div>)}</dl>
+        <div className="memory-controls">
+          <form role="search" onSubmit={event => { event.preventDefault(); setQuery(input.trim()) }}>
+            <Input value={input} onChange={event => setInput(event.target.value)} aria-label={t("experience.search")}
+              placeholder={t("experience.search")} maxLength={120} />
+            <Button type="submit" variant="outline"><Search size={17} aria-hidden="true" />{t("experience.searchAction")}</Button>
+          </form>
+          <div className="memory-filters">
+            <Select aria-label={t("learningUx.statusFilter")} value={stateFilter} onChange={event => setStateFilter(event.target.value)}>
+              <option value="">{t("learningUx.allStatuses")}</option>{states.map(state => <option key={state} value={state}>{t(`learningUx.lifecycle.${state}`, { defaultValue: t(`experience.state.${state}`) })}</option>)}
+            </Select>
+            <Select aria-label={t("learningUx.domainFilter")} value={domainFilter} onChange={event => setDomainFilter(event.target.value)}>
+              <option value="">{t("learningUx.allDomains")}</option>{domains.map(domain => <option key={domain} value={domain}>{domainLabel(domain)}</option>)}
+            </Select>
+            <Select aria-label={t("learningUx.eligibilityFilter")} value={eligibleFilter} onChange={event => setEligibleFilter(event.target.value)}>
+              <option value="">{t("learningUx.allEligibility")}</option>{eligibilities.map(state => <option key={state} value={state}>{t(`learningUx.eligibility.${state}`)}</option>)}
+            </Select>
+          </div>
+        </div>
+      </>}
     </> : <div className="memory-detail-nav">
       <Button type="button" variant="outline" onClick={() => close()} disabled={pending}><ArrowLeft size={17} aria-hidden="true" />{t("learningUx.back")}</Button>
       <span>{t("experience.title")}</span>
     </div>}
-    {error && <Notice tone="error" message={error} onDismiss={() => setError("")} />}
-    {message && <p role="status" className="text-sm font-medium text-primary">{message}</p>}
+    {!activeView && error && <Notice tone="error" message={error} onDismiss={() => setError("")} />}
+    {!activeView && message && <p role="status" className="text-sm font-medium text-primary">{message}</p>}
 
-    {!selected && <>
+    {!activeView && !selected && <>
       {!list && !error && <p role="status">{t("common.loading")}</p>}
       {cards?.length === 0 && <section className="memory-empty">
         <BrainCircuit className="mb-3 size-7 text-primary" aria-hidden="true" />
@@ -254,7 +262,7 @@ export function LearningPage() {
       </ul>}
     </>}
 
-    {selected && <section className="memory-detail" aria-label={t("experience.caseDetails")}>
+    {!activeView && selected && <section className="memory-detail" aria-label={t("experience.caseDetails")}>
       <header><h2 ref={heading} tabIndex={-1}>{selectedDetail?.title ?? t("experience.caseDetails")}</h2>
         {selectedDetail && <><p>{selectedDetail.requirements?.objective ?? selectedDetail.summary}</p><ExperienceStatus item={selectedDetail} /></>}
       </header>

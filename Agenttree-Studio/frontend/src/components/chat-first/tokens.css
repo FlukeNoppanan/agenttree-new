@@ -1,4 +1,4 @@
-.cf-shell, .cf-provider-dialog, .cf-settings-hub-dialog {
+:root[data-experience="chat-first"], .cf-shell, .cf-provider-dialog, .cf-settings-hub-dialog {
   --cf-bg: #fafaf8;
   --cf-rail: #f1f2ed;
   --cf-panel: #fff;
@@ -6,6 +6,9 @@
   --cf-text: #1e2822;
   --cf-muted: #526058;
   --cf-accent: #275438;
+  --cf-primary: #275438;
+  --cf-primary-hover: #1f452e;
+  --cf-primary-fg: #ffffff;
   --cf-wash: #e5efe3;
   --cf-success: #23593a;
   --cf-success-bg: #e6f2ea;
@@ -13,15 +16,34 @@
   --cf-amber-bg: #fbf3e4;
   --cf-danger: #a63434;
   --cf-danger-bg: #fcecec;
+  --cf-info: #315e6d;
+  --cf-info-bg: #e7f0f2;
   --cf-elevation: 0 12px 32px #242c221a;
+  /* Override ALL legacy approved / orbit / product / learning / Tailwind v4 @theme tokens */
+  --approved-ground: var(--cf-bg);
   --approved-accent: var(--cf-accent);
   --approved-ink: var(--cf-text);
   --approved-muted: var(--cf-muted);
   --approved-surface: var(--cf-panel);
   --approved-subtle: var(--cf-rail);
   --approved-line: var(--cf-line);
+  --orbit-paper: var(--cf-bg);
+  --orbit-white: var(--cf-panel);
+  --orbit-text: var(--cf-text);
+  --orbit-ink: var(--cf-text);
+  --orbit-line: var(--cf-line);
+  --orbit-purple: var(--cf-wash);
+  --orbit-soft: var(--cf-wash);
+  --orbit-coral: var(--cf-amber-bg);
+  --orbit-teal: var(--cf-wash);
+  --orbit-core: var(--cf-accent);
+  --orbit-shadow: var(--cf-elevation);
+  --learning-line: var(--cf-line);
+  --learning-soft: var(--cf-rail);
+  --learning-accent: var(--cf-accent);
   --background: var(--cf-bg);
   --foreground: var(--cf-text);
+  --foreground-secondary: var(--cf-muted);
   --card: var(--cf-panel);
   --card-foreground: var(--cf-text);
   --popover: var(--cf-panel);
@@ -29,16 +51,78 @@
   --muted: var(--cf-rail);
   --muted-foreground: var(--cf-muted);
   --border: var(--cf-line);
-  --input: var(--cf-line);
+  --input: var(--cf-panel);
   --input-border: var(--cf-line);
   --border-strong: var(--cf-muted);
-  --primary: var(--cf-accent);
-  --primary-foreground: var(--cf-panel);
-  --secondary: var(--cf-wash);
+  --elevated: var(--cf-panel);
+  --surface: var(--cf-panel);
+  --surface-secondary: var(--cf-rail);
+  --surface-elevated: var(--cf-panel);
+  --product-panel: var(--cf-panel);
+  --primary: var(--cf-primary);
+  --primary-hover: var(--cf-primary-hover);
+  --primary-active: var(--cf-primary-hover);
+  --primary-foreground: var(--cf-primary-fg);
+  --secondary: var(--cf-rail);
   --secondary-foreground: var(--cf-text);
   --accent: var(--cf-wash);
+  --accent-subtle: var(--cf-wash);
   --accent-foreground: var(--cf-accent);
   --ring: var(--cf-accent);
+  --focus-ring: var(--cf-accent);
+  --success: var(--cf-success);
+  --success-subtle: var(--cf-success-bg);
+  --warning: var(--cf-amber);
+  --warning-subtle: var(--cf-amber-bg);
+  --destructive: var(--cf-danger);
+  --destructive-fill: var(--cf-danger);
+  --destructive-foreground: #ffffff;
+  --danger: var(--cf-danger);
+  --danger-subtle: var(--cf-danger-bg);
+  --info: var(--cf-info);
+  --info-subtle: var(--cf-info-bg);
+  --root-agent: var(--cf-accent);
+  --manager-agent: #1f6b69;
+  --specialist-agent: #2f7556;
+  --tool-resource: #45687a;
+  --mcp-resource: #586c5c;
+  /* Re-bind Tailwind v4 @theme inline variables so utilities never inherit :root/.dark purple/navy */
+  --color-background: var(--cf-bg);
+  --color-foreground: var(--cf-text);
+  --color-foreground-secondary: var(--cf-muted);
+  --color-card: var(--cf-panel);
+  --color-card-foreground: var(--cf-text);
+  --color-primary: var(--cf-primary);
+  --color-primary-hover: var(--cf-primary-hover);
+  --color-primary-active: var(--cf-primary-hover);
+  --color-primary-foreground: var(--cf-primary-fg);
+  --color-secondary: var(--cf-rail);
+  --color-secondary-foreground: var(--cf-text);
+  --color-muted: var(--cf-rail);
+  --color-muted-foreground: var(--cf-muted);
+  --color-accent: var(--cf-wash);
+  --color-accent-foreground: var(--cf-accent);
+  --color-border: var(--cf-line);
+  --color-border-strong: var(--cf-muted);
+  --color-input: var(--cf-panel);
+  --color-input-border: var(--cf-line);
+  --color-elevated: var(--cf-panel);
+  --color-ring: var(--cf-accent);
+  --color-success: var(--cf-success);
+  --color-success-subtle: var(--cf-success-bg);
+  --color-warning: var(--cf-amber);
+  --color-warning-subtle: var(--cf-amber-bg);
+  --color-destructive: var(--cf-danger);
+  --color-destructive-fill: var(--cf-danger);
+  --color-destructive-foreground: #ffffff;
+  --color-danger-subtle: var(--cf-danger-bg);
+  --color-info: var(--cf-info);
+  --color-info-subtle: var(--cf-info-bg);
+  --color-root-agent: var(--cf-accent);
+  --color-manager-agent: #1f6b69;
+  --color-specialist-agent: #2f7556;
+  --color-tool-resource: #45687a;
+  --color-mcp-resource: #586c5c;
   color-scheme: light;
 }
 .cf-shell {
@@ -53,23 +137,44 @@
   isolation: isolate;
   font-family: "Plus Jakarta Sans Variable", "Noto Sans Thai Variable", system-ui, sans-serif;
 }
-:root:is([data-appearance="dark"], [data-season="christmas"]) :is(.cf-shell, .cf-provider-dialog, .cf-settings-hub-dialog) {
+:root[data-experience="chat-first"]:is(.dark, [data-appearance="dark"], [data-season="christmas"]),
+:root:is(.dark, [data-appearance="dark"], [data-season="christmas"]) :is(.cf-shell, .cf-provider-dialog, .cf-settings-hub-dialog) {
   --cf-bg: #111312;
-  --cf-rail: #181b19;
-  --cf-panel: #1e2320;
-  --cf-line: #2e3832;
+  --cf-rail: #171a18;
+  --cf-panel: #1d221f;
+  --cf-line: #2d3731;
   --cf-text: #ecf1eb;
   --cf-muted: #a6b4ab;
   --cf-accent: #9dd8ab;
-  --cf-wash: #23372b;
+  --cf-primary: #2c5c3f;
+  --cf-primary-hover: #366f4d;
+  --cf-primary-fg: #edf6ef;
+  --cf-wash: #223529;
   --cf-success: #9dd8ab;
-  --cf-success-bg: #1d3225;
+  --cf-success-bg: #1b2f23;
   --cf-amber: #e8b86b;
-  --cf-amber-bg: #332919;
+  --cf-amber-bg: #312718;
   --cf-danger: #f09595;
-  --cf-danger-bg: #362020;
+  --cf-danger-bg: #352020;
+  --cf-info: #93c4d4;
+  --cf-info-bg: #1c2c33;
   --cf-elevation: 0 12px 32px #0006;
+  --destructive-fill: #9b3d3d;
+  --color-destructive-fill: #9b3d3d;
+  --manager-agent: #6fd3c8;
+  --specialist-agent: #9dd8ab;
+  --tool-resource: #93c4d4;
+  --mcp-resource: #a6b4ab;
+  --color-manager-agent: #6fd3c8;
+  --color-specialist-agent: #9dd8ab;
+  --color-tool-resource: #93c4d4;
+  --color-mcp-resource: #a6b4ab;
   color-scheme: dark;
+}
+/* Keep readable green accent text for text-primary links/icons in dark mode while buttons stay calm deep-sage */
+:root[data-experience="chat-first"]:is(.dark, [data-appearance="dark"], [data-season="christmas"]) .text-primary,
+:root:is(.dark, [data-appearance="dark"], [data-season="christmas"]) :is(.cf-shell, .cf-provider-dialog, .cf-settings-hub-dialog) .text-primary {
+  color: var(--cf-accent);
 }
 .cf-shell :focus-visible { outline: 2px solid var(--cf-accent); outline-offset: 3px; }
 .cf-provider-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
@@ -347,8 +452,10 @@
   font-weight: 720 !important;
   letter-spacing: -.02em;
 }
-/* Hide all decorative circuit SVGs and floating sliding indicators inside the Settings Modal */
-.cf-settings-hub-dialog :is(.tech-modal-decoration, .technology-art, .tech-art, .tech-environment, .tech-corner, .orbit-vault-art, .creative-tab-indicator) {
+/* Hide all decorative circuit SVGs and floating sliding indicators inside Chat-First & Settings Modal */
+:root[data-experience="chat-first"] :is(.tech-modal-decoration, .creative-tab-indicator),
+.cf-settings-hub-dialog :is(.tech-modal-decoration, .technology-art, .tech-art, .tech-environment, .tech-corner, .orbit-vault-art, .creative-tab-indicator),
+.cf-main :is(.studio-page-header .technology-art, .tech-tool-tabs > .technology-art, .monitor-hero > svg, .creative-tab-indicator) {
   display: none !important;
 }
 .cf-settings-pane-head {
@@ -367,14 +474,22 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: .75rem;
-  margin-bottom: .85rem;
+  min-height: 3.15rem;
+  padding: 0 0 .65rem;
+  margin-bottom: .75rem;
+  border-bottom: 0;
   min-width: 0;
 }
 .cf-settings-modal-pane .studio-page-header .tech-title-lockup {
   min-width: 0;
   flex: 1 1 14rem;
 }
+.cf-settings-modal-pane .studio-page-header .studio-page-actions {
+  align-self: flex-start;
+  flex-shrink: 0;
+}
 .cf-settings-modal-pane .studio-page-header p {
+  margin-top: .2rem;
   font-size: .84rem;
   color: var(--cf-muted);
 }
@@ -403,12 +518,11 @@
 .cf-settings-modal-pane .orbit-health-brief section > p {
   color: var(--cf-muted) !important;
 }
-/* Unified single-row horizontal sub-tab bar across Account, Learning, and Runtime Settings */
-.cf-settings-modal-pane :is(
+/* Unified single-row horizontal sub-tab bar matching Learning -> Overview across ALL modal tabs & Chat-First pages */
+:is(.cf-settings-modal-pane, .cf-main) :is(
+  .product-navigation,
+  .studio-tabs,
   .orbit-policy-categories,
-  .orbit-account-identity .studio-tabs,
-  .cf-learning-split > .product-navigation,
-  .learning-workspace > .product-navigation,
   .orbit-settings-switch
 ) {
   position: relative !important;
@@ -418,44 +532,58 @@
   align-items: center !important;
   justify-content: flex-start !important;
   gap: .35rem !important;
+  width: 100% !important;
   overflow-x: auto !important;
   overflow-y: hidden !important;
   scrollbar-width: thin;
   border: 0 !important;
   border-top: 1px solid var(--cf-line) !important;
   border-bottom: 1px solid var(--cf-line) !important;
+  border-radius: 0 !important;
   padding: .5rem 0 !important;
   margin: 0 0 .85rem !important;
   background: transparent !important;
+  box-shadow: none !important;
 }
-.cf-settings-modal-pane .orbit-policy-categories h3 {
+:is(.cf-settings-modal-pane, .cf-main) .orbit-policy-categories h3 {
   display: none !important;
 }
-.cf-settings-modal-pane :is(
+:is(.cf-settings-modal-pane, .cf-main) :is(
+  .product-navigation,
+  .studio-tabs,
   .orbit-policy-categories,
-  .orbit-account-identity .studio-tabs,
-  .cf-learning-split > .product-navigation,
-  .learning-workspace > .product-navigation,
   .orbit-settings-switch
 ) > button {
   flex: 0 0 auto !important;
   width: auto !important;
   min-height: 2rem !important;
+  height: auto !important;
   padding: .34rem .72rem !important;
   border-radius: .5rem !important;
   font-size: .8rem !important;
   font-weight: 560 !important;
+  line-height: 1.35 !important;
   white-space: nowrap !important;
   border: 1px solid var(--cf-line) !important;
   background: var(--cf-rail) !important;
   color: var(--cf-muted) !important;
   box-shadow: none !important;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-.cf-settings-modal-pane :is(
+:is(.cf-settings-modal-pane, .cf-main) :is(
+  .product-navigation,
+  .studio-tabs,
   .orbit-policy-categories,
-  .orbit-account-identity .studio-tabs,
-  .cf-learning-split > .product-navigation,
-  .learning-workspace > .product-navigation,
+  .orbit-settings-switch
+) > button:hover {
+  background: var(--cf-wash) !important;
+  color: var(--cf-text) !important;
+}
+:is(.cf-settings-modal-pane, .cf-main) :is(
+  .product-navigation,
+  .studio-tabs,
+  .orbit-policy-categories,
   .orbit-settings-switch
 ) > button:is([aria-pressed="true"], [aria-selected="true"]) {
   background: var(--cf-wash) !important;
@@ -725,8 +853,8 @@
 .cf-provider-empty-card h1 { font-size: 1.25rem; font-weight: 740; letter-spacing: -.02em; color: var(--cf-text); }
 .cf-provider-empty-card p { font-size: .88rem; line-height: 1.55; color: var(--cf-muted); max-width: 24rem; }
 .cf-provider-empty-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .55rem; margin-top: .35rem; }
-.cf-provider-empty-cta { display: inline-flex; align-items: center; gap: .35rem; padding: .52rem .95rem; border-radius: .6rem; background: var(--cf-accent); color: var(--cf-panel); font-size: .84rem; font-weight: 680; text-decoration: none; }
-.cf-provider-empty-cta:hover { opacity: .92; }
+.cf-provider-empty-cta { display: inline-flex; align-items: center; gap: .35rem; padding: .52rem .95rem; border-radius: .6rem; background: var(--cf-primary); color: var(--cf-primary-fg); font-size: .84rem; font-weight: 680; text-decoration: none; }
+.cf-provider-empty-cta:hover { background: var(--cf-primary-hover); }
 .cf-provider-empty-note { font-size: .82rem; color: var(--cf-muted); }
 .cf-icon { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; flex: none; border-radius: .55rem; color: var(--cf-muted); }
 .cf-icon:hover, .cf-icon[aria-current="page"] { background: var(--cf-wash); color: var(--cf-accent); }
@@ -1273,7 +1401,7 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
-:root:is([data-appearance="dark"], [data-season="christmas"]) .cf-dust-speck {
+:root:is(.dark, [data-appearance="dark"], [data-season="christmas"]) .cf-dust-speck {
   background: color-mix(in srgb, var(--cf-accent) 68%, #ffffff);
 }
 @keyframes cf-dust-float {
@@ -1306,17 +1434,99 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
 }
 .cf-chat progress { margin-inline-start: .45rem; width: min(8rem, 35%); accent-color: var(--cf-accent); }
 .cf-chat .chat-core-mark { background: var(--cf-wash); color: var(--cf-accent); }
-.cf-chat .chat-send { background: var(--cf-accent); color: var(--cf-panel); }
-.cf-main :is(.orbit-run-filters, .orbit-run-results, .orbit-live-summary) {
+.cf-chat .chat-send { background: var(--cf-primary); color: var(--cf-primary-fg); }
+.cf-chat .chat-send:hover:not(:disabled) { background: var(--cf-primary-hover); }
+/* Unify all legacy orbit / learning / monitor / operational cards to the neutral Chat-First surface system */
+:is(.cf-shell, .cf-settings-hub-dialog) :is(
+  .orbit-run-filters,
+  .orbit-run-records,
+  .orbit-live-summary,
+  .studio-run-overview,
+  .studio-run-section,
+  .orbit-inspector-workspace .studio-run-links,
+  .orbit-health-brief section,
+  .orbit-health-index,
+  .orbit-health .studio-monitor-panel,
+  .orbit-account-cover,
+  .orbit-account-content,
+  .orbit-provider-setup,
+  .orbit-generation-art,
+  .orbit-setup-illustration,
+  .orbit-error-panel,
+  .orbit-error-art,
+  .learning-intelligence,
+  .memory-empty,
+  .memory-metrics > div,
+  .memory-controls,
+  .memory-case,
+  .memory-detail,
+  .knowledge-summary > div,
+  .knowledge-panel,
+  .knowledge-result,
+  .product-panel,
+  .monitor-panel,
+  .monitor-hero,
+  .studio-empty,
+  .users-directory
+) {
+  background: var(--cf-panel);
+  border: 1px solid var(--cf-line);
+  border-radius: .75rem;
+  color: var(--cf-text);
+  box-shadow: none;
+}
+:is(.cf-shell, .cf-settings-hub-dialog) :is(.learning-intelligence, .experience-memory) {
+  --learning-line: var(--cf-line);
+  --learning-soft: var(--cf-rail);
+  --learning-accent: var(--cf-accent);
+}
+:root[data-experience="chat-first"] :is(.cf-shell, .cf-settings-hub-dialog) .learning-intelligence {
   background: var(--cf-panel);
   border-color: var(--cf-line);
 }
-.cf-main .orbit-run-records li {
+:is(.cf-shell, .cf-settings-hub-dialog) :is(.orbit-live-summary, .studio-run-overview, .orbit-health-brief section, .orbit-account-cover, .orbit-setup-illustration) :is(.text-muted-foreground, p, small) {
+  color: var(--cf-muted);
+}
+:is(.cf-shell, .cf-settings-hub-dialog) :is(.orbit-live-summary, .studio-run-overview) .text-primary {
+  color: var(--cf-accent);
+}
+:is(.cf-shell, .cf-settings-hub-dialog) :is(.orbit-run-records > li, .orbit-health-index a) {
   border-color: var(--cf-line);
 }
-.cf-main .orbit-run-facts span, .cf-main .orbit-run-facts time {
+:is(.cf-shell, .cf-settings-hub-dialog) .orbit-run-facts span,
+:is(.cf-shell, .cf-settings-hub-dialog) .orbit-run-facts time {
   font-variant-numeric: tabular-nums;
 }
+:is(.cf-shell, .cf-settings-hub-dialog) .product-metrics > div,
+:is(.cf-shell, .cf-settings-hub-dialog) .monitor-inline-inspector,
+:is(.cf-shell, .cf-settings-hub-dialog) .monitor-agent-inspector,
+:is(.cf-shell, .cf-settings-hub-dialog) .monitor-team-card,
+:is(.cf-shell, .cf-settings-hub-dialog) .monitor-provider-node,
+:is(.cf-shell, .cf-settings-hub-dialog) .monitor-architecture-node,
+:is(.cf-shell, .cf-settings-hub-dialog) .provider-stability-list li {
+  background: var(--cf-rail);
+  border-color: var(--cf-line);
+  color: var(--cf-text);
+}
+:is(.cf-shell, .cf-settings-hub-dialog) .memory-controls {
+  padding: .75rem .9rem;
+}
+:is(.cf-shell, .cf-settings-hub-dialog) .memory-empty {
+  padding: 1.5rem;
+}
+:is(.cf-shell, .cf-settings-hub-dialog) .memory-case:is(:hover, :focus-visible) {
+  border-color: var(--cf-accent);
+  background: var(--cf-rail);
+}
+:is(.cf-shell, .cf-settings-hub-dialog) .appearance-swatch i:last-child {
+  background: var(--cf-accent);
+}
+:is(.cf-shell, .cf-settings-hub-dialog) .studio-provider-card .orbit-provider-mark {
+  background: var(--cf-wash);
+  color: var(--cf-accent);
+}
+.cf-learning-content { min-width: 0; }
+.cf-learning-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-items: start; }
 .cf-composer-options { position: relative; }
 .cf-composer-options summary { list-style: none; }
 .cf-option-menu { position: absolute; z-index: 5; bottom: calc(100% + .6rem); inset-inline-start: -4.7rem; width: min(17rem, 78vw); padding: .65rem; display: grid; gap: .5rem; border-radius: .7rem; border: 1px solid var(--cf-line); background: var(--cf-panel); box-shadow: var(--cf-elevation); }
@@ -1336,12 +1546,6 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
 .cf-teams .team-library-card { background: var(--cf-panel); border: 1px solid var(--cf-line); box-shadow: none; }
 .cf-teams .team-card-glyph { background: var(--cf-wash); color: var(--cf-accent); }
 .cf-team-meta { display: flex; flex-wrap: wrap; gap: .3rem .6rem; color: var(--cf-muted); font-size: .78rem; }
-.cf-learning-split { display: grid; grid-template-columns: 10.5rem minmax(0, 1fr); gap: 1rem; align-items: start; }
-.cf-learning-split > .product-navigation { display: flex; flex-direction: column; align-items: stretch; padding: 0 .5rem 0 0; border: 0; border-inline-end: 1px solid var(--cf-line); }
-.cf-learning .product-navigation button { min-height: 2.55rem; color: var(--cf-muted); text-align: start; box-shadow: none; }
-.cf-learning .product-navigation button[aria-pressed="true"] { color: var(--cf-accent); background: var(--cf-wash); }
-.cf-learning-content { min-width: 0; }
-.cf-learning :is(.knowledge-panel,.knowledge-result,.memory-controls) { border-color: var(--cf-line); box-shadow: none; background: var(--cf-panel); }
 @media (max-width: 1000px) {
   .cf-chat .chat-library, .cf-inspector { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(17rem, 82%); box-shadow: var(--cf-elevation); }
   .cf-inspector { inset: 0 0 0 auto; }
@@ -1354,8 +1558,6 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   .cf-chat :is(.chat-send, .chat-icon-action) { min-width: 2.75rem; min-height: 2.75rem; }
   .cf-provider-page .provider-compact-actions > button { min-height: 2.75rem; }
   .cf-main .orbit-policy .studio-policy-filters { grid-template-columns: minmax(0, 1fr); }
-  .cf-learning-split { grid-template-columns: minmax(0, 1fr); }
-  .cf-learning-split > .product-navigation { flex-direction: row; flex-wrap: wrap; border: 0; padding: 0; }
   .cf-qual-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
