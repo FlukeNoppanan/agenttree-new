@@ -348,10 +348,11 @@
 .cf-chat-menu-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--destructive, #b91c1c) 12%, transparent); color: var(--destructive, #b91c1c); }
 .cf-chat-menu-sep { border-top: 1px solid var(--cf-line); margin-block: .2rem; }
 .cf-settings-hub-dialog {
-  width: min(920px, calc(100vw - 2rem));
-  max-width: min(920px, calc(100vw - 2rem));
-  height: min(82vh, 680px);
-  max-block-size: calc(100dvh - 2rem);
+  width: min(92vw, 1180px);
+  max-width: min(92vw, 1180px);
+  height: min(88vh, 840px);
+  max-height: min(88vh, 840px);
+  max-block-size: calc(100dvh - 1.5rem);
   padding: 0;
   gap: 0;
   overflow: hidden;
@@ -362,16 +363,62 @@
   background: var(--cf-panel);
   color: var(--cf-text);
   font-family: "Plus Jakarta Sans Variable", "Noto Sans Thai Variable", system-ui, sans-serif;
+  transition: width 220ms cubic-bezier(.22, 1, .36, 1), max-width 220ms cubic-bezier(.22, 1, .36, 1), height 220ms cubic-bezier(.22, 1, .36, 1), max-height 220ms cubic-bezier(.22, 1, .36, 1);
+}
+.cf-settings-hub-dialog[data-expanded="true"] {
+  width: min(96vw, 1520px);
+  max-width: min(96vw, 1520px);
+  height: 94vh;
+  max-height: 94vh;
+  max-block-size: 94dvh;
+}
+.cf-settings-expand-btn {
+  position: absolute;
+  top: .85rem;
+  right: 2.85rem;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: .45rem;
+  color: var(--cf-muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.cf-settings-expand-btn:hover,
+.cf-settings-expand-btn[aria-pressed="true"] {
+  background: var(--cf-wash);
+  color: var(--cf-accent);
+}
+.cf-settings-hub-dialog > button[type="button"]:last-of-type {
+  top: .85rem;
+  right: .85rem;
+  width: 1.85rem;
+  height: 1.85rem;
+  display: inline-grid;
+  place-items: center;
 }
 .cf-settings-hub-header {
   flex: none;
-  padding: 1rem 3rem 1rem 1.35rem;
+  margin-bottom: 0;
+  padding: .85rem 5.25rem .85rem 1.25rem;
   border-bottom: 1px solid var(--cf-line);
   text-align: start;
 }
+.cf-settings-hub-header h2 {
+  font-size: 1.05rem;
+  line-height: 1.3;
+  font-weight: 700;
+}
+.cf-settings-hub-header p {
+  font-size: .8125rem;
+  line-height: 1.45;
+  color: var(--cf-muted);
+}
 .cf-settings-modal-shell {
   display: grid;
-  grid-template-columns: 13.25rem minmax(0, 1fr);
+  grid-template-columns: 14rem minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -380,7 +427,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: .85rem .65rem;
+  padding: .7rem .55rem;
   border-inline-end: 1px solid var(--cf-line);
   background: var(--cf-rail);
 }
@@ -396,11 +443,12 @@
 .cf-settings-tab {
   display: flex;
   align-items: center;
-  gap: .55rem;
+  gap: .52rem;
   width: 100%;
-  padding: .48rem .65rem;
-  border-radius: .52rem;
-  font-size: .83rem;
+  padding: .42rem .6rem;
+  border-radius: .5rem;
+  font-size: .85rem;
+  line-height: 1.35;
   font-weight: 560;
   color: var(--cf-muted);
   text-align: start;
@@ -413,10 +461,10 @@
 .cf-settings-tab[aria-selected="true"] { font-weight: 660; }
 .cf-settings-tab svg { flex: none; }
 .cf-settings-tab-group {
-  margin-top: .7rem;
-  margin-bottom: .2rem;
-  padding-inline: .65rem;
-  font-size: .69rem;
+  margin-top: .6rem;
+  margin-bottom: .18rem;
+  padding-inline: .6rem;
+  font-size: .68rem;
   font-weight: 700;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -427,8 +475,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-top: .55rem;
-  margin-top: .55rem;
+  padding-top: .5rem;
+  margin-top: .5rem;
   border-top: 1px solid var(--cf-line);
 }
 .cf-settings-modal-pane {
@@ -437,7 +485,8 @@
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  padding: 1.25rem 1.35rem;
+  padding: 1.05rem 1.25rem;
+  font-size: .875rem;
   background: var(--cf-bg);
 }
 .cf-settings-modal-pane > * {
@@ -446,11 +495,34 @@
   padding: 0 !important;
   margin: 0 !important;
 }
-.cf-settings-modal-pane h1 {
-  font-size: 1.18rem !important;
+.cf-settings-modal-pane h1,
+.cf-settings-modal-pane .studio-page-header h1 {
+  font-size: 1.1rem !important;
   line-height: 1.3 !important;
-  font-weight: 720 !important;
-  letter-spacing: -.02em;
+  font-weight: 700 !important;
+  letter-spacing: -.018em;
+}
+.cf-settings-modal-pane :is(h2, .knowledge-center > h2, .product-section-title) {
+  font-size: 1.02rem;
+  line-height: 1.35;
+  font-weight: 660;
+}
+.cf-settings-modal-pane h3 {
+  font-size: .92rem;
+  line-height: 1.35;
+  font-weight: 640;
+}
+.cf-settings-modal-pane label {
+  font-size: .875rem;
+}
+.cf-settings-modal-pane .knowledge-summary dd {
+  font-size: 1.35rem;
+}
+.cf-settings-modal-pane .memory-metrics dd {
+  font-size: 1.08rem;
+}
+.cf-settings-modal-pane :is(.knowledge-panel, .product-panel, .monitor-panel, .memory-detail) {
+  padding: .85rem 1rem;
 }
 /* Hide all decorative circuit SVGs and floating sliding indicators inside Chat-First & Settings Modal */
 :root[data-experience="chat-first"] :is(.tech-modal-decoration, .creative-tab-indicator),
@@ -459,13 +531,14 @@
   display: none !important;
 }
 .cf-settings-pane-head {
-  margin-bottom: .9rem;
-  padding-bottom: .75rem;
+  margin-bottom: .75rem;
+  padding-bottom: .6rem;
   border-bottom: 1px solid var(--cf-line);
 }
 .cf-settings-pane-head p {
-  margin-top: .2rem;
-  font-size: .84rem;
+  margin-top: .18rem;
+  font-size: .8125rem;
+  line-height: 1.45;
   color: var(--cf-muted);
 }
 .cf-settings-modal-pane .studio-page-header {
@@ -473,10 +546,10 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: .75rem;
-  min-height: 3.15rem;
-  padding: 0 0 .65rem;
-  margin-bottom: .75rem;
+  gap: .65rem;
+  min-height: 2.9rem;
+  padding: 0 0 .5rem;
+  margin-bottom: .65rem;
   border-bottom: 0;
   min-width: 0;
 }
@@ -489,8 +562,9 @@
   flex-shrink: 0;
 }
 .cf-settings-modal-pane .studio-page-header p {
-  margin-top: .2rem;
-  font-size: .84rem;
+  margin-top: .18rem;
+  font-size: .8125rem;
+  line-height: 1.45;
   color: var(--cf-muted);
 }
 /* Collapse inner sidebars inside Settings Modal so tabs never nest two sidebars */
@@ -501,14 +575,14 @@
 .cf-settings-modal-pane .orbit-health-brief {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) !important;
-  gap: .85rem !important;
+  gap: .75rem !important;
   min-width: 0;
 }
 .cf-settings-modal-pane .orbit-policy.studio-policy,
 .cf-settings-modal-pane .orbit-settings-environment section,
 .cf-settings-modal-pane .orbit-account-content,
 .cf-settings-modal-pane .orbit-health-brief section {
-  padding: 1rem !important;
+  padding: .85rem 1rem !important;
   border-radius: .75rem !important;
   background: var(--cf-panel) !important;
   border: 1px solid var(--cf-line) !important;
@@ -556,11 +630,11 @@
 ) > button {
   flex: 0 0 auto !important;
   width: auto !important;
-  min-height: 2rem !important;
+  min-height: 1.95rem !important;
   height: auto !important;
-  padding: .34rem .72rem !important;
+  padding: .3rem .7rem !important;
   border-radius: .5rem !important;
-  font-size: .8rem !important;
+  font-size: .85rem !important;
   font-weight: 560 !important;
   line-height: 1.35 !important;
   white-space: nowrap !important;
@@ -622,8 +696,8 @@
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem) !important;
   align-items: start;
-  gap: .5rem 1.25rem !important;
-  padding-block: .85rem !important;
+  gap: .45rem 1.15rem !important;
+  padding-block: .68rem !important;
 }
 .cf-settings-modal-pane .studio-setting-input {
   display: flex;
@@ -663,26 +737,26 @@
 .cf-settings-modal-pane table {
   width: 100%;
 }
-.cf-settings-general { display: grid; gap: .75rem; }
-.cf-settings-general-rows { display: grid; gap: .65rem; }
+.cf-settings-general { display: grid; gap: .65rem; }
+.cf-settings-general-rows { display: grid; gap: .55rem; }
 .cf-settings-hub-control {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: .75rem 1.25rem;
-  padding: .8rem 1rem;
+  gap: .65rem 1rem;
+  padding: .68rem .9rem;
   border-radius: .7rem;
   border: 1px solid var(--cf-line);
   background: var(--cf-panel);
 }
 .cf-settings-control-copy {
   display: grid;
-  gap: .15rem;
+  gap: .12rem;
   min-width: 0;
   flex: 1 1 12rem;
 }
-.cf-settings-control-copy strong { font-size: .88rem; font-weight: 650; color: var(--cf-text); }
+.cf-settings-control-copy strong { font-size: .875rem; font-weight: 650; color: var(--cf-text); }
 .cf-settings-control-copy span { font-size: .78rem; color: var(--cf-muted); }
 .cf-settings-control-input {
   flex: 0 0 auto;
@@ -692,14 +766,14 @@
 }
 .cf-settings-control-input select { width: auto; min-width: 9.5rem; }
 .cf-settings-motion-box {
-  padding: 0 1rem;
+  padding: 0 .9rem;
   border-radius: .7rem;
   border: 1px solid var(--cf-line);
   background: var(--cf-panel);
 }
 .cf-settings-motion-box > section {
   border-top: 0 !important;
-  padding-block: .8rem !important;
+  padding-block: .68rem !important;
 }
 .cf-settings-hub-legacy {
   display: inline-flex;
@@ -778,10 +852,18 @@
   }
 }
 @media (max-width: 768px) {
-  .cf-settings-hub-dialog {
+  .cf-settings-hub-dialog,
+  .cf-settings-hub-dialog[data-expanded="true"] {
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
-    height: min(88dvh, 720px);
+    height: min(90dvh, 760px);
+    max-height: min(90dvh, 760px);
+  }
+  .cf-settings-expand-btn {
+    display: none;
+  }
+  .cf-settings-hub-header {
+    padding: .85rem 3rem .85rem 1rem;
   }
   .cf-settings-modal-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -1561,8 +1643,11 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   .cf-qual-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cf-shell *, .cf-shell *::before, .cf-shell *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  .cf-shell *, .cf-shell *::before, .cf-shell *::after, .cf-settings-hub-dialog { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
   .cf-ambient-dust { display: none !important; }
+}
+:root[data-motion="reduced"] .cf-settings-hub-dialog {
+  transition: none !important;
 }
 :root[data-motion="reduced"] .cf-ambient-dust {
   display: none !important;

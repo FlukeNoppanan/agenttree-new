@@ -36,7 +36,9 @@
       "accountApiKeys": "บัญชีและ API Key",
       "toolsMcp": "เครื่องมือและ MCP",
       "learningMemory": "การเรียนรู้และความจำ",
-      "runtimeSettings": "การตั้งค่า Runtime"
+      "runtimeSettings": "การตั้งค่า Runtime",
+      "expand": "ขยายหน้าต่างการตั้งค่า",
+      "restore": "ย่อกลับขนาดเดิม"
     },
     "chatMenu": "ตัวเลือกแชต",
     "qualActiveModel": "กำลังตรวจ Model",

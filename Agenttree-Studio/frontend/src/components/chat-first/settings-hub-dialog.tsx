@@ -4,6 +4,8 @@ import {
   Brain,
   KeyRound,
   LogOut,
+  Maximize2,
+  Minimize2,
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
@@ -12,7 +14,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react"
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
@@ -54,7 +56,16 @@ export function SettingsHubDialog({
   const { t } = useTranslation()
   const { user, can, setUser } = useAuth()
   const navigate = useNavigate()
-  const close = () => onOpenChange(false)
+  const [expanded, setExpanded] = useState(false)
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setExpanded(false)
+    onOpenChange(nextOpen)
+  }
+  const close = () => handleOpenChange(false)
+
+  useEffect(() => {
+    if (!open) setExpanded(false)
+  }, [open])
 
   async function signOut() {
     close()
@@ -137,8 +148,18 @@ export function SettingsHubDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="cf-settings-hub-dialog">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="cf-settings-hub-dialog" data-expanded={expanded ? "true" : "false"}>
+        <button
+          type="button"
+          className="cf-settings-expand-btn"
+          aria-label={t(expanded ? "chatFirst.settingsHub.restore" : "chatFirst.settingsHub.expand")}
+          aria-pressed={expanded}
+          title={t(expanded ? "chatFirst.settingsHub.restore" : "chatFirst.settingsHub.expand")}
+          onClick={() => setExpanded(current => !current)}
+        >
+          {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+        </button>
         <DialogHeader className="cf-settings-hub-header">
           <DialogTitle>{t("nav.settings")}</DialogTitle>
           <DialogDescription>{t("chatFirst.settingsHub.subtitle")}</DialogDescription>

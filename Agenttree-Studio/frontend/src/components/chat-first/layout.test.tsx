@@ -222,7 +222,7 @@ it("places Model Selector in the Top Bar, switches models, and saves default wit
 
   const header = await screen.findByRole("banner")
   const pill = await within(header).findByRole("button", { name: "Primary Assistant model" })
-  expect(pill).toHaveTextContent("Automatic model")
+  await waitFor(() => expect(pill).toHaveTextContent("Automatic model"))
   expect(container.querySelector(".chat-assistant-settings")).not.toBeInTheDocument()
 
   fireEvent.click(pill)
@@ -455,4 +455,44 @@ it("isolates Chat-First CSS tokens from legacy purple/navy theme leaks and unifi
   for (const hex of forbiddenLegacyHex) {
     expect(lower).not.toContain(hex)
   }
+})
+
+it("toggles Settings Modal expanded state and resets cleanly when closed", async () => {
+  render(
+    <MemoryRouter initialEntries={["/"]}>
+      <Routes>
+        <Route element={<ProductExperience loading={null} />}>
+          <Route index element={<UserChatPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  const sidebar = await screen.findByRole("complementary", { name: "Product navigation" })
+  fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
+
+  const dialog = await screen.findByRole("dialog", { name: "Settings" })
+  expect(dialog).toHaveAttribute("data-expanded", "false")
+
+  const expandBtn = within(dialog).getByRole("button", { name: "Expand settings" })
+  expect(expandBtn).toHaveAttribute("aria-pressed", "false")
+
+  fireEvent.click(expandBtn)
+  expect(dialog).toHaveAttribute("data-expanded", "true")
+  const restoreBtn = within(dialog).getByRole("button", { name: "Restore size" })
+  expect(restoreBtn).toHaveAttribute("aria-pressed", "true")
+
+  fireEvent.click(restoreBtn)
+  expect(dialog).toHaveAttribute("data-expanded", "false")
+  expect(within(dialog).getByRole("button", { name: "Expand settings" })).toHaveAttribute("aria-pressed", "false")
+
+  // Expanding and closing resets back to default size on reopen
+  fireEvent.click(within(dialog).getByRole("button", { name: "Expand settings" }))
+  expect(dialog).toHaveAttribute("data-expanded", "true")
+  fireEvent.keyDown(dialog, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument())
+
+  fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
+  const reopened = await screen.findByRole("dialog", { name: "Settings" })
+  expect(reopened).toHaveAttribute("data-expanded", "false")
 })

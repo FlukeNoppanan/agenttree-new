@@ -36,7 +36,9 @@
       "accountApiKeys": "Account & API Keys",
       "toolsMcp": "Tools & MCP",
       "learningMemory": "Learning & Memory",
-      "runtimeSettings": "Runtime Settings"
+      "runtimeSettings": "Runtime Settings",
+      "expand": "Expand settings",
+      "restore": "Restore size"
     },
     "chatMenu": "Chat actions",
     "qualActiveModel": "Checking model",
