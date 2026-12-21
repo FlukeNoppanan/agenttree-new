@@ -8,6 +8,7 @@ import { api, type LiveEvent } from "@/lib/api"
 import { summarizeFiveStepProgress } from "@/lib/chat-activity"
 import { ChatRunActivity } from "@/components/chat-run-activity"
 import { ChatTeamLifecycle } from "@/components/chat-team-lifecycle"
+import { PolicyScopePicker } from "@/components/policy-scope-picker"
 import { UserChatPage } from "@/pages/user-chat"
 import { ProductExperience, useChatFirst } from "./experience"
 
@@ -495,4 +496,103 @@ it("toggles Settings Modal expanded state and resets cleanly when closed", async
   fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
   const reopened = await screen.findByRole("dialog", { name: "Settings" })
   expect(reopened).toHaveAttribute("data-expanded", "false")
+})
+
+it("cascades connected providers and models in PolicyScopePicker while hiding unconnected provider families", () => {
+  const onChange = vi.fn()
+  const scopes = [
+    { id: "system", name: "System" },
+    { id: "family/ollama", name: "ollama" },
+    { id: "family/openai", name: "openai" },
+    { id: "family/groq", name: "groq" },
+    { id: "family/cerebras", name: "cerebras" },
+    { id: "provider/prov-ollama", name: "local-ollama" },
+    { id: "provider/prov-cerebras", name: "cerebras-main" },
+    { id: "model/m-1", name: "local-ollama · qwen3-fast-32k:latest" },
+    { id: "model/m-2", name: "local-ollama · qwen3-embedding:0.6b" },
+    { id: "model/m-3", name: "cerebras-main · llama3.3-70b" },
+  ]
+  const providers = [
+    { id: "prov-ollama", name: "local-ollama", provider_type: "ollama" },
+    { id: "prov-cerebras", name: "cerebras-main", provider_type: "cerebras" },
+  ] as never
+
+  render(
+    <PolicyScopePicker
+      label="Policy scope"
+      value="system"
+      scopes={scopes}
+      providers={providers}
+      onChange={onChange}
+    />,
+  )
+
+  const trigger = screen.getByRole("button", { name: "Policy scope" })
+  expect(trigger).toHaveTextContent("System")
+
+  fireEvent.click(trigger)
+  const primaryMenu = screen.getByRole("menu", { name: "Policy scope" })
+  expect(within(primaryMenu).getByRole("menuitemradio", { name: /System/ })).toBeInTheDocument()
+  expect(within(primaryMenu).getByRole("menuitem", { name: /local-ollama/ })).toBeInTheDocument()
+  expect(within(primaryMenu).getByRole("menuitem", { name: /cerebras-main/ })).toBeInTheDocument()
+  // Unconnected provider families (openai, groq) are hidden
+  expect(within(primaryMenu).queryByText(/openai/i)).not.toBeInTheDocument()
+  expect(within(primaryMenu).queryByText(/groq/i)).not.toBeInTheDocument()
+
+  // Hovering/selecting local-ollama exposes its right-hand submenu with provider-wide option + models
+  fireEvent.mouseEnter(within(primaryMenu).getByRole("menuitem", { name: /local-ollama/ }))
+  const ollamaSubmenu = screen.getByRole("menu", { name: "local-ollama" })
+  expect(within(ollamaSubmenu).getByRole("menuitemradio", { name: /All models in local-ollama/ })).toBeInTheDocument()
+  expect(within(ollamaSubmenu).getByText("Embedding Models")).toBeInTheDocument()
+
+  fireEvent.click(within(ollamaSubmenu).getByRole("menuitemradio", { name: /qwen3-fast-32k:latest/ }))
+  expect(onChange).toHaveBeenCalledWith("model/m-1")
+
+  // Reopen and switch to cerebras-main provider-wide scope
+  fireEvent.click(trigger)
+  fireEvent.mouseEnter(screen.getByRole("menuitem", { name: /cerebras-main/ }))
+  const cerebrasSubmenu = screen.getByRole("menu", { name: "cerebras-main" })
+  fireEvent.click(within(cerebrasSubmenu).getByRole("menuitemradio", { name: /All models in cerebras-main/ }))
+  expect(onChange).toHaveBeenCalledWith("provider/prov-cerebras")
+})
+
+it("renders redesigned Chat & Team Options popover with segmented controls and active indicator", async () => {
+  render(
+    <MemoryRouter initialEntries={["/"]}>
+      <Routes>
+        <Route element={<ProductExperience loading={null} />}>
+          <Route index element={<UserChatPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  const trigger = await screen.findByLabelText("Team and execution options")
+  expect(trigger).toHaveAttribute("data-customized", "false")
+
+  const details = trigger.closest("details")!
+  details.open = true
+
+  expect(within(details).getByText("Chat & Team Options")).toBeInTheDocument()
+  expect(within(details).getByRole("button", { name: "Choose Tree" })).toBeInTheDocument()
+
+  const modeGroup = within(details).getByRole("group", { name: "Working mode" })
+  const fastBtn = within(modeGroup).getByRole("button", { name: "Fast" })
+  const deepBtn = within(modeGroup).getByRole("button", { name: "Deep" })
+  expect(fastBtn).toHaveAttribute("aria-pressed", "true")
+  expect(deepBtn).toHaveAttribute("aria-pressed", "false")
+
+  fireEvent.click(deepBtn)
+  expect(deepBtn).toHaveAttribute("aria-pressed", "true")
+  expect(trigger).toHaveAttribute("data-customized", "true")
+
+  const approvalGroup = within(details).getByRole("group", { name: "Approval mode" })
+  const autoBtn = within(approvalGroup).getByRole("button", { name: "Auto-start" })
+  fireEvent.click(autoBtn)
+  expect(autoBtn).toHaveAttribute("aria-pressed", "true")
+
+  const knowledgeGroup = within(details).getByRole("group", { name: "Architect knowledge settings" })
+  const researchBtn = within(knowledgeGroup).getByRole("button", { name: "Research" })
+  fireEvent.click(researchBtn)
+  expect(researchBtn).toHaveAttribute("aria-pressed", "true")
 })

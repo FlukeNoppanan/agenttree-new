@@ -6,8 +6,9 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
-import { api, type PolicyView } from "@/lib/api"
+import { api, type PolicyView, type ProviderConnection } from "@/lib/api"
 import { ModelPresetSummary } from "@/components/model-compatibility"
+import { PolicyScopePicker } from "@/components/policy-scope-picker"
 
 const switches = new Set(["adaptive_architect", "staged_architect", "qualification_onboard", "qualification_auto_resume", "failover_independent_quota"])
 const optionalLimits = new Set(["provider_rpm", "provider_rph", "provider_rpd", "provider_tpm", "provider_tph", "provider_tpd", "uncached_tpm", "uncached_tpd", "provider_interval_ms", "burst_capacity", "quota_group"])
@@ -18,6 +19,7 @@ export function RuntimeSettings({ targetScope = "system", targetControl = "" }: 
   const thai = i18n.language.startsWith("th")
   const [scope, setScope] = useState(targetScope)
   const [scopes, setScopes] = useState<Array<{id:string; name:string}>>([])
+  const [providers, setProviders] = useState<ProviderConnection[]>([])
   const [section, setSection] = useState("architect")
   const [search, setSearch] = useState("")
   const [view, setView] = useState<PolicyView | null>(null)
@@ -30,8 +32,18 @@ export function RuntimeSettings({ targetScope = "system", targetControl = "" }: 
   useEffect(() => {
     let current = true
     setView(null); setPreview(null); setError(""); setSaved(false)
-    Promise.all([api.readPolicy(scope), api.policyScopes()]).then(([data, options]) => {
-      if (current) { setView(data); setValues(data.overrides); setScopes(options); setSection(data.controls[targetControl]?.section ?? Object.values(data.controls)[0]?.section ?? "architect") }
+    Promise.all([
+      api.readPolicy(scope),
+      api.policyScopes(),
+      api.listProviders().catch(() => [] as ProviderConnection[]),
+    ]).then(([data, options, connected]) => {
+      if (current) {
+        setView(data)
+        setValues(data.overrides)
+        setScopes(options)
+        setProviders(connected)
+        setSection(data.controls[targetControl]?.section ?? Object.values(data.controls)[0]?.section ?? "architect")
+      }
     }).catch(e => { if (current) setError(String(e.message)) })
     return () => { current = false }
   }, [scope,reload,targetControl])
@@ -78,9 +90,16 @@ export function RuntimeSettings({ targetScope = "system", targetControl = "" }: 
     <p className="text-sm text-muted-foreground">{t("policy.applies")}</p>
     {error && <div role="alert">{error} <Button variant="outline" onClick={()=>setReload(n=>n+1)}>{t("architect.reload")}</Button></div>}
     {view && <><div className="studio-policy-filters">
-      <label>{t("policy.scope")}<Select value={scope} disabled={busy} onChange={e=>{
-        if (!dirty || window.confirm(t("policy.discard"))) setScope(e.target.value)
-      }}>{scopes.map(s=><option key={s.id} value={s.id}>{s.id.startsWith("family/") ? t("providerProgress.family", {name:s.name}) : s.name}</option>)}</Select></label>
+      <PolicyScopePicker
+        label={t("policy.scope")}
+        value={scope}
+        scopes={scopes}
+        providers={providers}
+        disabled={busy}
+        onChange={nextScope => {
+          if (!dirty || window.confirm(t("policy.discard"))) setScope(nextScope)
+        }}
+      />
       <label>{t("phase4.searchSettings")}<Input type="search" value={search} placeholder={t("phase4.searchSettings")} onChange={event => setSearch(event.target.value)} /></label></div>
       <div className="orbit-policy-workspace">
         <aside aria-label={t("phase41.policyCategories")} className="orbit-policy-categories tech-section"><TechnologyArt kind="circuit" location="settings-category" className="tech-corner" />

@@ -19,7 +19,7 @@ import { ProviderEmptyState } from "@/components/chat-first/provider-empty-state
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { Plus, Copy, ArrowUp, Square, PanelLeft, X, Paperclip, Search, Info, FileText, ListTree, Sparkles, ArrowUpRight, ArrowDown, Ellipsis, SlidersHorizontal, Bot, PanelRight, History } from "lucide-react"
+import { Plus, Copy, ArrowUp, Square, PanelLeft, X, Paperclip, Search, Info, FileText, ListTree, Sparkles, ArrowUpRight, ArrowDown, Ellipsis, SlidersHorizontal, Bot, PanelRight, History, Users, Gauge, ShieldCheck, BookOpen } from "lucide-react"
 import { api, ApiError, type ExecutionMode, type ChatSession, type ChatHistory, type ChatUpload, type LiveEvent, type AssistantModels, type ClarificationAnswer, type TeamLifecycle, type TeamLifecycleScope, type AssistantTurn, type ArchitectKnowledge } from "@/lib/api"
 import { useWorkspaceCatalog } from "@/lib/workspace"
 import { Select } from "@/components/ui/select"
@@ -590,7 +590,30 @@ export function UserChatPage() {
  const chosenHistory = history.items.filter(item => pickedHistory.includes(item.id))
  const groups = (["today", "yesterday", "earlier"] as const).map(group => [group,history.items.filter(item=>historyGroup(item.updated_at)===group)] as const).filter(([,items])=>items.length)
  const teamInfo = (catalog?.visible_teams ?? catalog?.trees ?? []).find(item=>item.id===tree)
+ const hasCustomOptions = Boolean(tree || mode !== "fast" || (needsAssistant && (approvalPreference !== "manual" || learningPreference !== "off")))
  const canCompose = !busy && !noProvidersConnected && (needsAssistant || ready.some(item => item.id === tree)) && (!selected || Boolean(session))
+ useEffect(() => {
+  if (!preview) return
+  const onPointerDown = (event: PointerEvent) => {
+   const details = composerOptions.current
+   if (!details?.open) return
+   const target = event.target as HTMLElement | null
+   if (!target) return
+   if (details.contains(target) || target.closest("[role='dialog']")) return
+   details.open = false
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+   if (event.key === "Escape" && composerOptions.current?.open) {
+    composerOptions.current.open = false
+   }
+  }
+  document.addEventListener("pointerdown", onPointerDown)
+  document.addEventListener("keydown", onKeyDown)
+  return () => {
+   document.removeEventListener("pointerdown", onPointerDown)
+   document.removeEventListener("keydown", onKeyDown)
+  }
+ }, [preview])
  const [copied, setCopied] = useState("")
  async function copyReply(id: string, text: string) {
   try { await navigator.clipboard.writeText(text); setCopied(id) }
@@ -820,27 +843,106 @@ export function UserChatPage() {
            <button className="chat-icon-action" type="button" disabled={!canCompose} aria-label={t("chatInput.attach")} title={t("chatInput.hint")} onClick={()=>picker.current?.click()}><Paperclip size={18}/></button>
            <ChatDictation disabled={!canCompose} scope={selected||tree} onText={words=>setInput((input+(input?" ":"")+words).slice(0,65536))}/>
            {preview && <details ref={composerOptions} className="cf-composer-options">
-             <summary className="chat-icon-action" aria-label={t("chatFirst.options")} title={t("chatFirst.options")}><SlidersHorizontal size={17}/></summary>
+             <summary
+               className="chat-icon-action cf-options-trigger"
+               data-customized={hasCustomOptions ? "true" : "false"}
+               aria-label={t("chatFirst.options")}
+               title={t("chatFirst.options")}
+             >
+               <SlidersHorizontal size={17} />
+               {hasCustomOptions && <span className="cf-option-dot" aria-hidden="true" />}
+             </summary>
              <div className="cf-option-menu">
-               <ChatTeamPicker teams={catalog?.visible_teams ?? catalog?.trees ?? []} teamId={tree}
-                 busy={busy} hasConversation={Boolean(session?.messages.length || uploads.length)} recentIds={[]}
-                 onSelect={id=>void selectTeam(id)} sameConversation={Boolean(session&&needsAssistant)}
-                 accessStatus={catalog?.access_status} retryCatalog={()=>void reload()} />
-               <Select aria-label={t("workspace.mode")} value={mode} disabled={busy} onChange={event=>setMode(event.target.value as ExecutionMode)}>
-                 <option value="fast">{t("phase61.mode.fast")}</option><option value="deep">{t("phase61.mode.deep")}</option>
-               </Select>
+               <div className="cf-option-head">
+                 <div className="cf-option-head-title">
+                   <SlidersHorizontal size={14} aria-hidden="true" />
+                   <strong>{t("chatFirst.composerOptions.title")}</strong>
+                 </div>
+                 <button
+                   type="button"
+                   className="cf-option-close"
+                   aria-label={t("common.close")}
+                   onClick={() => { if (composerOptions.current) composerOptions.current.open = false }}
+                 >
+                   <X size={14} aria-hidden="true" />
+                 </button>
+               </div>
+
+               <div className="cf-option-section">
+                 <div className="cf-option-label-row">
+                   <span className="cf-option-label"><Users size={13} aria-hidden="true" />{t("chatFirst.composerOptions.teamLabel")}</span>
+                   <span className="cf-option-state-pill" data-active={Boolean(teamInfo) ? "true" : "false"}>
+                     {teamInfo ? teamInfo.name : t("chatFirst.composerOptions.teamAuto")}
+                   </span>
+                 </div>
+                 <ChatTeamPicker teams={catalog?.visible_teams ?? catalog?.trees ?? []} teamId={tree}
+                   busy={busy} hasConversation={Boolean(session?.messages.length || uploads.length)} recentIds={[]}
+                   onSelect={id=>void selectTeam(id)} sameConversation={Boolean(session&&needsAssistant)}
+                   accessStatus={catalog?.access_status} retryCatalog={()=>void reload()} />
+                 <p className="cf-option-help">{t("chatFirst.composerOptions.teamHelp")}</p>
+               </div>
+
+               <div className="cf-option-section">
+                 <div className="cf-option-label-row">
+                   <span className="cf-option-label"><Gauge size={13} aria-hidden="true" />{t("chatFirst.composerOptions.modeLabel")}</span>
+                 </div>
+                 <div className="cf-segmented" role="group" aria-label={t("workspace.mode")}>
+                   <button type="button" disabled={busy} aria-pressed={mode === "fast"} onClick={() => setMode("fast")}>
+                     {t("chatFirst.composerOptions.modeFast")}
+                   </button>
+                   <button type="button" disabled={busy} aria-pressed={mode === "deep"} onClick={() => setMode("deep")}>
+                     {t("chatFirst.composerOptions.modeDeep")}
+                   </button>
+                 </div>
+                 <p className="cf-option-help">
+                   {t(mode === "deep" ? "chatFirst.composerOptions.modeDeepHelp" : "chatFirst.composerOptions.modeFastHelp")}
+                 </p>
+               </div>
+
                {needsAssistant && <>
-                 <Select aria-label={t("teamLifecycle.approvalMode")} value={approvalPreference} disabled={busy}
-                   onChange={event=>setApprovalPreference(event.target.value as TeamLifecycleScope["mode"])}>
-                   <option value="manual">{t("teamLifecycle.manual")}</option><option value="automatic">{t("teamLifecycle.automatic")}</option>
-                 </Select>
-                 <Select aria-label={t("assistantChat.knowledge")} value={learningPreference} disabled={busy}
-                   onChange={event=>setLearningPreference(event.target.value as ArchitectKnowledge)}>
-                   <option value="off">{t("assistantChat.knowledgeOff")}</option><option value="reuse">{t("assistantChat.knowledgeReuse")}</option>
-                   <option value="research">{t("assistantChat.knowledgeResearch")}</option>
-                 </Select>
+                 <div className="cf-option-section">
+                   <div className="cf-option-label-row">
+                     <span className="cf-option-label"><ShieldCheck size={13} aria-hidden="true" />{t("chatFirst.composerOptions.approvalLabel")}</span>
+                   </div>
+                   <div className="cf-segmented" role="group" aria-label={t("teamLifecycle.approvalMode")}>
+                     <button type="button" disabled={busy} aria-pressed={approvalPreference === "manual"} onClick={() => setApprovalPreference("manual")}>
+                       {t("chatFirst.composerOptions.approvalManual")}
+                     </button>
+                     <button type="button" disabled={busy} aria-pressed={approvalPreference === "automatic"} onClick={() => setApprovalPreference("automatic")}>
+                       {t("chatFirst.composerOptions.approvalAuto")}
+                     </button>
+                   </div>
+                   <p className="cf-option-help">
+                     {t(approvalPreference === "automatic" ? "chatFirst.composerOptions.approvalAutoHelp" : "chatFirst.composerOptions.approvalManualHelp")}
+                   </p>
+                 </div>
+
+                 <div className="cf-option-section">
+                   <div className="cf-option-label-row">
+                     <span className="cf-option-label"><BookOpen size={13} aria-hidden="true" />{t("chatFirst.composerOptions.knowledgeLabel")}</span>
+                   </div>
+                   <div className="cf-segmented cf-segmented-3" role="group" aria-label={t("assistantChat.knowledge")}>
+                     <button type="button" disabled={busy} aria-pressed={learningPreference === "off"} onClick={() => setLearningPreference("off")}>
+                       {t("chatFirst.composerOptions.knowledgeOff")}
+                     </button>
+                     <button type="button" disabled={busy} aria-pressed={learningPreference === "reuse"} onClick={() => setLearningPreference("reuse")}>
+                       {t("chatFirst.composerOptions.knowledgeReuse")}
+                     </button>
+                     <button type="button" disabled={busy} aria-pressed={learningPreference === "research"} onClick={() => setLearningPreference("research")}>
+                       {t("chatFirst.composerOptions.knowledgeResearch")}
+                     </button>
+                   </div>
+                   <p className="cf-option-help">
+                     {t(
+                       learningPreference === "research"
+                         ? "chatFirst.composerOptions.knowledgeResearchHelp"
+                         : learningPreference === "reuse"
+                           ? "chatFirst.composerOptions.knowledgeReuseHelp"
+                           : "chatFirst.composerOptions.knowledgeOffHelp",
+                     )}
+                   </p>
+                 </div>
                </>}
-               <p>{t("chatFirst.scopeHelp")}</p>
              </div>
            </details>}
            {runId||assistantTurnId?<button type="button" className="chat-send" data-stop="true" aria-label={t("workspace.stop")} disabled={cancelling} onClick={()=>void cancel()}><Square size={15} fill="currentColor"/></button>
