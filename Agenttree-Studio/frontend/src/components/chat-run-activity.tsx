@@ -4,11 +4,9 @@ import { useTranslation } from "react-i18next"
 
 import { Link } from "react-router-dom"
 import { ChatMarkdown } from "@/components/chat-markdown"
-import { useChatFirst } from "@/components/chat-first/experience"
 import { api, type LiveEvent } from "@/lib/api"
 import { describeChatActivity, mergeChatActivity, summarizeFiveStepProgress, type FiveStepProgressItem } from "@/lib/chat-activity"
 import { ExecutionDiagnostic } from "@/components/live/execution-diagnostic"
-import { WinterLoader } from "@/components/christmas/winter-art"
 import { RoutingFacts } from "@/components/live/routing-facts"
 import { operationInfo } from "@/lib/playground-execution"
 import "./chat-run-activity.css"
@@ -44,27 +42,15 @@ export function FiveStepProgressList({ steps }: { steps: FiveStepProgressItem[] 
 
 export function ChatProgressStatus({ state, streaming = false }: { state: string; streaming?: boolean }) {
   const { t } = useTranslation()
-  const preview = useChatFirst()
-  if (preview) {
-    const tone = state === "pause" || state === "reconnecting" ? "warning" : state === "stopping" ? "neutral" : "active"
-    return (
-      <div className="chat-progress-status cf-status-bubble" data-state={state} data-streaming={streaming} role="status" aria-atomic="true">
-        <span className="cf-status-bubble-indicator" aria-hidden="true">
-          {state === "stopping" ? <Square size={11} /> : <span className="cf-live-dot" data-tone={tone} />}
-        </span>
-        <span className="chat-progress-label cf-status-shimmer" key={state}>{t(`chatProgress.status.${state}`)}</span>
-      </div>
-    )
-  }
-  return <div className="chat-progress-status" data-state={state} role="status" aria-atomic="true">
-    <span className="chat-progress-indicator" aria-hidden="true">
-      {state === "stopping" ? <Square size={12} /> : <>
-        <WinterLoader scene={["reconnecting", "adjust"].includes(state) ? "recovery" : "chat"} />
-        <span className="chat-agent-pulse" data-streaming={streaming}><i/><i/><i/></span>
-      </>}
-    </span>
-    <span className="chat-progress-label" key={state}>{t(`chatProgress.status.${state}`)}</span>
-  </div>
+  const tone = state === "pause" || state === "reconnecting" ? "warning" : state === "stopping" ? "neutral" : "active"
+  return (
+    <div className="chat-progress-status cf-status-bubble" data-state={state} data-streaming={streaming} role="status" aria-atomic="true">
+      <span className="cf-status-bubble-indicator" aria-hidden="true">
+        {state === "stopping" ? <Square size={11} /> : <span className="cf-live-dot" data-tone={tone} />}
+      </span>
+      <span className="chat-progress-label cf-status-shimmer" key={state}>{t(`chatProgress.status.${state}`)}</span>
+    </div>
+  )
 }
 
 export function ChatRunActivity({ runId, active, events = emptyEvents, partial, disconnected, stopping, failed, admin, failureCode, runLinks }: {
@@ -80,7 +66,6 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
   runLinks?: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const preview = useChatFirst()
   const [open, setOpen] = useState(false)
   const [history, setHistory] = useState<LiveEvent[] | null>(null)
   const [unavailable, setUnavailable] = useState(false)
@@ -92,7 +77,6 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
     () => summarizeFiveStepProgress(sourceEvents, { active, failed }),
     [sourceEvents, active, failed],
   )
-  const observedSteps = [...new Set(milestones.map(item => item.step))].slice(-5)
   const calls = sourceEvents.filter(event => event.type === "provider.request.dispatched").slice(-12)
   let state: string = current
   if (stopping) state = "stopping"
@@ -126,115 +110,72 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
     return () => controller.abort()
   }, [open, failed, active, history, runId, attempt])
 
-  if (preview) {
-    return (
-      <div className="chat-run-progress cf-progress-bubble" data-active={active} data-failed={Boolean(failed)}>
-        <div className="cf-progress-head">
-          {active ? (
-            <ChatProgressStatus state={state} streaming={Boolean(partial)} />
-          ) : (
-            <div className="cf-progress-summary">
-              {failed ? <CircleAlert size={15} aria-hidden="true" /> : <CheckCircle2 size={15} aria-hidden="true" />}
-              <span>{t(failed ? "chatFirst.run.failed" : "chatFirst.run.completed")}</span>
-            </div>
-          )}
-          <div className="cf-progress-head-end">
-            <span className="cf-progress-counter">{fiveStep.completedCount}/5</span>
-            {runLinks && (
-              <Link className="cf-progress-run-link" to={`/executions/${encodeURIComponent(runId)}?trace=1`}>
-                {t("chatFirst.viewRunDetails")} <ArrowUpRight size={13} aria-hidden="true" />
-              </Link>
-            )}
+  return (
+    <div className="chat-run-progress cf-progress-bubble" data-active={active} data-failed={Boolean(failed)}>
+      <div className="cf-progress-head">
+        {active ? (
+          <ChatProgressStatus state={state} streaming={Boolean(partial)} />
+        ) : (
+          <div className="cf-progress-summary">
+            {failed ? <CircleAlert size={15} aria-hidden="true" /> : <CheckCircle2 size={15} aria-hidden="true" />}
+            <span>{t(failed ? "chatFirst.run.failed" : "chatFirst.run.completed")}</span>
           </div>
-        </div>
-
-        {(active || failed) && <FiveStepProgressList steps={fiveStep.steps} />}
-        {active && !partial && <div className="cf-progress-waiting-bar" aria-hidden="true" />}
-
-        {failed && <ExecutionDiagnostic events={sourceEvents} admin={admin} configurationCode={failureCode ?? undefined}
-          fallback={<p className="chat-turn-status" role="status"><CircleAlert size={16} aria-hidden="true" />{failureCode
-            ? t(`chatInput.failure.${failureCode.toUpperCase()}`, { defaultValue: t("workspace.runFailed") }) : t("workspace.runFailed")}</p>} />}
-
-        <details className="chat-activity" onToggle={event => setOpen(event.currentTarget.open)}>
-          <summary>
-            <Activity size={14} aria-hidden="true" />
-            {t("chatProgress.activity")}
-            <ChevronDown className="chat-activity-chevron" size={14} aria-hidden="true" />
-          </summary>
-          {open && (
-            <div className="chat-activity-panel" aria-live="off">
-              {!active && !failed && <FiveStepProgressList steps={fiveStep.steps} />}
-              <RoutingFacts events={sourceEvents} />
-              {milestones.length > 0 && <ol className="chat-activity-list">
-                {milestones.map(({ step, at, sequence, event }) => <li key={sequence} data-step={step}>
-                  <span className="chat-activity-marker" aria-hidden="true" />
-                  <div><span>{t(`chatProgress.milestone.${step}`)}</span>
-                    {technical && <small>{[event.agent_name, ...["provider", "model", "operation", "operation_type", "strategy", "category", "stop_reason", "error_type", "reason_code"].map(key => operationInfo(event)[key])].filter((value): value is string => typeof value === "string" && Boolean(value)).join(" · ")}</small>}
-                  </div>
-                  {Number.isFinite(Date.parse(at)) && <time dateTime={at}>{formatTime.format(new Date(at))}</time>}
-                </li>)}
-              </ol>}
-              {!milestones.length && <p className="chat-activity-note">{t(active || history ? "chatProgress.empty" : unavailable ? "chatProgress.unavailable" : "chatProgress.loading")}</p>}
-              {unavailable && <button type="button" className="chat-activity-retry" onClick={() => {
-                setUnavailable(false)
-                setAttempt(value => value + 1)
-              }}>{t("workspace.retry")}</button>}
-              {!!milestones.length && <button className="chat-activity-retry" type="button" aria-pressed={technical} onClick={() => setTechnical(value => !value)}>{t("chat612.agentDetails")}</button>}
-              {technical && calls.length > 0 && <ul className="chat-activity-calls" aria-label={t("chat612.modelRequests")}>
-                {calls.map(event => {
-                  const data = operationInfo(event)
-                  const fields = [event.agent_name, data.model, data.provider, data.strategy ?? data.operation]
-                    .filter((value): value is string => typeof value === "string" && Boolean(value))
-                  return fields.length > 0 && <li key={event.sequence}>{fields.join(" · ")}</li>
-                })}
-              </ul>}
-            </div>
+        )}
+        <div className="cf-progress-head-end">
+          <span className="cf-progress-counter">{fiveStep.completedCount}/5</span>
+          {runLinks && (
+            <Link className="cf-progress-run-link" to={`/executions/${encodeURIComponent(runId)}?trace=1`}>
+              {t("chatFirst.viewRunDetails")} <ArrowUpRight size={13} aria-hidden="true" />
+            </Link>
           )}
-        </details>
-
-        {active && partial && <div className="chat-stream-text" data-writing={state === "writing"} aria-live="off"><ChatMarkdown text={partial} /></div>}
+        </div>
       </div>
-    )
-  }
 
-  return <div className="chat-run-progress" data-active={active}>
-    {active && <ChatProgressStatus state={state} streaming={Boolean(partial)} />}
-    {active && observedSteps.length > 1 && <div className="chat-observed-steps" aria-hidden="true">
-      {observedSteps.map(step => <i key={step} data-current={step === current}/>)}
-    </div>}
-    {failed && <ExecutionDiagnostic events={history ?? events} admin={admin} configurationCode={failureCode??undefined}
-      fallback={<p className="chat-turn-status" role="status"><CircleAlert size={16} aria-hidden="true"/>{failureCode
-        ? t(`chatInput.failure.${failureCode.toUpperCase()}`,{defaultValue:t("workspace.runFailed")}) : t("workspace.runFailed")}</p>}/>}
-    <details className="chat-activity" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary><Activity size={15} aria-hidden="true" />{t("chatProgress.activity")}<ChevronDown className="chat-activity-chevron" size={14} aria-hidden="true" /></summary>
-      {open && <div className="chat-activity-panel" aria-live="off">
-        <RoutingFacts events={history ?? events} />
-        {milestones.length > 0 && <ol className="chat-activity-list">
-          {milestones.map(({ step, at, sequence, event }) => <li key={sequence} data-step={step}>
-            <span className="chat-activity-marker" aria-hidden="true" />
-            <div><span>{t(`chatProgress.milestone.${step}`)}</span>
-              {technical && <small>{[event.agent_name, ...["provider", "model", "operation", "operation_type", "strategy", "category", "stop_reason", "error_type", "reason_code"].map(key=>operationInfo(event)[key])].filter((value):value is string=>typeof value==="string"&&Boolean(value)).join(" · ")}</small>}
-            </div>
-            {Number.isFinite(Date.parse(at)) && <time dateTime={at}>{formatTime.format(new Date(at))}</time>}
-          </li>)}
-        </ol>}
-        {!milestones.length && <p className="chat-activity-note">{t(active || history ? "chatProgress.empty" : unavailable ? "chatProgress.unavailable" : "chatProgress.loading")}</p>}
-        {unavailable && <button type="button" className="chat-activity-retry" onClick={() => {
-          setUnavailable(false)
-          setAttempt(value => value + 1)
-        }}>{t("workspace.retry")}</button>}
-        {!!milestones.length && <button className="chat-activity-retry" type="button" aria-pressed={technical} onClick={()=>setTechnical(value=>!value)}>{t("chat612.agentDetails")}</button>}
-        {technical && calls.length > 0 && <ul className="chat-activity-calls" aria-label={t("chat612.modelRequests")}>
-          {calls.map(event => {
-            const data = operationInfo(event)
-            const fields = [event.agent_name, data.model, data.provider, data.strategy ?? data.operation]
-              .filter((value):value is string=>typeof value==="string"&&Boolean(value))
-            return fields.length > 0 && <li key={event.sequence}>{fields.join(" · ")}</li>
-          })}
-        </ul>}
-        {runLinks && <Link className="chat-run-link" to={`/executions/${encodeURIComponent(runId)}?trace=1`}>{t("chat612.openRun")} <ArrowUpRight size={14} aria-hidden="true"/></Link>}
-      </div>}
-    </details>
-    {active && partial && <div className="chat-stream-text" data-writing={state === "writing"} aria-live="off"><ChatMarkdown text={partial}/></div>}
-  </div>
+      {(active || failed) && <FiveStepProgressList steps={fiveStep.steps} />}
+      {active && !partial && <div className="cf-progress-waiting-bar" aria-hidden="true" />}
+
+      {failed && <ExecutionDiagnostic events={sourceEvents} admin={admin} configurationCode={failureCode ?? undefined}
+        fallback={<p className="chat-turn-status" role="status"><CircleAlert size={16} aria-hidden="true" />{failureCode
+          ? t(`chatInput.failure.${failureCode.toUpperCase()}`, { defaultValue: t("workspace.runFailed") }) : t("workspace.runFailed")}</p>} />}
+
+      <details className="chat-activity" onToggle={event => setOpen(event.currentTarget.open)}>
+        <summary>
+          <Activity size={14} aria-hidden="true" />
+          {t("chatProgress.activity")}
+          <ChevronDown className="chat-activity-chevron" size={14} aria-hidden="true" />
+        </summary>
+        {open && (
+          <div className="chat-activity-panel" aria-live="off">
+            {!active && !failed && <FiveStepProgressList steps={fiveStep.steps} />}
+            <RoutingFacts events={sourceEvents} />
+            {milestones.length > 0 && <ol className="chat-activity-list">
+              {milestones.map(({ step, at, sequence, event }) => <li key={sequence} data-step={step}>
+                <span className="chat-activity-marker" aria-hidden="true" />
+                <div><span>{t(`chatProgress.milestone.${step}`)}</span>
+                  {technical && <small>{[event.agent_name, ...["provider", "model", "operation", "operation_type", "strategy", "category", "stop_reason", "error_type", "reason_code"].map(key => operationInfo(event)[key])].filter((value): value is string => typeof value === "string" && Boolean(value)).join(" · ")}</small>}
+                </div>
+                {Number.isFinite(Date.parse(at)) && <time dateTime={at}>{formatTime.format(new Date(at))}</time>}
+              </li>)}
+            </ol>}
+            {!milestones.length && <p className="chat-activity-note">{t(active || history ? "chatProgress.empty" : unavailable ? "chatProgress.unavailable" : "chatProgress.loading")}</p>}
+            {unavailable && <button type="button" className="chat-activity-retry" onClick={() => {
+              setUnavailable(false)
+              setAttempt(value => value + 1)
+            }}>{t("workspace.retry")}</button>}
+            {!!milestones.length && <button className="chat-activity-retry" type="button" aria-pressed={technical} onClick={() => setTechnical(value => !value)}>{t("chat612.agentDetails")}</button>}
+            {technical && calls.length > 0 && <ul className="chat-activity-calls" aria-label={t("chat612.modelRequests")}>
+              {calls.map(event => {
+                const data = operationInfo(event)
+                const fields = [event.agent_name, data.model, data.provider, data.strategy ?? data.operation]
+                  .filter((value): value is string => typeof value === "string" && Boolean(value))
+                return fields.length > 0 && <li key={event.sequence}>{fields.join(" · ")}</li>
+              })}
+            </ul>}
+          </div>
+        )}
+      </details>
+
+      {active && partial && <div className="chat-stream-text" data-writing={state === "writing"} aria-live="off"><ChatMarkdown text={partial} /></div>}
+    </div>
+  )
 }

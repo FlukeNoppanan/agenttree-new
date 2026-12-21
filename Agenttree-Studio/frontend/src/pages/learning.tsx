@@ -1,5 +1,4 @@
 import { KnowledgeIntelligence, knowledgeViews } from "@/components/knowledge-intelligence"
-import { useChatFirst } from "@/components/chat-first/experience"
 import { Archive, ArrowLeft, BrainCircuit, Check, Database, Download, Search } from "lucide-react"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
@@ -73,7 +72,6 @@ function ExperienceBlueprint({ blueprint }: { blueprint: NonNullable<ExperienceC
 }
 
 export function LearningPage() {
-  const preview = useChatFirst()
   const { t, i18n } = useTranslation()
   const [params, setParams] = useSearchParams()
   const location = useLocation()
@@ -203,7 +201,7 @@ export function LearningPage() {
     ) : undefined}
   />
 
-  return <div className={`experience-memory space-y-5${preview ? " cf-page cf-learning" : ""}`} ref={overview} tabIndex={-1}>
+  return <div className="experience-memory space-y-5 cf-page cf-learning" ref={overview} tabIndex={-1}>
     {!selected ? <>
       {header}
       {navigation}

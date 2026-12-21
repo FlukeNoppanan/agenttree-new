@@ -3,7 +3,7 @@ import { createBrowserRouter, Navigate, useSearchParams } from "react-router-dom
 import { ProtectedRoute } from "@/auth"
 import { MyTreesRedirect } from "@/pages/legacy-my-trees-redirect"
 import { RouteLoading } from "@/components/motion/route-motion"
-import { loadChatFirstLayout, ProductExperience, useChatFirst } from "@/components/chat-first/experience"
+import { loadChatFirstLayout, ProductExperience } from "@/components/chat-first/experience"
 import { LegacyExecutionRoute } from "@/components/legacy-execution-route"
 import { RouteError } from "@/components/route-error"
 
@@ -43,17 +43,12 @@ const SecurityEventsPage = lazy(() => import("@/pages/security-events").then(mod
 const ProductSettings = lazy(() => import("@/pages/product-settings").then(module => ({ default: module.ProductSettings })))
 const CapabilityCenter = lazy(() => import("@/pages/product-settings").then(module => ({ default: module.CapabilityCenter })))
 
-function ProductHome() {
-  return useChatFirst() ? <UserChatPage /> : <WorkspacePage />
-}
-
-export function preloadChatEntry(pathname: string, search: string) {
-  const requested = new URLSearchParams(search).get("layout")
-  if (pathname === "/chat" || (pathname === "/" && requested !== "legacy")) {
+export function preloadChatEntry(pathname: string, _search?: string) {
+  if (pathname === "/chat" || pathname === "/" || pathname === "/workspace") {
     // Load static chunks while translations and authentication resolve. The
     // protected route still controls access to all conversation information.
     void loadUserChat().catch(() => undefined)
-    if (requested !== "legacy") void loadChatFirstLayout().catch(() => undefined)
+    void loadChatFirstLayout().catch(() => undefined)
   }
 }
 
@@ -67,9 +62,9 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
     { element: <ProductExperience loading={<RouteLoading />} />, children: [
-      { index: true, element: <ProductHome /> },
+      { index: true, element: <UserChatPage /> },
       { path: "dashboard", element: <WorkspacePage /> },
-      { path: "workspace", element: <WorkspacePage /> },
+      { path: "workspace", element: <Navigate replace to="/" /> },
       { path: "chat", element: <UserChatPage /> },
       { path: "preferences", element: <ProductSettings /> },
       { path: "capabilities", element: <CapabilityCenter /> },

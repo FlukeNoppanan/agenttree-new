@@ -4,7 +4,7 @@
 
 | Repository | Revision | Exact commit | Version |
 | --- | --- | --- | --- |
-| Studio | `thesis-baseline-v0.1.1` | `7bac903ec6c03b2fa32a47d9a1fb0879241575c9` | Application `0.1.0` |
+| Studio | `thesis-baseline-v0.1.1` | `59e34e2345e06ae6160dc0534628cb98e4d72cad` | Application `0.1.0` |
 | Studio historical baseline | `thesis-baseline-v0.1` | `6438d29e96c8fdff577bc5858e5c23ca090705a2` | Application `0.1.0` |
 | Core frozen runtime | `thesis-baseline-v0.1` | `f01856b99a079c01e00c60988d3657819c95a188` | Package `0.2.2` alpha |
 

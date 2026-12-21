@@ -32,10 +32,10 @@ Targeted real screenshot review covered Account/API Keys, Secrets, Login and Web
 ## Exact revisions and deterministic manifest
 
 - Core baseline commit: **`f01856b99a079c01e00c60988d3657819c95a188`**, `release: freeze AgentTree Core thesis baseline v0.1`.
-- Studio final baseline commit: **`7bac903ec6c03b2fa32a47d9a1fb0879241575c9`**, resolved deterministically by Git archive/export substitution. Starting HEAD is not represented as the final SHA.
+- Studio final baseline commit: **`59e34e2345e06ae6160dc0534628cb98e4d72cad`**, resolved deterministically by Git archive/export substitution. Starting HEAD is not represented as the final SHA.
 - Local annotated tags: **`thesis-baseline-v0.1` in both repositories**. The post-commit receipt records tag object IDs, peeled commit IDs and verification that each equals its intended HEAD. No tag was overwritten.
 
-The canonical [manifest](../thesis-baseline-v0.1.md) records the exact Core SHA and uses Git `export-subst` (`7bac903ec6c03b2fa32a47d9a1fb0879241575c9`) for its own Studio commit. `.gitattributes` substitutes that field when exported with `git archive`. In a checkout, the authoritative resolution is `git rev-parse 'thesis-baseline-v0.1^{commit}'`. Embedding a literal final self-hash and making a correction commit would change the hash again; this avoids that recursion and does not mislabel a pre-manifest revision.
+The canonical [manifest](../thesis-baseline-v0.1.md) records the exact Core SHA and uses Git `export-subst` (`59e34e2345e06ae6160dc0534628cb98e4d72cad`) for its own Studio commit. `.gitattributes` substitutes that field when exported with `git archive`. In a checkout, the authoritative resolution is `git rev-parse 'thesis-baseline-v0.1^{commit}'`. Embedding a literal final self-hash and making a correction commit would change the hash again; this avoids that recursion and does not mislabel a pre-manifest revision.
 
 The two annotated tags and excluded local `freeze-receipt.json` contain both literal final SHAs and completion timestamps. No unrelated correction/source commit is necessary. The receipt must remain outside the commit it identifies.
 

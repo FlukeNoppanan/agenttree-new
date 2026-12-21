@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { ActivityProgress } from "@/components/activity-progress"
 import { useChatFirstBridge } from "@/components/chat-first/context"
-import { useChatFirst } from "@/components/chat-first/experience"
 import { ArchitectActivityStream } from "@/components/tree/architect-activity"
 import { LearningResearchWorkspace } from "@/components/tree/learning-research-workspace"
 import { LearningWorkspaceStepper, STEPPER_STAGES } from "@/components/tree/learning-workspace-stepper"
@@ -74,7 +73,6 @@ export function ArchitectJobWorkspace({
   children: ReactNode
 }) {
   const { t, i18n } = useTranslation()
-  const preview = useChatFirst()
   const { openSettings } = useChatFirstBridge()
   const isThai = i18n.language.startsWith("th")
   const [overrideChecked, setOverrideChecked] = useState(false)
@@ -283,15 +281,9 @@ export function ArchitectJobWorkspace({
                   {t("teamLifecycle.proceedWithoutKnowledge")}
                 </Button>
               )}
-              {preview ? (
-                <Button type="button" variant="outline" disabled={actionBusy} onClick={() => openSettings("learning")}>
-                  {t("teamLifecycle.openLearningSettings")}
-                </Button>
-              ) : (
-                <Button asChild variant="outline">
-                  <Link to="/settings?tab=learning">{t("teamLifecycle.openLearningSettings")}</Link>
-                </Button>
-              )}
+              <Button type="button" variant="outline" disabled={actionBusy} onClick={() => openSettings("learning")}>
+                {t("teamLifecycle.openLearningSettings")}
+              </Button>
               <Button variant="outline" disabled={actionBusy} onClick={() => onEdit(false)}>
                 {t("architectFlow.editBrief")}
               </Button>

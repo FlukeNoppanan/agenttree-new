@@ -1,4 +1,3 @@
-import { TechnologyArt } from "@/components/technology/technology-art"
 import { ConnectionSignal } from "@/components/motion/creative-signals"
 import { MotionCheck } from "@/components/motion/motion-feedback"
 import { ModelCatalog } from "@/components/model-compatibility"
@@ -21,12 +20,10 @@ import { useTranslation } from "react-i18next"
 import { Link, useNavigate } from "react-router-dom"
 import { useAuth } from "@/auth"
 import { useChatFirstBridge } from "@/components/chat-first/context"
-import { useChatFirst } from "@/components/chat-first/experience"
 import { ActivityProgress } from "@/components/activity-progress"
 import { EmptyState } from "@/components/empty-state"
 import { OverflowActions } from "@/components/overflow-actions"
 import { Notice } from "@/components/notice"
-import { PageHeader } from "@/components/page-header"
 import { ResourceDependencyDialog } from "@/components/resource-dependency-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -195,7 +192,6 @@ function workflowLabel(workflow: ProviderWorkflow, t: TFunction): string {
 export function ProvidersPage() {
   const navigate = useNavigate()
   const { can, user } = useAuth()
-  const chatFirst = useChatFirst()
   const { openSettings } = useChatFirstBridge()
   const canManageSecrets = can("manage_secrets")
   const { t, i18n } = useTranslation()
@@ -250,15 +246,9 @@ export function ProvidersPage() {
     editTrigger.current = null
     setEditing(null)
     setShowMoreProviders(false)
-    if (chatFirst) {
-      setSelectedPreset("gemini")
-      setForm({ name: "", provider_type: "gemini", secret_id: null, base_url: null })
-      setNewKey(canManageSecrets ? { name: "Gemini API Key", value: "" } : null)
-    } else {
-      setSelectedPreset(null)
-      setForm(emptyForm)
-      setNewKey(null)
-    }
+    setSelectedPreset("gemini")
+    setForm({ name: "", provider_type: "gemini", secret_id: null, base_url: null })
+    setNewKey(canManageSecrets ? { name: "Gemini API Key", value: "" } : null)
     setDialogOpen(true)
   }
 
@@ -307,10 +297,8 @@ export function ProvidersPage() {
     )
     if (providerType === "ollama") {
       setNewKey(null)
-    } else if (chatFirst && canManageSecrets && (newKey !== null || secrets.length === 0)) {
+    } else if (canManageSecrets && (newKey !== null || secrets.length === 0)) {
       setNewKey(current => ({ name: defaultSecretNameFor(providerType, null), value: current?.value ?? "" }))
-    } else if (!chatFirst) {
-      setNewKey(null)
     }
     setForm((current) => ({
       ...current,
@@ -332,7 +320,7 @@ export function ProvidersPage() {
       provider_type: "openai_compatible",
       base_url: "https://api.anthropic.com/v1",
     }))
-    if (chatFirst && canManageSecrets && (newKey !== null || secrets.length === 0)) {
+    if (canManageSecrets && (newKey !== null || secrets.length === 0)) {
       setNewKey(current => ({ name: "Claude API Key", value: current?.value ?? "" }))
     }
   }
@@ -585,8 +573,8 @@ export function ProvidersPage() {
   const matching = providers.filter(provider =>
     `${provider.name} ${providerLabels[provider.provider_type]}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   return (
-    <div className={chatFirst ? "cf-page cf-provider-page space-y-4" : "orbit-model-library space-y-4"}>
-      {chatFirst ? <header className="cf-provider-header">
+    <div className="cf-page cf-provider-page space-y-4">
+      <header className="cf-provider-header">
         <div><h1>{t("chatFirst.providerManagement")}</h1><p>{t("providers.description")}</p></div>
         <div className="cf-provider-header-actions">
           {canManageSecrets && (
@@ -596,24 +584,12 @@ export function ProvidersPage() {
           )}
           <Button onClick={openCreate}><Plus className="size-4" />{t("providers.add")}</Button>
         </div>
-      </header> : <PageHeader
-        title={t("phase41.providerLibrary")}
-        description={t("providers.description")}
-        action={<div className="cf-provider-header-actions">
-          {canManageSecrets && (
-            <Button asChild variant="outline">
-              <Link to="/secrets"><KeyRound className="size-4" aria-hidden="true" />{t("chatFirst.manageSecrets")}</Link>
-            </Button>
-          )}
-          <Button onClick={openCreate}><Plus className="size-4" />{t("providers.add")}</Button>
-        </div>}
-      />}
+      </header>
 
       {notice ? <Notice {...notice} onDismiss={() => setNotice(null)} /> : null}
 
       {!loading && providers.length > 0 && <div className="orbit-provider-search tech-search tech-interactive">
         <Input type="search" aria-label={t("phase41.browseProviders")} placeholder={t("phase41.browseProviders")} value={query} onChange={event => setQuery(event.target.value)} />
-        {!chatFirst && <TechnologyArt kind="signal" location="provider-search" />}
       </div>}
       {loading ? (
         <div className="space-y-3 rounded-xl border border-border bg-card p-5">
@@ -631,36 +607,31 @@ export function ProvidersPage() {
               {matching.map((provider) => {
                 const workflow = workflowByProvider[provider.id]
                 const disabledProvider = provider.status === "disabled"
-                const readyCount = chatFirst && provider.status !== "connected" ? 0 : provider.models_count
+                const readyCount = provider.status !== "connected" ? 0 : provider.models_count
                 return (
                 <li key={provider.id} className="studio-provider-card" data-type={provider.provider_type}>
                 <article id={`provider-${provider.id}`} className="studio-provider-body tech-section tech-interactive" data-focused={focusedProviderId === provider.id || undefined}>
-                  {!chatFirst && <TechnologyArt kind="signal" location="provider-card-edge" seed={provider.provider_type} className="tech-corner" />}
                   <header className="provider-compact-heading">
                     <div className="orbit-provider-identity">
                       <span className="orbit-provider-mark" aria-hidden="true">{providerLabels[provider.provider_type][0]}</span>
                       <div className="min-w-0">
-                        <h2 className={chatFirst ? "font-semibold" : "truncate font-semibold"} title={provider.name}>{provider.name}</h2>
+                        <h2 className="font-semibold" title={provider.name}>{provider.name}</h2>
                         <p className="text-xs text-muted-foreground">{providerLabels[provider.provider_type]}</p>
                       </div>
                     </div>
-                    {!chatFirst && <Button type="button" size="sm" variant="ghost" disabled={busy !== null}
-                      onClick={event => openEdit(provider, event.currentTarget)}>
-                      <Pencil aria-hidden="true" className="size-4" />{t("uiCopy.edit")}
-                    </Button>}
                   </header>
                   <div className="provider-compact-summary">
                     <div className="provider-compact-health">
                       <ProviderStatusBadge status={provider.status} />
-                      {(chatFirst || !disabledProvider) && <span>{t("providers.modelsReady", { count: readyCount })}</span>}
+                      <span>{t("providers.modelsReady", { count: readyCount })}</span>
                     </div>
-                    {chatFirst && <VerificationProgress id={provider.id} activeOnly onStop={() => void stopQualification(provider.id)}
+                    <VerificationProgress id={provider.id} activeOnly onStop={() => void stopQualification(provider.id)}
                       onSettled={() => {
                         void refreshProvider(provider.id)
                         if (expandedProviders.has(provider.id)) void api.listModels(provider.id, true).then(models => {
                           setModelsByProvider(current => ({ ...current, [provider.id]: models }))
                         }).catch(() => { /* Keep the last catalog on a transient refresh error. */ })
-                      }} />}
+                      }} />
                     {workflow && <p key={workflow.step} role={workflow.step.endsWith("failed") ? "alert" : "status"}
                       data-outcome={workflow.step.endsWith("failed") ? "error" : undefined} className={`motion-result motion-provider-feedback ${workflow.step.endsWith("failed") ? "text-destructive" : "text-muted-foreground"}`}>
                       {["connecting", "discovering", "verifying"].includes(workflow.step) && <ConnectionSignal small state="active" />}
@@ -684,7 +655,7 @@ export function ProvidersPage() {
                       <Link className="provider-qualification-link" to={`/providers/${provider.id}/qualification`}>
                         {t("providers.qualificationLink")}<ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
                       </Link>
-                      {chatFirst && user?.is_admin && <Link className="provider-qualification-link" to={`/settings?${new URLSearchParams({ scope: `provider/${provider.id}`, control: "provider_rpm" })}`}>
+                      {user?.is_admin && <Link className="provider-qualification-link" to={`/settings?${new URLSearchParams({ scope: `provider/${provider.id}`, control: "provider_rpm" })}`}>
                         {t("chatFirst.providerPolicy")}<ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
                       </Link>}
                     </div>
@@ -695,14 +666,12 @@ export function ProvidersPage() {
                   </div>
                   <footer>
                     <div className="studio-provider-actions provider-compact-actions">
-                      {chatFirst && <>
-                        <Button size="sm" variant="outline" disabled={busy !== null} onClick={event => openEdit(provider, event.currentTarget)}>
-                          <Pencil aria-hidden="true" className="size-4" />{t("uiCopy.edit")}
-                        </Button>
-                        <Button size="sm" variant="outline" disabled={busy !== null || disabledProvider} onClick={() => void testConnection(provider)}>
-                          <TestTube2 aria-hidden="true" className="size-4" />{t("providers.test")}
-                        </Button>
-                      </>}
+                      <Button size="sm" variant="outline" disabled={busy !== null} onClick={event => openEdit(provider, event.currentTarget)}>
+                        <Pencil aria-hidden="true" className="size-4" />{t("uiCopy.edit")}
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={busy !== null || disabledProvider} onClick={() => void testConnection(provider)}>
+                        <TestTube2 aria-hidden="true" className="size-4" />{t("providers.test")}
+                      </Button>
                       <Button size="sm" variant="outline" disabled={busy !== null || disabledProvider} onClick={() => void discover(provider)}>
                         <RefreshCw aria-hidden="true" className={busy === `discover:${provider.id}` ? "size-4 discovery-icon" : "size-4"} />{t("providers.discover")}
                       </Button>
@@ -711,7 +680,6 @@ export function ProvidersPage() {
                         {t(expandedProviders.has(provider.id) ? "providers.hideModels" : "providers.viewModels")}
                       </Button>
                       <OverflowActions>
-                        {!chatFirst && <Button variant="ghost" disabled={busy !== null || disabledProvider} onClick={() => void testConnection(provider)}><TestTube2 className="size-4" />{t("providers.test")}</Button>}
                         <Button variant="ghost" disabled={busy !== null} onClick={() => void toggleProvider(provider)}>{t(disabledProvider ? "chatFirst.enableProvider" : "chatFirst.disableProvider")}</Button>
                         {!disabledProvider && !provider.qualification_pause_code && <Button variant="ghost" disabled={busy !== null} onClick={() => void runDiscoveryWorkflow(provider, false, true)}>{t("qualificationFlow.continue")}</Button>}
                         <Button variant="ghost" className="text-destructive" disabled={busy !== null} onClick={() => setDeletingProvider(provider)}><Trash2 className="size-4" />{t("uiCopy.delete")}</Button>
@@ -720,8 +688,7 @@ export function ProvidersPage() {
                   </footer>
                 </article>
                 {expandedProviders.has(provider.id) ? <div id={`models-${provider.id}`} className="motion-reveal studio-provider-catalog">
-                  {!chatFirst && <VerificationProgress id={provider.id} onStop={() => void stopQualification(provider.id)} />}
-                  <ModelCatalog models={modelsByProvider[provider.id] ?? []} disabled={busy !== null || disabledProvider} onVerify={model => void verifySingle(provider, model)} showPolicy={chatFirst && user?.is_admin} />
+                  <ModelCatalog models={modelsByProvider[provider.id] ?? []} disabled={busy !== null || disabledProvider} onVerify={model => void verifySingle(provider, model)} showPolicy={user?.is_admin} />
                 </div> : null}
                 </li>
               )})}
@@ -730,7 +697,7 @@ export function ProvidersPage() {
       {!loading && providers.length > 0 && !matching.length && <p role="status" className="p-4 text-muted-foreground">{t("phase41.noProviders")}</p>}
 
       <Dialog open={dialogOpen} onOpenChange={open => { setDialogOpen(open); if (!open) setNewKey(null) }}>
-        <DialogContent className={chatFirst ? "cf-provider-dialog" : "studio-provider-dialog orbit-provider-setup"} onCloseAutoFocus={event => {
+        <DialogContent className="cf-provider-dialog" onCloseAutoFocus={event => {
           if (editTrigger.current?.isConnected && !editTrigger.current.disabled) {
             event.preventDefault()
             editTrigger.current.focus()
@@ -741,12 +708,10 @@ export function ProvidersPage() {
             <DialogDescription>{t("uiCopy.providerCredentialHelp")}</DialogDescription>
           </DialogHeader>
           <form onSubmit={submit}>
-            <div className={chatFirst ? undefined : "orbit-setup-columns"}>
-            {!chatFirst && <div className="orbit-setup-illustration"><ConnectionSignal key={form.provider_type} state={busy === "save" ? "active" : "idle"} /><strong key={form.provider_type} className="motion-reveal">{providerLabels[form.provider_type]}</strong></div>}
             <div className="space-y-4">
               <div className="space-y-2"><Label htmlFor="provider-name">{t("uiCopy.name")}</Label><Input id="provider-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={PRIMARY_PRESETS.find(item => item.id === selectedPreset)?.namePlaceholder ?? "OpenAI Main"} required autoFocus /></div>
 
-              {chatFirst && !editing ? (
+              {!editing ? (
                 <div className="space-y-2">
                   <Label>{t("uiCopy.providerType")}</Label>
                   <div className="cf-provider-primary-grid" role="group" aria-label={t("uiCopy.providerType")}>
@@ -799,9 +764,9 @@ export function ProvidersPage() {
               {form.provider_type !== "ollama" ? (
                 <div className="space-y-2">
                   <Label htmlFor={newKey ? "provider-key-value" : "provider-secret"}>
-                    {chatFirst && canManageSecrets ? "API Key" : "Secret"}
+                    {canManageSecrets ? "API Key" : "Secret"}
                   </Label>
-                  {chatFirst && canManageSecrets && (
+                  {canManageSecrets && (
                     <div className="cf-key-mode-tabs" role="group" aria-label="API Key">
                       <button
                         type="button"
@@ -832,7 +797,7 @@ export function ProvidersPage() {
                         <option value="" disabled>{t("uiCopy.selectASavedSecret")}</option>
                         {secrets.map((secret) => <option key={secret.id} value={secret.id}>{secret.name} · {secret.masked_value}</option>)}
                       </Select>
-                      {secrets.length === 0 ? <p className="text-xs text-warning">{canManageSecrets ? (chatFirst ? <button type="button" className="underline underline-offset-2" onClick={() => { setDialogOpen(false); openSettings("secrets") }}>{t("onboarding.saveSecret")}</button> : <Link className="underline underline-offset-2" to="/secrets">{t("onboarding.saveSecret")}</Link>) : t("uiCopy.askAnAdministratorToSaveProviderCredentialsInSecretsFirst")}</p> : null}
+                      {secrets.length === 0 ? <p className="text-xs text-warning">{canManageSecrets ? <button type="button" className="underline underline-offset-2" onClick={() => { setDialogOpen(false); openSettings("secrets") }}>{t("onboarding.saveSecret")}</button> : t("uiCopy.askAnAdministratorToSaveProviderCredentialsInSecretsFirst")}</p> : null}
                     </>
                   )}
                 </div>
@@ -844,7 +809,6 @@ export function ProvidersPage() {
                   <Input id="provider-base-url" type="url" value={form.base_url ?? ""} onChange={(e) => setForm({ ...form, base_url: e.target.value || null })} placeholder={form.provider_type === "ollama" ? "http://localhost:11434" : "https://api.example.com/v1"} required={["ollama", "openai_compatible"].includes(form.provider_type)} />
                 </div>
               ) : null}
-            </div>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => { setDialogOpen(false); setNewKey(null) }}>{t("uiCopy.cancel")}</Button>

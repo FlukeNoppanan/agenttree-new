@@ -4,7 +4,6 @@ import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { api, type KnowledgeAudit, type KnowledgeWorkspace, type LearningReadiness } from "@/lib/api"
 import { useChatFirstBridge } from "@/components/chat-first/context"
-import { useChatFirst } from "@/components/chat-first/experience"
 import { domainLabel, evidenceLink, localizedDate } from "@/lib/learning-presentation"
 import { ProductMetrics } from "@/components/product-metrics"
 import { Button } from "@/components/ui/button"
@@ -127,9 +126,7 @@ function LearningGrowth({ days, limited }: { days: NonNullable<KnowledgeWorkspac
 
 export function KnowledgeIntelligence({ view, auditId, domain }: { view: KnowledgeView; auditId?: string | null; domain?: string | null }) {
   const { t, i18n } = useTranslation()
-  const preview = useChatFirst()
-  const { openSettings, hasTopBarHost } = useChatFirstBridge()
-  const useSettingsModal = preview || hasTopBarHost
+  const { openSettings } = useChatFirstBridge()
   const [readiness, setReadiness] = useState<LearningReadiness | null>(null)
   const [values, setValues] = useState<KnowledgeWorkspace>()
   const [audit, setAudit] = useState<KnowledgeAudit>()
@@ -223,15 +220,9 @@ export function KnowledgeIntelligence({ view, auditId, domain }: { view: Knowled
       {(view === "knowledge" || view === "patterns") && readiness && (!readiness.research_enabled || !readiness.embedding_available) && (
         <div className="mt-2 space-y-2 text-xs text-muted-foreground">
           <p>{t("productPolish.emptyKnowledgeSetupHint")}</p>
-          {useSettingsModal ? (
-            <Button type="button" size="sm" variant="outline" onClick={() => openSettings("learning")}>
-              {t("productPolish.openLearningSettings")}
-            </Button>
-          ) : (
-            <Button asChild size="sm" variant="outline">
-              <Link to="/settings?tab=learning">{t("productPolish.openLearningSettings")}</Link>
-            </Button>
-          )}
+          <Button type="button" size="sm" variant="outline" onClick={() => openSettings("learning")}>
+            {t("productPolish.openLearningSettings")}
+          </Button>
         </div>
       )}
     </div>}

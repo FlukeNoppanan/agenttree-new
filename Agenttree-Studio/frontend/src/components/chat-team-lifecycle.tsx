@@ -8,7 +8,6 @@ import { FiveStepProgressList } from "@/components/chat-run-activity"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/select"
 import { useChatFirstBridge } from "@/components/chat-first/context"
-import { useChatFirst } from "@/components/chat-first/experience"
 
 export function lifecycleBusy(state?: string) {
   return Boolean(state && ["QUEUED","DESIGNING","SAVING","VALIDATING","BINDING","STARTING","EXECUTING","AWAITING_APPROVAL"].includes(state))
@@ -30,9 +29,7 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   update: (action: "approve"|"execute"|"retry"|"cancel", approval?:{proposal_id:string;execute:boolean}, research?:boolean, disableKnowledge?:boolean) => Promise<void>
 }) {
   const { t } = useTranslation()
-  const preview = useChatFirst()
-  const { openSettings, hasTopBarHost } = useChatFirstBridge()
-  const useSettingsModal = preview || hasTopBarHost
+  const { openSettings } = useChatFirstBridge()
   const [action, setAction] = useState<Scope["action"]>()
   const [approvalMode, setApprovalMode] = useState<Scope["mode"]>("manual")
   const [catalog, setCatalog] = useState<ArchitectCatalog>()
@@ -85,7 +82,7 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   }
 
   const authorization = ready && !existing && !privateFiles && (canCreate||boundTeam)
-  const lifecycleProgress = lifecycle && preview
+  const lifecycleProgress = lifecycle
     ? summarizeFiveStepProgress([], {
         active: lifecycleBusy(lifecycle.state),
         failed: lifecycle.state === "FAILED" || lifecycle.state === "BLOCKED",
@@ -94,11 +91,11 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
       })
     : null
   if (!lifecycle && !authorization && !(ready&&privateFiles)) return null
-  return <section className={`chat-requirement-card${preview ? " cf-lifecycle-card" : ""}`} aria-label={t("teamLifecycle.title")}>
+  return <section className="chat-requirement-card cf-lifecycle-card" aria-label={t("teamLifecycle.title")}>
     {lifecycle && <>
-      <div className={preview ? "cf-progress-head" : undefined}>
+      <div className="cf-progress-head">
         <h2>{t(`teamLifecycle.states.${lifecycle.phase}`,{defaultValue:lifecycle.phase})}</h2>
-        {preview && lifecycleProgress && (
+        {lifecycleProgress && (
           <div className="cf-progress-head-end">
             <span className="cf-progress-counter">{lifecycleProgress.completedCount}/5</span>
             {lifecycle.run_id && (
@@ -109,17 +106,17 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
           </div>
         )}
       </div>
-      {preview && lifecycleProgress && <FiveStepProgressList steps={lifecycleProgress.steps} />}
+      {lifecycleProgress && <FiveStepProgressList steps={lifecycleProgress.steps} />}
       {lifecycle.cancel_requested && (lifecycleBusy(lifecycle.state)||lifecycle.state==="TEAM_READY") && <p role="status">{t("teamLifecycle.stopping")}</p>}
       {lifecycle.error_code && <p role="alert">{t(`teamLifecycle.errors.${lifecycle.error_code}`,{defaultValue:lifecycle.error_code})}</p>}
       {lifecycle.knowledge_status && <p>{t(`teamLifecycle.knowledgeStates.${lifecycle.knowledge_status}`,{defaultValue:lifecycle.knowledge_status})}</p>}
-      {preview && lifecycle.team_version_number != null && <p>{t("chatFirst.teamVersion",{version:lifecycle.team_version_number})}
+      {lifecycle.team_version_number != null && <p>{t("chatFirst.teamVersion",{version:lifecycle.team_version_number})}
         {lifecycle.preview?.agents.length ? ` · ${t("chatFirst.agents", {count:lifecycle.preview.agents.length})}` : ""}</p>}
-      {preview && lifecycle.team_validated && <p>{t("chatFirst.teamValidated")}</p>}
-      {preview && lifecycle.objective && <p>{lifecycle.objective}</p>}
+      {lifecycle.team_validated && <p>{t("chatFirst.teamValidated")}</p>}
+      {lifecycle.objective && <p>{lifecycle.objective}</p>}
       {lifecycle.preview?.agents.length ? <details open={lifecycle.state==="AWAITING_APPROVAL"}>
         <summary>{lifecycle.preview.name || t("teamLifecycle.preview")}</summary>
-        <ul>{lifecycle.preview.agents.map((agent,index)=><li key={index}>{agent.name} · {preview ? t(`architect.roles.${agent.role}`) : agent.role}{agent.model? ` · ${agent.model}`:""}</li>)}</ul>
+        <ul>{lifecycle.preview.agents.map((agent,index)=><li key={index}>{agent.name} · {t(`architect.roles.${agent.role}`)}{agent.model? ` · ${agent.model}`:""}</li>)}</ul>
       </details> : null}
       {lifecycle.state==="BLOCKED" && lifecycle.gate_reason && <p>{lifecycle.gate_reason}</p>}
       {!!lifecycle.missing_requirements?.length && <details open={lifecycle.state==="BLOCKED"}>
@@ -143,15 +140,9 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
               onClick={()=>void work(()=>update("retry",undefined,false,true))}>
               {t("teamLifecycle.proceedWithoutKnowledge")}
             </Button>
-            {useSettingsModal ? (
-              <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("learning")}>
-                {t("teamLifecycle.openLearningSettings")}
-              </Button>
-            ) : (
-              <Button asChild size="sm" variant="outline">
-                <Link to="/settings?tab=learning">{t("teamLifecycle.openLearningSettings")}</Link>
-              </Button>
-            )}
+            <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("learning")}>
+              {t("teamLifecycle.openLearningSettings")}
+            </Button>
           </>
         )}
         {(lifecycleBusy(lifecycle.state)||lifecycle.state==="TEAM_READY") && <Button size="sm" variant="ghost"
@@ -204,15 +195,11 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
     {error && <div role="alert" className="space-y-2">
       <p>{error}</p>
       <div className="chat-assistant-selection">
-        {isBillingLimit && (useSettingsModal ? (
+        {isBillingLimit && (
           <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("runtime")}>
             {t("teamLifecycle.configureProviderQuota")}
           </Button>
-        ) : (
-          <Button asChild size="sm" variant="outline">
-            <Link to="/settings?tab=runtime">{t("teamLifecycle.configureProviderQuota")}</Link>
-          </Button>
-        ))}
+        )}
         {isKnowledgeDeadlock && !lifecycle && action === "create_team" && model && (
           <Button type="button" size="sm" variant="default" disabled={pending||busy} onClick={()=>{
             setKnowledge("off")
@@ -226,28 +213,18 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
             {t("teamLifecycle.proceedWithoutKnowledge")}
           </Button>
         )}
-        {isKnowledgeDeadlock && !lifecycle && (useSettingsModal ? (
+        {isKnowledgeDeadlock && !lifecycle && (
           <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("learning")}>
             {t("teamLifecycle.openLearningSettings")}
           </Button>
-        ) : (
-          <Button asChild size="sm" variant="outline">
-            <Link to="/settings?tab=learning">{t("teamLifecycle.openLearningSettings")}</Link>
-          </Button>
-        ))}
+        )}
       </div>
     </div>}
     {!error && isBillingLimit && (
       <div className="chat-assistant-selection">
-        {useSettingsModal ? (
-          <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("runtime")}>
-            {t("teamLifecycle.configureProviderQuota")}
-          </Button>
-        ) : (
-          <Button asChild size="sm" variant="outline">
-            <Link to="/settings?tab=runtime">{t("teamLifecycle.configureProviderQuota")}</Link>
-          </Button>
-        )}
+        <Button type="button" size="sm" variant="outline" onClick={()=>openSettings("runtime")}>
+          {t("teamLifecycle.configureProviderQuota")}
+        </Button>
       </div>
     )}
   </section>

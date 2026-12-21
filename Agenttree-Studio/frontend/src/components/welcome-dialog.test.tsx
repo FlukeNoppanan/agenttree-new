@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, useLocation } from "react-router-dom"
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
 import { WelcomeDialog } from "@/components/welcome-dialog"
-import { AppTopbar } from "@/components/app-topbar"
 import { snoozeWelcome, welcomeKey, welcomeSuppressed } from "@/lib/welcome"
 import i18n from "@/i18n"
 vi.mock("@/auth", () => ({ useAuth: () => ({ user: { id:"welcome-user",username:'Beginner',permissions:[] },can:()=>false }) }))
@@ -47,9 +46,9 @@ it('shows after an expired timestamp and ignores malformed/permanent values',asy
  localStorage.setItem(welcomeKey('welcome-user'),String(Date.now()-1));mount();expect(await screen.findByRole('dialog')).toBeInTheDocument()
  expect(screen.getAllByRole('option').map(e=>e.textContent).join(' ')).not.toMatch(/never|forever/i)
 })
-it('keeps topbar Getting Started available when Welcome is snoozed',()=>{
- snoozeWelcome('welcome-user','session');render(<MemoryRouter><AppTopbar/><WelcomeDialog/></MemoryRouter>)
- expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.getAllByRole('link',{name:'Getting Started'})[0]).toHaveAttribute('href','/getting-started')
+it('keeps Getting Started route accessible when Welcome is snoozed',()=>{
+ snoozeWelcome('welcome-user','session');render(<MemoryRouter initialEntries={['/getting-started']}><WelcomeDialog/><Location/></MemoryRouter>)
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.getByTestId('location')).toHaveTextContent('/getting-started')
 })
 it('isolates account preferences and survives unavailable storage',()=>{
  snoozeWelcome('another-user','7',now);expect(welcomeSuppressed('welcome-user',now)).toBe(false)

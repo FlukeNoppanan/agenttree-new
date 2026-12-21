@@ -58,6 +58,7 @@ describe("Provider onboarding and model visibility", () => {
   it("offers every supported provider type in the create form", async () => {
     render(<MemoryRouter><ProvidersPage /></MemoryRouter>)
     fireEvent.click(await screen.findByRole("button", { name: "Add Provider" }))
+    fireEvent.click(screen.getByRole("button", { name: "More providers" }))
     const types = [...(document.getElementById("provider-type") as HTMLSelectElement).options].map((item) => item.value)
     expect(types).toEqual(["openai", "gemini", "groq", "openrouter", "cerebras", "openai_compatible", "ollama"])
   })
@@ -150,7 +151,7 @@ describe("Provider onboarding and model visibility", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add Provider" }))
     const dialog = screen.getByRole("dialog")
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Local Ollama" } })
-    fireEvent.change(within(dialog).getByLabelText("Provider type"), { target: { value: "ollama" } })
+    fireEvent.click(within(dialog).getByRole("button", { name: /Ollama/ }))
     fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }))
   }
   const queued: QualificationJob = {
@@ -269,9 +270,9 @@ describe("Provider onboarding and model visibility", () => {
     fireEvent.change(within(dialog).getByLabelText("Base URL"), { target: { value: updated.base_url } })
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }))
 
+    await waitFor(() => expect(api.onboardProvider).toHaveBeenCalledWith("ollama"))
     expect(await screen.findByRole("progressbar")).toBeInTheDocument()
     expect(api.updateProvider).toHaveBeenCalledWith("ollama", expect.objectContaining({ base_url: updated.base_url }))
-    expect(api.onboardProvider).toHaveBeenCalledWith("ollama")
   })
 
   it("ignores duplicate manual discovery clicks while a catalog request is running", async () => {

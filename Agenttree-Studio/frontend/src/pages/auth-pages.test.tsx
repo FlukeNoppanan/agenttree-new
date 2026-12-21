@@ -1,13 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AuthProvider, ProtectedRoute } from "@/auth"
+import { ProductExperience } from "@/components/chat-first/experience"
 import i18n from "@/i18n"
 import { api, ApiError, type StudioUser } from "@/lib/api"
 import { ChangePasswordPage, LoginPage } from "@/pages/auth-pages"
 import { AccountPage } from "@/pages/account-page"
-import { Sidebar } from "@/components/sidebar"
-import { AppTopbar } from "@/components/app-topbar"
 
 const member: StudioUser = { id: "u1", username: "member", is_admin: false, is_primary_admin: false, is_active: true,
   must_change_password: false, permissions: ["use_trees"], allowed_tree_ids: ["tree-1"], tree_access_mode: "selected",
@@ -24,13 +23,16 @@ function renderRoutes(start = "/") {
     <Route path="change-password" element={<ChangePasswordPage />} />
     <Route element={<ProtectedRoute />}><Route path="account" element={<AccountPage />} /></Route>
     <Route element={<ProtectedRoute />}><Route path="chat" element={<ChatEntry />} /></Route>
-    <Route element={<ProtectedRoute />}><Route path="/" element={<><Sidebar expanded /><AppTopbar /><p>Studio content</p></>} /></Route>
+    <Route element={<ProtectedRoute />}><Route element={<ProductExperience loading={null} />}><Route path="/" element={<p>Studio content</p>} /></Route></Route>
     <Route element={<ProtectedRoute permission="manage_secrets" />}><Route path="secrets" element={<p>Secret content</p>} /></Route>
   </Routes></MemoryRouter></AuthProvider>)
 }
 
 describe("Studio authentication UI", () => {
-  beforeEach(async () => { await i18n.changeLanguage("en") })
+  beforeEach(async () => {
+    await i18n.changeLanguage("en")
+    vi.spyOn(api, "chatHistory").mockResolvedValue({ items: [], next_offset: null })
+  })
   afterEach(() => vi.restoreAllMocks())
 
   it("sends an unauthenticated visitor to Login and shows generic invalid credentials", async () => {
@@ -94,9 +96,11 @@ describe("Studio authentication UI", () => {
     vi.spyOn(api, "logout").mockResolvedValue()
     renderRoutes("/")
     expect(await screen.findByText("Studio content")).toBeInTheDocument()
-    expect(screen.getAllByText("Users").length).toBeGreaterThan(0)
-    fireEvent.click(screen.getAllByRole("button", { name: "Account menu" })[0])
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Sign Out" }))
+    const sidebar = await screen.findByRole("complementary", { name: "Product navigation" })
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
+    const dialog = await screen.findByRole("dialog", { name: "Settings" })
+    expect(within(dialog).getByRole("tab", { name: "Users" })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole("button", { name: /Sign out/i }))
     expect(await screen.findByRole("button", { name: "Sign In" })).toBeInTheDocument()
   })
 
@@ -127,5 +131,5 @@ describe("Studio authentication UI", () => {
 
 
 it("refreshes permissions when returning after an administrator changes access",async()=>{
- await i18n.changeLanguage("en");const me=vi.spyOn(api,"me").mockResolvedValueOnce(member).mockResolvedValue({...member,permissions:["use_trees","manage_trees_agents"]});renderRoutes();await screen.findByText("Studio content");expect(screen.queryByRole("link",{name:"Teams"})).not.toBeInTheDocument();fireEvent.focus(window);await waitFor(()=>expect(screen.getByRole("link",{name:"Teams"})).toBeInTheDocument());expect(me).toHaveBeenCalledTimes(2)
+ await i18n.changeLanguage("en");vi.spyOn(api,"chatHistory").mockResolvedValue({items:[],next_offset:null});const me=vi.spyOn(api,"me").mockResolvedValueOnce(member).mockResolvedValue({...member,permissions:["use_trees","manage_trees_agents"]});renderRoutes();await screen.findByText("Studio content");expect(screen.queryByRole("link",{name:"Multi-Agent Teams"})).not.toBeInTheDocument();fireEvent.focus(window);await waitFor(()=>expect(screen.getByRole("link",{name:"Multi-Agent Teams"})).toBeInTheDocument());expect(me).toHaveBeenCalledTimes(2)
 })

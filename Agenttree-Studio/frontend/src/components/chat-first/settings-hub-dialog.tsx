@@ -1,6 +1,5 @@
 import {
   Activity,
-  ArrowLeft,
   Brain,
   KeyRound,
   LogOut,
@@ -15,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { lazy, Suspense, useEffect, useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
 import { LanguageSelect } from "@/components/language-select"
@@ -207,10 +206,6 @@ export function SettingsHubDialog({
                 <LogOut size={14} aria-hidden="true" />
                 <span>{t("auth.signOut")}</span>
               </button>
-              <Link className="cf-settings-hub-legacy" to="/workspace?layout=legacy" onClick={close}>
-                <ArrowLeft size={14} aria-hidden="true" />
-                <span>{t("chatFirst.legacy")}</span>
-              </Link>
             </div>
           </aside>
 

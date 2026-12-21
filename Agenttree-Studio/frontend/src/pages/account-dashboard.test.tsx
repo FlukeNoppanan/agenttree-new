@@ -1,10 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AuthProvider } from "@/auth"
-import { Sidebar } from "@/components/sidebar"
-import { AppTopbar } from "@/components/app-topbar"
+import { ProductExperience } from "@/components/chat-first/experience"
 import i18n from "@/i18n"
 import { api, type AccountInfo, type OperationalSnapshot, type StudioUser } from "@/lib/api"
 import { LoginPage } from "@/pages/auth-pages"
@@ -26,10 +25,14 @@ const snapshot: OperationalSnapshot = {
 
 function mount(page: "dashboard" | "account" | "users" | "system-health", user: StudioUser) {
   vi.spyOn(api, "me").mockResolvedValue(user)
-  return render(<AuthProvider><MemoryRouter initialEntries={[`/${page}`]}><Sidebar /><AppTopbar /><Routes>
-    <Route path="dashboard" element={<DashboardPage />} /><Route path="system-health" element={<SystemHealthPage/>}/>
-    <Route path="account" element={<AccountPage />} />
-    <Route path="users" element={<UsersPage />} />
+  vi.spyOn(api, "chatHistory").mockResolvedValue({ items: [], next_offset: null })
+  return render(<AuthProvider><MemoryRouter initialEntries={[`/${page}`]}><Routes>
+    <Route element={<ProductExperience loading={null} />}>
+      <Route path="dashboard" element={<DashboardPage />} />
+      <Route path="system-health" element={<SystemHealthPage />} />
+      <Route path="account" element={<AccountPage />} />
+      <Route path="users" element={<UsersPage />} />
+    </Route>
     <Route path="login" element={<LoginPage />} />
     <Route path="change-password" element={<p>Change Password page</p>} />
   </Routes></MemoryRouter></AuthProvider>)
@@ -48,13 +51,16 @@ describe("Primary Admin and account-aware UI", () => {
     expect(screen.queryByRole("link", { name: "My Account" })).not.toBeInTheDocument()
   })
 
-  it("marks a management route active in both responsive navigation variants", async () => {
+  it("exposes admin user management inside the Chat-First Settings Hub", async () => {
     vi.spyOn(api, "accessProfiles").mockResolvedValue({profiles:[{id:"chat",permissions:["use_trees"]},{id:"developer",permissions:["manage_trees_agents","use_trees","view_executions","manage_providers_models","manage_tools_mcp"]},{id:"auditor",permissions:["view_executions"]}]})
     vi.spyOn(api, "listUsers").mockResolvedValue([primary])
     vi.spyOn(api, "listTrees").mockResolvedValue([])
     mount("users", primary)
     await screen.findByText("Primary Administrator · Full system access")
-    for (const link of screen.getAllByRole("link", { name: "Users" })) expect(link).toHaveAttribute("aria-current", "page")
+    const sidebar = await screen.findByRole("complementary", { name: "Product navigation" })
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
+    const dialog = await screen.findByRole("dialog", { name: "Settings" })
+    expect(within(dialog).getByRole("tab", { name: "Users" })).toBeInTheDocument()
   })
 
   it("labels Primary Admin and hides delete/deactivate controls", async () => {
@@ -70,17 +76,16 @@ describe("Primary Admin and account-aware UI", () => {
     expect(screen.getByLabelText("Administrator")).toBeDisabled()
   })
 
-  it("opens the global account menu and signs out from the shell", async () => {
+  it("opens the global account settings modal and signs out from the shell", async () => {
     vi.spyOn(api, "account").mockResolvedValue({ user: base, session_expires_at: "2026-09-25T12:00:00Z", allowed_trees: [{ id: "tree-1", name: "Coding Assistant" }], active_token_count: 0 })
     vi.spyOn(api, "logout").mockResolvedValue()
     mount("account", base)
     await screen.findByRole("heading", { name: "My Account" })
-    const menus = screen.getAllByRole("button", { name: "Account menu" })
-    expect(menus).toHaveLength(1) // one global utility trigger
-    fireEvent.click(menus[0])
-    expect(screen.getByRole("menuitem", { name: "My Account" })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: "Change Password" })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("menuitem", { name: "Sign Out" }))
+    const sidebar = await screen.findByRole("complementary", { name: "Product navigation" })
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Account" }))
+    const dialog = await screen.findByRole("dialog", { name: "Settings" })
+    expect(within(dialog).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true")
+    fireEvent.click(within(dialog).getByRole("button", { name: /Sign out/i }))
     await waitFor(() => expect(api.logout).toHaveBeenCalled())
     expect(await screen.findByRole("button", { name: "Sign In" })).toBeInTheDocument()
   })
@@ -154,8 +159,15 @@ describe("Primary Admin and account-aware UI", () => {
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0)
   })
 })
-it("uses the app dashboard for admins and puts Dashboard, Chat and Teams first",async()=>{
+it("uses the app dashboard for admins and exposes core Chat-First navigation",async()=>{
  await i18n.changeLanguage("en");vi.spyOn(api,"workspaceCatalog").mockResolvedValue({trees:[{id:"tree-1",name:"My assistant",description:"",ready:true}],cli_download:null,cli_version:"0.1.0"});const monitoring=vi.spyOn(api,"getDashboardSummary")
  mount("dashboard",primary);await screen.findByText("My assistant");expect(monitoring).not.toHaveBeenCalled()
- for(const nav of screen.getAllByRole("navigation")){const links=Array.from(nav.querySelectorAll("a:not(.orbit-brand)"));expect(links.slice(0,3).map(link=>link.textContent)).toEqual(["Dashboard","Chat","Teams"]);expect(links.find(link=>link.textContent==="System Health")).toHaveAttribute("href","/system-health")}
+ const sidebar=await screen.findByRole("complementary",{name:"Product navigation"})
+ expect(within(sidebar).getByRole("link",{name:"New chat"})).toHaveAttribute("href","/chat")
+ expect(within(sidebar).getByRole("link",{name:"Multi-Agent Teams"})).toHaveAttribute("href","/trees")
+ expect(within(sidebar).getByRole("link",{name:"Runs"})).toHaveAttribute("href","/executions")
+ expect(within(sidebar).getByRole("link",{name:"Providers"})).toHaveAttribute("href","/providers")
+ fireEvent.click(within(sidebar).getByRole("button",{name:"Settings"}))
+ const dialog=await screen.findByRole("dialog",{name:"Settings"})
+ expect(within(dialog).getByRole("tab",{name:"System Health"})).toBeInTheDocument()
 })

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
+import { MemoryRouter, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import i18n from "@/i18n"
 import { api, type LiveEvent } from "@/lib/api"
@@ -76,21 +76,23 @@ afterEach(() => {
   localStorage.clear()
 })
 
-it("defaults / to Chat-First experience and preserves ?layout=legacy fallback", async () => {
+it("locks Chat-First as the sole experience, ignores ?layout=legacy, and redirects /workspace to /", async () => {
   render(
-    <MemoryRouter initialEntries={["/"]}>
+    <MemoryRouter initialEntries={["/workspace?layout=legacy"]}>
+      <PathTracker />
       <Routes>
         <Route element={<ProductExperience loading={null} />}>
           <Route index element={<HomeGate />} />
           <Route path="chat" element={<UserChatPage />} />
-          <Route path="workspace" element={<HomeGate />} />
+          <Route path="workspace" element={<Navigate replace to="/" />} />
         </Route>
       </Routes>
     </MemoryRouter>,
   )
 
-  expect(await screen.findByRole("heading", { name: "What would you like to work on?" })).toBeInTheDocument()
+  expect(await screen.findByRole("heading", { name: "What would you like to work on?" }, { timeout: 3000 })).toBeInTheDocument()
   expect(screen.queryByTestId("legacy-home")).not.toBeInTheDocument()
+  expect(screen.getByTestId("current-path")).toHaveTextContent("/")
 
   // Ambient dust layer renders non-interactively around the docked composer and energizes on focus
   const dust = screen.getByTestId("cf-ambient-dust")
@@ -168,7 +170,7 @@ it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside 
   expect(within(tablist).getByRole("tab", { name: "System Health" })).toBeInTheDocument()
   expect(within(tablist).getByRole("tab", { name: "Security Events" })).toBeInTheDocument()
   expect(within(dialog).getByRole("button", { name: /Sign out/i })).toBeInTheDocument()
-  expect(within(dialog).getByRole("link", { name: "Classic workspace" })).toHaveAttribute("href", "/workspace?layout=legacy")
+  expect(within(dialog).queryByRole("link", { name: "Classic workspace" })).not.toBeInTheDocument()
 
   // General tab contains direct Language/Appearance/Motion controls and NO nested links jumping out of modal
   const generalPane = within(dialog).getByRole("tabpanel", { name: "general" })

@@ -1,4 +1,3 @@
-import { TechnologyArt } from "@/components/technology/technology-art"
 import { CreateTreeMenu } from "@/components/create-tree-menu"
 import { ArrowUpRight, Copy, Ellipsis, FileCode2, LayoutGrid, List, Network, Pencil, Play, Plug, Search, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
@@ -6,7 +5,6 @@ import { Link, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/auth"
-import { useChatFirst } from "@/components/chat-first/experience"
 import { EmptyState } from "@/components/empty-state"
 import { DeleteTreeDialog } from "@/components/tree/delete-tree-dialog"
 import { TeamGlyph } from "@/components/orbit-art"
@@ -32,7 +30,6 @@ function TeamCardFooter({ tree, onDelete, onDuplicate }: { tree: TreeListItem; o
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { can } = useAuth()
-  const preview = useChatFirst()
   const editable = can("manage_trees_agents")
   const [expanded, setExpanded] = useState(false)
   const footer = useRef<HTMLElement>(null)
@@ -90,9 +87,9 @@ function TeamCardFooter({ tree, onDelete, onDuplicate }: { tree: TreeListItem; o
           <Button size="sm" variant="ghost" onClick={() => navigate(`/trees/${tree.id}?mode=edit`)}><Pencil className="size-4" />{t("common.edit")}</Button>
         )}
         {ready && can("use_trees") && can("view_executions") && <Button size="sm" variant="ghost" onClick={() => navigate(`/trees/${tree.id}/playground`)}><Play size={15} />{t("refinement.playground")}</Button>}
-        {preview && ready && can("use_trees") && <Button size="sm" variant="ghost" onClick={() => navigate(`/chat?tree=${encodeURIComponent(tree.id)}`)}>{t("chatFirst.useTeam")}</Button>}
-        {preview && <Button size="sm" variant="ghost" onClick={() => navigate(`/chat?panel=history&teamHistory=${encodeURIComponent(tree.id)}`)}>{t("chatFirst.conversationLinks")}</Button>}
-        {preview && can("view_executions") && <Button size="sm" variant="ghost" onClick={() => navigate(`/executions?tree_id=${encodeURIComponent(tree.id)}`)}>{t("chatFirst.runLinks")}</Button>}
+        {ready && can("use_trees") && <Button size="sm" variant="ghost" onClick={() => navigate(`/chat?tree=${encodeURIComponent(tree.id)}`)}>{t("chatFirst.useTeam")}</Button>}
+        <Button size="sm" variant="ghost" onClick={() => navigate(`/chat?panel=history&teamHistory=${encodeURIComponent(tree.id)}`)}>{t("chatFirst.conversationLinks")}</Button>
+        {can("view_executions") && <Button size="sm" variant="ghost" onClick={() => navigate(`/executions?tree_id=${encodeURIComponent(tree.id)}`)}>{t("chatFirst.runLinks")}</Button>}
         <Button size="sm" variant="ghost" onClick={() => navigate(`/trees/${tree.id}?tab=connect`)}><Plug size={15} />{t("teamWorkspace.connect")}</Button>
         {editable && <Button size="sm" variant="ghost" onClick={onDuplicate}><Copy size={15} />{t("teamWorkspace.duplicate")}</Button>}
         {editable && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => {
@@ -107,7 +104,6 @@ function TeamCardFooter({ tree, onDelete, onDuplicate }: { tree: TreeListItem; o
 
 export function TreeListPage() {
   const { t, i18n } = useTranslation()
-  const preview = useChatFirst()
   const [view, setView] = useState<"grid" | "list">("grid")
   const [sort, setSort] = useState("recent")
   const [trees, setTrees] = useState<TreeListItem[]>([])
@@ -156,25 +152,23 @@ export function TreeListPage() {
   }
 
   return (
-    <div className={`team-library space-y-4${preview ? " cf-page cf-teams" : ""}`}>
+    <div className="team-library space-y-4 cf-page cf-teams">
       <DeleteTreeDialog error={notice?.tone === "error" ? notice.message : undefined} name={deleting?.name ?? ""} open={Boolean(deleting)} onOpenChange={open => { if (!open) setDeleting(null) }} onConfirm={async () => { if (deleting) await remove(deleting) }} />
       <PageHeader
-        title={t(preview ? "chatFirst.multiAgent" : "phase41.teamLibrary")}
+        title={t("chatFirst.multiAgent")}
         description={t("phase41.libraryHelp")}
         action={
           <>
-            {preview && (
-              <Button asChild variant="outline">
-                <Link to="/templates"><FileCode2 className="size-4" aria-hidden="true" />{t("nav.templates")}</Link>
-              </Button>
-            )}
+            <Button asChild variant="outline">
+              <Link to="/templates"><FileCode2 className="size-4" aria-hidden="true" />{t("nav.templates")}</Link>
+            </Button>
             <CreateTreeMenu />
           </>
         }
       />
       {notice ? <Notice {...notice} onDismiss={() => setNotice(null)} /> : null}
       {!loading && trees.length > 0 && <div className="studio-index-filters">
-        <div className="studio-search tech-search tech-interactive"><Search aria-hidden="true" /><Input type="search" aria-label={t("treeListUx.search")} placeholder={t("treeListUx.search")} value={search} onChange={event => setSearch(event.target.value)} />{!preview && <TechnologyArt kind="neural" location="team-search" />}</div>
+        <div className="studio-search tech-search tech-interactive"><Search aria-hidden="true" /><Input type="search" aria-label={t("treeListUx.search")} placeholder={t("treeListUx.search")} value={search} onChange={event => setSearch(event.target.value)} /></div>
         <Select aria-label={t("common.status")} value={status} onChange={event => setStatus(event.target.value)}>
           <option value="">{t("runs.all")}</option>
           {treeStatuses.map(option => <option key={option} value={option}>{t(`status.${option}`)}</option>)}
@@ -194,7 +188,6 @@ export function TreeListPage() {
           {visibleTrees.map(tree => (
             <li key={tree.id}>
               <article className="team-library-card tech-section tech-interactive">
-                {!preview && <TechnologyArt kind="neural" location="team-library-card" seed={tree.id} className="tech-corner" />}
                 <div className="team-card-identity">
                   <div className="team-card-glyph"><TeamGlyph managers={tree.managers_count} specialists={tree.specialists_count} /></div>
                   <div className="min-w-0">
@@ -203,10 +196,10 @@ export function TreeListPage() {
                       <Badge variant={statusVariant(tree.status)}>{t(`status.${tree.status}`)}</Badge>
                     </div>
                     <p>{tree.description || t("trees.noDescription")}</p>
-                    {preview && <div className="cf-team-meta">
+                    <div className="cf-team-meta">
                       {tree.version_number > 0 && <span>{t("chatFirst.teamVersion", {version:tree.version_number})}</span>}
                       {tree.model_ids?.length ? <span>{tree.model_ids.join(", ")}</span> : null}
-                    </div>}
+                    </div>
                   </div>
                 </div>
                 <TeamCardFooter tree={tree} onDuplicate={() => void duplicate(tree)} onDelete={() => { setNotice(null); setDeleting(tree) }} />

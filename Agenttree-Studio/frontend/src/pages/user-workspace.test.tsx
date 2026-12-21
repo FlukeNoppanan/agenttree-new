@@ -1,4 +1,4 @@
-import {act,fireEvent,render,screen,waitFor} from "@testing-library/react"
+import {act,fireEvent,render,screen,waitFor,within} from "@testing-library/react"
 import {MemoryRouter, Route, Routes} from "react-router-dom"
 import {afterEach,beforeEach,expect,it,vi} from "vitest"
 import i18n from "@/i18n"
@@ -53,11 +53,17 @@ it("lets a user chat without a ready Tree and saves the assistant default",async
  const send=vi.spyOn(api,"sendChatMessage").mockResolvedValue(primary)
  const save=vi.spyOn(api,"saveAssistantPreference").mockResolvedValue({default_model_id:"model-1"})
  mount(<UserChatPage/>)
- const model=await screen.findByRole("option",{name:/Assistant One/})
- fireEvent.change(model.closest("select")!,{target:{value:"model-1"}})
- fireEvent.click(screen.getByRole("button",{name:"Use as default"}))
+ const pill=await screen.findByRole("button",{name:"Primary Assistant model"})
+ fireEvent.click(pill)
+ const listbox=await screen.findByRole("listbox",{name:"Primary Assistant model"})
+ fireEvent.click(within(listbox).getByRole("option",{name:/Assistant One/}))
+ fireEvent.click(pill)
+ const reopened=await screen.findByRole("listbox",{name:"Primary Assistant model"})
+ fireEvent.click(within(reopened).getByRole("button",{name:"Use as default"}))
  await waitFor(()=>expect(save).toHaveBeenCalledWith("model-1"))
- await waitFor(()=>expect(screen.getByRole("button",{name:"Use as default"})).toBeDisabled())
+ fireEvent.click(pill)
+ const afterSave=await screen.findByRole("listbox",{name:"Primary Assistant model"})
+ await waitFor(()=>expect(within(afterSave).queryByRole("button",{name:"Use as default"})).not.toBeInTheDocument())
  fireEvent.change(screen.getByRole("textbox",{name:"Your message"}),{target:{value:"Hello"}})
  fireEvent.click(screen.getByRole("button",{name:"Send message"}))
  expect(await screen.findByText("Here is your answer")).toBeInTheDocument()
@@ -69,7 +75,7 @@ it("resumes watching a pending room and allows starting another chat",async()=>{
  const get=vi.spyOn(api,"getChatSession").mockResolvedValue({...saved,active_run_id:"pending",messages:[saved.messages[0],{...saved.messages[1],text:"",status:"running"}]})
  vi.spyOn(api,"chatRun").mockResolvedValue({status:"running"} as Awaited<ReturnType<typeof api.chatRun>>)
  render(<MemoryRouter initialEntries={["/chat?session=room-1"]}><UserChatPage/></MemoryRouter>)
- await screen.findByText("Hello");await waitFor(()=>expect(api.chatRun).toHaveBeenCalledWith("pending"));expect(screen.getByRole("textbox")).toBeDisabled();expect(screen.getByRole("button",{name:"Stop execution"})).toBeInTheDocument();expect(screen.getByRole("button",{name:"Choose Tree"})).toBeDisabled()
+ await screen.findAllByText("Hello");await waitFor(()=>expect(api.chatRun).toHaveBeenCalledWith("pending"));expect(screen.getByRole("textbox")).toBeDisabled();expect(screen.getByRole("button",{name:"Stop execution"})).toBeInTheDocument();expect(screen.getByRole("button",{name:"Choose Tree"})).toBeDisabled()
  fireEvent.click(screen.getByRole("button",{name:"New chat"}));await waitFor(()=>expect(screen.getByRole("textbox")).not.toBeDisabled());expect(get).toHaveBeenCalledTimes(1)
 })
 it("shows live milestones in plain language, streams only the answer, and keeps activity open when the reply is saved",async()=>{
@@ -153,7 +159,7 @@ it("renders file downloads directly below an older saved reply",async()=>{
 })
 it("attaches a file, preserves it on submission failure and sends its private identity",async()=>{
  const file={id:"file-1",name:"notes.txt",size_bytes:12,media_type:"text/plain",extraction_status:"ready",excerpt_truncated:false}
- vi.spyOn(api,"createChatSession").mockResolvedValue({...saved,messages:[]});vi.spyOn(api,"uploadChatFile").mockResolvedValue(file)
+ vi.spyOn(api,"createChatSession").mockResolvedValue({...saved,messages:[]});vi.spyOn(api,"uploadChatFileWithProgress").mockResolvedValue(file)
  const send=vi.spyOn(api,"sendChatMessage").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(saved);vi.spyOn(api,"getChatSession").mockResolvedValue(saved)
  const {container}=mount(<UserChatPage/>,"/chat?tree=tree-1");await waitFor(()=>expect(screen.getByRole("button",{name:"Choose Tree"})).toHaveTextContent("Writing assistant"))
  await waitFor(()=>expect(screen.getByRole('button',{name:'Attach files'})).toBeEnabled());fireEvent.change(container.querySelector('input[type="file"]')!,{target:{files:[new File(["Source facts"],"notes.txt")]}})
@@ -161,10 +167,10 @@ it("attaches a file, preserves it on submission failure and sends its private id
  fireEvent.change(screen.getByRole("textbox"),{target:{value:"Summarize"}});fireEvent.click(screen.getByRole("button",{name:"Send message"}))
  await screen.findByRole("alert");expect(screen.getByText("notes.txt")).toBeInTheDocument()
  fireEvent.click(screen.getByRole("button",{name:"Send message"}));await screen.findByText("Here is your answer")
- expect(send.mock.calls[0][4]).toEqual(["file-1"]);expect(send.mock.calls[1][3]).toBe(send.mock.calls[0][3]);expect(api.uploadChatFile).toHaveBeenCalledTimes(1)
+ expect(send.mock.calls[0][4]).toEqual(["file-1"]);expect(send.mock.calls[1][3]).toBe(send.mock.calls[0][3]);expect(api.uploadChatFileWithProgress).toHaveBeenCalledTimes(1)
 })
 it("rejects oversized files before uploading",async()=>{
- const upload=vi.spyOn(api,"uploadChatFile");const {container}=mount(<UserChatPage/>,"/chat?tree=tree-1");await waitFor(()=>expect(screen.getByRole("button",{name:"Choose Tree"})).toHaveTextContent("Writing assistant"))
+ const upload=vi.spyOn(api,"uploadChatFileWithProgress");const {container}=mount(<UserChatPage/>,"/chat?tree=tree-1");await waitFor(()=>expect(screen.getByRole("button",{name:"Choose Tree"})).toHaveTextContent("Writing assistant"))
  const file=new File(["tiny"],"oversized.bin");Object.defineProperty(file,"size",{value:50_000_001})
  await waitFor(()=>expect(screen.getByRole('button',{name:'Attach files'})).toBeEnabled());fireEvent.change(container.querySelector('input[type="file"]')!,{target:{files:[file]}})
  expect(await screen.findByRole("alert")).toHaveTextContent("50 MB");expect(upload).not.toHaveBeenCalled()
@@ -177,7 +183,12 @@ it("shows created-but-unreviewed files and the specific historical routing failu
 
 it("restores the saved Deep mode rather than displaying Fast after reload",async()=>{
  vi.spyOn(api,"getChatSession").mockResolvedValue({...saved,messages:[{...saved.messages[0],mode:"deep"},saved.messages[1]]})
- render(<MemoryRouter initialEntries={["/chat?session=room-1"]}><UserChatPage/></MemoryRouter>);await screen.findByText("Here is your answer");expect(screen.getByRole("combobox",{name:"Working mode"})).toHaveValue("deep")
+ render(<MemoryRouter initialEntries={["/chat?session=room-1"]}><UserChatPage/></MemoryRouter>);await screen.findByText("Here is your answer")
+ const options=screen.getByLabelText("Team and execution options").closest("details")!
+ options.open=true
+ const group=within(options).getByRole("group",{name:"Working mode"})
+ expect(within(group).getByRole("button",{name:"Deep"})).toHaveAttribute("aria-pressed","true")
+ expect(within(group).getByRole("button",{name:"Fast"})).toHaveAttribute("aria-pressed","false")
 })
 
 
@@ -258,7 +269,7 @@ it("authorizes a bound team and approves a blueprint without opening the Archite
  mount(<UserChatPage/>,"/chat?session=room-1")
  fireEvent.click(await screen.findByRole("button",{name:"Use the bound team"}))
  fireEvent.click(screen.getByRole("button",{name:"Authorize"}))
- expect(await screen.findByText("Reviewer · specialist · Local Model")).toBeInTheDocument()
+ expect(await screen.findByText("Reviewer · Specialist · Local Model")).toBeInTheDocument()
  expect(author).toHaveBeenCalledWith("room-1",expect.objectContaining({action:"use_bound_team",requirement_version:version}))
  fireEvent.click(screen.getByRole("button",{name:"Approve and bind"}))
  await screen.findByRole("button",{name:"Start team execution"})

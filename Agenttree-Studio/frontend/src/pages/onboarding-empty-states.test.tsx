@@ -20,7 +20,9 @@ it("explains Providers and opens the existing connection dialog", async () => {
  mount(<ProvidersPage />); await screen.findByText("No AI Providers connected yet")
  fireEvent.click(screen.getByRole("button", { name: "Connect Provider" }))
  expect(screen.getByRole("dialog")).toBeInTheDocument()
- expect(screen.getByRole("link", { name: "Save Provider credentials in Secrets" })).toHaveAttribute("href", "/secrets")
+ expect(screen.getByLabelText("Provider API key")).toBeInTheDocument()
+ fireEvent.click(screen.getByRole("button", { name: "Select saved Secret" }))
+ expect(screen.getByRole("button", { name: "Save Provider credentials in Secrets" })).toBeInTheDocument()
 })
 it("offers one creation entry on an empty Teams Library", async () => {
  mount(<TreeListPage />); await screen.findByText("You don’t have any Trees yet")
