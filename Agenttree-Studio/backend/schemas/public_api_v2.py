@@ -119,6 +119,14 @@ class EventPage(BaseModel):
     has_more: bool
 
 
+class RunList(BaseModel):
+    runs: list[RunState]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
 class ArtifactList(BaseModel):
     artifacts: list[ArtifactSummary]
 

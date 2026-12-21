@@ -100,7 +100,7 @@ def test_alembic_upgrades_an_existing_unversioned_sqlite_schema(tmp_path: Path) 
     assert {"submitted_by_user_id", "submitted_by_token_id",
             "cancellation_requested_at"}.issubset(columns)
     assert "run_idempotency" in tables
-    assert revision == "0031_conversation_api"
+    assert revision == "0032_knowledge_scope"
     assert {"learning_cases", "learning_embeddings"}.issubset(tables)
     assert "webhook_integrations" in tables
 

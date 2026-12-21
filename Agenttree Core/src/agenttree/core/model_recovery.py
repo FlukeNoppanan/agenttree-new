@@ -46,6 +46,7 @@ class RecoveryPolicy:
     mode: int = 1
     threshold: int = 2
     cooldown: int = 120
+    allow_cross_connection: bool = False
 
 
 class Circuits:
@@ -110,8 +111,9 @@ class Circuits:
 circuits = Circuits()
 
 
-def eligible_after(error, primary, candidate):
-    if candidate.connection != primary.connection:
+def eligible_after(error, primary, candidate, *, allow_cross_connection: bool = False):
+    cross_connection = candidate.connection != primary.connection
+    if cross_connection and not allow_cross_connection:
         return False
     if isinstance(error, RecoveryExhausted):
         return False
@@ -122,6 +124,8 @@ def eligible_after(error, primary, candidate):
         return True
     failure = failure_from_exception(error)
     if failure.rate_limit:
+        if cross_connection:
+            return True
         return failure.rate_limit.scope == "model" and candidate.independent_quota
     if failure.category == "quota_reservation":
         diagnostic = getattr(error, "traffic_diagnostic", None) or {}
@@ -131,3 +135,105 @@ def eligible_after(error, primary, candidate):
         "empty_response", "truncated_response", "invalid_json", "stream_interrupted", "invalid_response",
     } or (
         failure.retryable and failure.category in {"timeout", "capacity", "network"})
+
+
+def _record_recovery_switch(agent_id, strategy, primary, candidate, reason, switch_number, remaining_calls):
+    from agenttree.core.operation_journal import current_journal
+    from agenttree.core.structured_output import _diagnostics
+    from agenttree.models import ExecutionEvent
+
+    selection_reason = (
+        "qualified_cross_connection"
+        if candidate.connection != primary.connection
+        else "qualified_same_connection"
+    )
+    metadata = {
+        "strategy": strategy,
+        "original_model": primary.model,
+        "model": candidate.model,
+        "connection": candidate.connection,
+        "reason": reason,
+        "remaining_calls": remaining_calls,
+        "switch_number": switch_number,
+        "selection_reason": selection_reason,
+    }
+    records = _diagnostics.get()
+    if records is not None:
+        records.append({"event": "model_switch", **metadata})
+    journal = current_journal()
+    if journal is not None:
+        journal.store.append_event(
+            journal.execution_id,
+            ExecutionEvent(
+                task_id=journal.execution_id,
+                actor_id=agent_id,
+                event_type="structured_decision.model_switch",
+                metadata=metadata,
+            ),
+        )
+
+
+def execute_with_recovery(agent_id, provider, request, strategy, *, recovery, execute_fn):
+    """Execute a generation call with bounded failover and circuit breaker checks."""
+    if recovery is None:
+        return execute_fn(provider, request)
+
+    from dataclasses import replace as dc_replace
+    from agenttree.exceptions import DecisionOutputError
+    from agenttree.providers.exceptions import ProviderError, ProviderUnavailableError
+    from agenttree.providers.token_budget import TokenBudgetError
+    from agenttree.providers.traffic import traffic_context
+
+    budget = CallBudget(recovery.attempts)
+    current = recovery.primary
+    tried = {current}
+    switches = 0
+
+    def pick_candidate(error, *, check_eligible: bool):
+        nonlocal current, switches
+        if not recovery.mode or switches >= recovery.switches or not budget.remaining or not recovery.run_budget.remaining:
+            return None
+        for cand in recovery.candidates:
+            if cand in tried:
+                continue
+            if cand.strategies and strategy not in cand.strategies:
+                continue
+            if not circuits.allow(cand):
+                continue
+            if check_eligible and not eligible_after(
+                error, recovery.primary, cand, allow_cross_connection=recovery.allow_cross_connection
+            ):
+                continue
+            tried.add(cand)
+            switches += 1
+            reason = (
+                "circuit_open" if not check_eligible
+                else failure_from_exception(error).category if isinstance(error, ProviderError)
+                else type(error).__name__
+            )
+            _record_recovery_switch(
+                agent_id, strategy, recovery.primary, cand, reason, switches, budget.remaining,
+            )
+            current = cand
+            return cand
+        return None
+
+    admitted = circuits.allow(current)
+    if not admitted:
+        replacement = pick_candidate(ProviderUnavailableError("Model circuit is open"), check_eligible=False)
+        if replacement is None:
+            raise ProviderUnavailableError("Model circuit is open")
+
+    with traffic_context(structured_recovery=(budget, recovery.run_budget)):
+        while True:
+            active_request = dc_replace(request, model=current.model)
+            try:
+                response = execute_fn(current.provider, active_request)
+            except (ProviderError, TokenBudgetError, DecisionOutputError) as error:
+                circuits.finish(current, error, recovery)
+                replacement = pick_candidate(error, check_eligible=True)
+                if replacement is None:
+                    raise
+                continue
+            circuits.finish(current, None, recovery)
+            return response

@@ -32,6 +32,8 @@ class KnowledgeItem(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     embedding: Mapped[dict | None] = mapped_column(JSON)
     usage_count: Mapped[int] = mapped_column(Integer, default=0)
+    scope_tree_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    scope_room_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
 
 class KnowledgeSource(Base):

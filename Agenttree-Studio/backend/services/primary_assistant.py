@@ -57,13 +57,17 @@ For "Compare these schedules but stay within my weekly time limit" without that 
 {"route":"CLARIFICATION_REQUIRED","reason":"missing_user_input","requirements":{"objective":"Compare the schedules","deliverables":["Comparison"],"missing_information":["constraints"]},"questions":[{"field":"constraints","prompt":"How much time is available per week?","kind":"free_text"}]}.
 
 For task decisions, extract the objective, deliverables, constraints, and other relevant
-specification fields. Include [] for constraints when none apply. Use missing_information
+specification fields. Include [] for constraints when none apply. Always preserve explicit
+team-size, role-count, or hierarchy constraints (such as "1 Root, 1 Manager, 1 Specialist",
+"รวม 3 ตัวพอดี", or "ไม่เกิน 4 คน") verbatim in constraints. Use missing_information
 only for essential unresolved user decisions. Mark missing or incomplete required files with
 input_documents. Record contradictory user requirements in conflicts using their concrete alternatives,
-including the timing or subject that conflicts. Every question must map to missing_information or
+including the timing, count, or role rule that conflicts; whenever reason is "conflicting_constraints",
+conflicts MUST be non-empty. Every question must map to missing_information or
 explicitly ask the user which recorded conflict alternative to follow. Do not ask users to supply
 specialized knowledge that an authorized Architect can research. Ask only about material gaps,
-in the user's language. Keep existing answers unless superseded and never repeat asked fields.
+strictly in the user's language (if current_message is in Thai, set language to "ไทย" and write
+questions and conflicts in Thai). Keep existing answers unless superseded and never repeat asked fields.
 An explicitly unspecified limit is missing information even when a task has clear deliverables.
 For example, if work must fit an unknown time limit, set missing_information to ["constraints"]
 and ask for the allowed time. Treat "ต้องจัดกิจกรรมในวันอังคาร แต่ต้องเว้นวันอังคาร"
@@ -313,7 +317,9 @@ def _operation(candidates, recovery, control, payload, progress, metrics, *, cla
         control.check()
         if selected != recovery.primary and (
             not recovery.mode or switches >= recovery.switches or not attempts.remaining or
-            (last_error is not None and not eligible_after(last_error, previous, selected))
+            (last_error is not None and not eligible_after(
+                last_error, previous, selected, allow_cross_connection=recovery.allow_cross_connection,
+            ))
         ):
             continue
         if not circuits.allow(selected):
@@ -391,17 +397,56 @@ def answer_turn(db, room, user, source, cancelled, progress, *, access_check=Non
     policy = provider_policy(db, primary.provider_connection_id, primary.id)
     if access_check and not _private_local(primary) and not any(policy.get(key) for key in ("provider_tpm", "provider_tph", "provider_tpd")):
         raise AssistantFailure("ASSISTANT_BILLING_LIMIT")
+    from backend.services.model_capabilities import (
+        cross_connection_residency_allows,
+        ollama_model_footprint,
+        ollama_vram_guard_allows,
+    )
+    primary_type = primary.provider_connection.provider_type
+    primary_footprint = ollama_model_footprint(primary.metadata_json) if primary_type == "ollama" else 0
+    allow_cross = bool(policy.get("failover_cross_connection"))
     possible = [(primary, policy)]
-    if policy["failover_mode"] in (1, 2, 3) and policy["failover_switches"]:
+    if policy["failover_mode"] in (1, 2, 3, 4) and policy["failover_switches"]:
         for model in models:
-            if model.id != primary.id and model.provider_connection_id == primary.provider_connection_id:
-                limits = provider_policy(db, model.provider_connection_id, model.id)
-                if limits["failover_mode"] and (not access_check or _private_local(model)
-                        or any(limits.get(key) for key in ("provider_tpm", "provider_tph", "provider_tpd"))):
-                    possible.append((model, limits))
+            if model.id == primary.id:
+                continue
+            same_conn = model.provider_connection_id == primary.provider_connection_id
+            if not same_conn:
+                if not allow_cross:
+                    continue
+                if not cross_connection_residency_allows(
+                    primary_type, model.provider_connection.provider_type, allow_local_to_cloud=False,
+                ):
+                    continue
+            cand_type = model.provider_connection.provider_type
+            if primary_type == "ollama" and cand_type == "ollama":
+                cand_footprint = ollama_model_footprint(model.metadata_json)
+                if not ollama_vram_guard_allows(primary_footprint, cand_footprint, mode=policy["failover_mode"]):
+                    continue
+            limits = provider_policy(db, model.provider_connection_id, model.id)
+            if limits["failover_mode"] and (not access_check or _private_local(model)
+                    or any(limits.get(key) for key in ("provider_tpm", "provider_tph", "provider_tpd"))):
+                possible.append((model, limits))
         if policy["failover_mode"] == 2:
-            possible[1:] = sorted(possible[1:], key=lambda pair: -(
-                ((pair[1].get("_model_metadata") or {}).get("effective") or {}).get("context") or 0))
+            possible[1:] = sorted(possible[1:], key=lambda pair: (
+                pair[0].provider_connection_id != primary.provider_connection_id,
+                -(((pair[1].get("_model_metadata") or {}).get("effective") or {}).get("context") or 0),
+            ))
+        elif policy["failover_mode"] == 4:
+            possible[1:] = sorted(possible[1:], key=lambda pair: (
+                pair[0].provider_connection_id != primary.provider_connection_id,
+                ollama_model_footprint(pair[0].metadata_json) or 10**18,
+                ((pair[1].get("_model_metadata") or {}).get("effective") or {}).get("context") or 10**18,
+            ))
+        elif primary_type == "ollama" and primary_footprint > 0:
+            possible[1:] = sorted(possible[1:], key=lambda pair: (
+                pair[0].provider_connection_id != primary.provider_connection_id,
+                (ollama_model_footprint(pair[0].metadata_json) > primary_footprint)
+                if ollama_model_footprint(pair[0].metadata_json) > 0 else False,
+                abs(ollama_model_footprint(pair[0].metadata_json) - primary_footprint)
+                if ollama_model_footprint(pair[0].metadata_json) > 0 else 0,
+                pair[0].model_id,
+            ))
 
     def candidate(model, limits):
         return Candidate(None, model.model_id, model.provider_connection_id, frozenset({"primary_assistant"}),
@@ -411,7 +456,7 @@ def answer_turn(db, room, user, source, cancelled, progress, *, access_check=Non
     recovery = RecoveryPolicy(first, (), CallBudget(policy["failover_run_calls"]),
                               attempts=policy["failover_attempts"], switches=policy["failover_switches"],
                               mode=policy["failover_mode"], threshold=policy["circuit_threshold"],
-                              cooldown=policy["circuit_cooldown"])
+                              cooldown=policy["circuit_cooldown"], allow_cross_connection=allow_cross)
     payload, scopes = _payload(db, room, source)
     # Resolve credentials before releasing the read transaction. Inference and
     # conversation-state writes then use independent, short transactions.

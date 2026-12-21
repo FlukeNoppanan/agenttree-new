@@ -330,10 +330,20 @@ def execute_dependencies(engine, delegation, task, executor, reviewer, max_revis
         metadata["dependency_outputs"] = parent_results
         resolved = replace(subtask, metadata=metadata)
         if subtask.id in prior:
-            resolved = engine._revision_subtask(
-                resolved, manager.id, 0, task.metadata["final_revision"]["feedback"],
-                selected_executions(prior[subtask.id]),
-            )
+            if subtask.id in targets:
+                resolved = engine._revision_subtask(
+                    resolved, manager.id, 0, task.metadata["final_revision"]["feedback"],
+                    selected_executions(prior[subtask.id]),
+                )
+            else:
+                changed_parents = sorted(changed.intersection(subtask.depends_on))
+                recompute_feedback = (
+                    f"Upstream dependency output changed ({', '.join(changed_parents)}). "
+                    "Recompute this subtask cleanly from the updated dependency_outputs."
+                )
+                resolved = engine._revision_subtask(
+                    resolved, manager.id, 0, recompute_feedback,
+                )
         source = by_manager[manager.id]
         assignment = next(item for item in source.assignments if item.subtask_id == subtask.id)
         single = DelegationPlan(task.id, (replace(source, subtasks=(resolved,), assignments=(assignment,)),),

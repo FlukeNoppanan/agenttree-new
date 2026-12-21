@@ -3,14 +3,15 @@
 from contextlib import nullcontext
 from dataclasses import replace
 
-from agenttree.core.candidates import RECOVERABLE_QUALITY_ERRORS
+from agenttree.core.candidates import RECOVERABLE_QUALITY_ERRORS, selected_executions
 from agenttree.core.execution_control import check_execution
 from agenttree.core.manager_output import manager_work, normalize_manager_output
 from agenttree.core.result_integrity import claims_runtime_failure, deliverable, deterministic_acceptance_issues
 from agenttree.exceptions import DecisionOutputError
 from agenttree.models import ExecutionEvent, ReviewDecision, ReviewResult
 from agenttree.orchestration.engine import _journal_action
-from agenttree.orchestration.models import FinalResult, FinalRevisionRecord, FinalStatus
+from agenttree.orchestration.models import FinalResult, FinalRevisionRecord, FinalStatus, ManagerReviewStatus
+from agenttree.providers.token_budget import TokenBudgetError
 
 
 def _review_scope(review, current):
@@ -29,7 +30,7 @@ def _review_scope(review, current):
         scope = "specialist" if subtask_ids else "manager_synthesis" if manager_ids else "root_synthesis"
     if scope == "manager_synthesis" and not manager_ids:
         manager_ids = {key for key, manager in managers.items() if "synthesis_error" in manager.metadata}
-        if not manager_ids and len(managers) == 1:
+        if not manager_ids:
             manager_ids = set(managers)
     if scope == "specialist" and not subtask_ids:
         subtask_ids = {key for key, item in subtasks.items() if item.decision is not ReviewDecision.PASS}
@@ -51,10 +52,43 @@ def finalize_delivery(context, current):
     stop = "revision_budget"
     attempts = 0
     last_provider_error = None
+    token_budget_diagnostic = None
     required_managers = set(current.metadata.get("required_manager_ids", ()))
     plan = context.state.orchestration_plan
     if plan and plan.triage_result:
         required_managers.update(plan.triage_result.metadata.get("required_manager_ids", ()))
+
+    def capture_error(error):
+        nonlocal last_provider_error, token_budget_diagnostic
+        last_provider_error = type(error).__name__
+        if isinstance(error, TokenBudgetError):
+            diag = dict(getattr(error, "diagnostic", None) or getattr(error, "traffic_diagnostic", None) or {})
+            diag.setdefault("stop_reason", "token_budget")
+            token_budget_diagnostic = diag
+
+    def subtask_diagnostics(result_obj):
+        exhausted = []
+        budget_exhausted = []
+        failed = []
+        for group in result_obj.manager_results:
+            for item in group.subtask_outcomes:
+                if item.status is ManagerReviewStatus.REVISION_LIMIT_REACHED:
+                    exhausted.append(item.subtask_id)
+                if item.metadata.get("execution_budget_exhausted"):
+                    budget_exhausted.append(item.subtask_id)
+                if item.status in (ManagerReviewStatus.FAILED, ManagerReviewStatus.REVISION_LIMIT_REACHED):
+                    failed.append(item.subtask_id)
+        return tuple(sorted(set(exhausted))), tuple(sorted(set(budget_exhausted))), tuple(sorted(set(failed)))
+
+    def resolve_failure_stop(default_stop):
+        if token_budget_diagnostic is not None:
+            return "token_budget"
+        exhausted, budget_exhausted, _ = subtask_diagnostics(current)
+        if budget_exhausted:
+            return "execution_budget_exhausted"
+        if exhausted and default_stop in ("required_manager_work_missing", "revision_budget", "review_ended"):
+            return "revision_limit_reached"
+        return default_stop
 
     def emit(event_type, actor_id=root.id, **metadata):
         trace.append(ExecutionEvent(task_id=task.id, event_type=event_type,
@@ -74,7 +108,25 @@ def finalize_delivery(context, current):
             metadata = {key: value for key, value in group.metadata.items()
                         if key not in {"manager_output", "synthesis_error"}}
             if not any(item["accepted_outputs"] for item in work):
-                groups.append(replace(group, metadata={**metadata, "synthesis_error": "no_reviewed_work"}))
+                group_exhausted = tuple(sorted(
+                    item.subtask_id for item in group.subtask_outcomes
+                    if item.status is ManagerReviewStatus.REVISION_LIMIT_REACHED
+                ))
+                group_failed = tuple(sorted(
+                    item.subtask_id for item in group.subtask_outcomes
+                    if item.status in (ManagerReviewStatus.FAILED, ManagerReviewStatus.REVISION_LIMIT_REACHED)
+                ))
+                unaccepted = any(
+                    not item["accepted_outputs"] and item.get("unaccepted_by_manager")
+                    for item in work
+                )
+                groups.append(replace(group, metadata={
+                    **metadata,
+                    "synthesis_error": "no_reviewed_work",
+                    **({"subtask_revision_exhausted": True, "exhausted_subtask_ids": group_exhausted} if group_exhausted else {}),
+                    **({"failed_subtask_ids": group_failed} if group_failed else {}),
+                    **({"unaccepted_by_manager": True} if unaccepted else {}),
+                }))
                 continue
             emit("manager.synthesis.started", manager.id, revision=index)
             previous = group.metadata.get("manager_output")
@@ -89,6 +141,7 @@ def finalize_delivery(context, current):
                     )
             except RECOVERABLE_QUALITY_ERRORS as error:
                 check_execution()
+                capture_error(error)
                 metadata["synthesis_error"] = type(error).__name__
                 emit("manager.synthesis.failed", manager.id, revision=index, error_type=type(error).__name__)
             else:
@@ -105,6 +158,22 @@ def finalize_delivery(context, current):
         review = reviews[-1] if reviews else ReviewResult(
             ReviewDecision.FAIL, root.id, "No final candidate was reviewed", {"review_performed": False})
         content = engine._aggregate_final_content(current)
+        exhausted_ids, budget_exhausted_ids, failed_ids = subtask_diagnostics(current)
+        if success:
+            error_payload = None
+        elif is_partial:
+            error_payload = {"type": "IncompleteDeliverable", "message": "Final requirements remain unresolved"}
+        elif token_budget_diagnostic is not None:
+            error_payload = {
+                "type": "TokenBudgetError",
+                "message": "Required input and completion exceed the applicable token budget",
+                "diagnostic": dict(token_budget_diagnostic),
+            }
+        else:
+            error_payload = {
+                "type": last_provider_error or "NoUsableResult",
+                "message": "No reviewed deliverable was available",
+            }
         return FinalResult(
             task.id, root.id, success, content, status, current.manager_results, review, tuple(reviews),
             attempts, tuple(revisions), trace,
@@ -113,12 +182,14 @@ def finalize_delivery(context, current):
                       "reviewed_delivery_route": True, "revision_feedback": feedback,
                       **({"previous_candidate": last_candidate} if last_candidate is not None else {}),
                       "required_manager_ids": tuple(sorted(required_managers)),
+                      **({"subtask_revision_exhausted": True, "exhausted_subtask_ids": exhausted_ids} if exhausted_ids else {}),
+                      **({"failed_subtask_ids": failed_ids} if failed_ids else {}),
+                      **({"execution_budget_exhausted": True, "budget_exhausted_subtask_ids": budget_exhausted_ids} if budget_exhausted_ids else {}),
+                      **({"token_budget_diagnostic": dict(token_budget_diagnostic)} if token_budget_diagnostic is not None else {}),
                       **({"partial_delivery": {"limitations": partial[1], "stop_reason": stop}}
                          if is_partial else {})},
             final_output=approved_output, usage=context._usage.summary(),
-            error=None if success else {"type": "IncompleteDeliverable" if is_partial else last_provider_error or "NoUsableResult",
-                                        "message": "Final requirements remain unresolved" if is_partial else
-                                        "No reviewed deliverable was available"},
+            error=error_payload,
             partial_output=partial[0] if is_partial else None,
         )
 
@@ -146,13 +217,16 @@ def finalize_delivery(context, current):
             emit("root.synthesis.completed", revision=index)
         except RECOVERABLE_QUALITY_ERRORS as error:
             check_execution()
-            last_provider_error = type(error).__name__
+            capture_error(error)
             emit("root.synthesis.failed", revision=index, error_type=type(error).__name__)
+            if isinstance(error, TokenBudgetError):
+                stop = "token_budget"
+                break
             scoped = [(group.manager_id, group.metadata.get("manager_output")) for group in current.manager_results]
             candidate = "\n\n".join(output["content"] for _, output in scoped if output and output["kind"] == "deliverable")
             review_stage = "partial_delivery"
             if not deliverable(candidate, task):
-                stop = "synthesis_unavailable"
+                stop = resolve_failure_stop("synthesis_unavailable")
                 if index < context._config.max_final_revisions:
                     feedback = "Root synthesis did not produce a complete response. Retry with the existing reviewed Manager work."
                     pending_managers = {group.manager_id for group in current.manager_results
@@ -186,8 +260,8 @@ def finalize_delivery(context, current):
                 lambda: context._final_reviewer.review(task, root, review_context), root.id)
         except RECOVERABLE_QUALITY_ERRORS as error:
             check_execution()
-            last_provider_error = type(error).__name__
-            stop = "review_unavailable"
+            capture_error(error)
+            stop = "token_budget" if isinstance(error, TokenBudgetError) else "review_unavailable"
             emit("orchestration.final_review_failed", review_number=index + 1, error_type=type(error).__name__)
             break
         engine._validate_final_review_result(root.id, review)
@@ -272,7 +346,8 @@ def finalize_delivery(context, current):
                 if partial is not None:
                     context._discard_partial_candidate(index + 1)
                 partial = None
-            stop = "synthesis_unavailable" if review_stage == "partial_delivery" else "required_manager_work_missing" if missing_required else "review_ended"
+            raw_stop = "synthesis_unavailable" if review_stage == "partial_delivery" else "required_manager_work_missing" if missing_required else "review_ended"
+            stop = resolve_failure_stop(raw_stop)
             emit("orchestration.final_review_failed", review_number=index + 1, feedback=review.feedback, decision=review.decision.value)
             break
 
@@ -288,7 +363,7 @@ def finalize_delivery(context, current):
         emit("orchestration.final_review_revision_requested", feedback=feedback, revision_scope=scope,
              manager_ids=tuple(sorted(pending_managers)), subtask_ids=tuple(sorted(targets)))
         if index == context._config.max_final_revisions:
-            stop = "revision_budget"
+            stop = resolve_failure_stop("revision_budget")
             emit("orchestration.final_revision_limit_reached", max_final_revisions=context._config.max_final_revisions)
             break
         if scope == "unrecoverable" or (scope == "specialist" and not targets) or (scope == "manager_synthesis" and not pending_managers):
@@ -317,7 +392,8 @@ def finalize_delivery(context, current):
                                              time_budget=time_budget)
             except RECOVERABLE_QUALITY_ERRORS as error:
                 check_execution()
-                stop = type(error).__name__
+                capture_error(error)
+                stop = "token_budget" if isinstance(error, TokenBudgetError) else type(error).__name__
                 break
             trace = updated.trace.clone()
             changed = {group.manager_id for group in updated.manager_results
@@ -331,5 +407,12 @@ def finalize_delivery(context, current):
          partial_available=partial is not None and approved_output is None)
     emit("orchestration.final_result_created", success=approved_output is not None,
          partial=partial is not None and approved_output is None)
-    emit("execution.completed" if approved_output is not None else "execution.failed")
+    if approved_output is not None:
+        emit("execution.completed")
+    else:
+        failed_meta = {"stop_reason": stop}
+        if token_budget_diagnostic is not None:
+            failed_meta.update(token_budget_diagnostic)
+            failed_meta["stop_reason"] = "token_budget"
+        emit("execution.failed", **failed_meta)
     return make_result()

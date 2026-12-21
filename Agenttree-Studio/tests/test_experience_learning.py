@@ -260,7 +260,7 @@ def test_ollama_embed_discovery_dimensions_and_failure(monkeypatch, scenario, ex
         if scenario == "unavailable":
             return httpx.Response(503)
         payload = json.loads(request.content)
-        assert payload == {"model": "test:latest", "input": "เอกสาร", "truncate": False}
+        assert payload == {"model": "test:latest", "input": "เอกสาร", "truncate": True}
         values = {"valid": [3, 4], "zero-vector": [0, 0], "malformed": [1, "unexpected"]}[scenario]
         return httpx.Response(200, json={"embeddings": [values]})
 

@@ -141,12 +141,25 @@ def _tool_matches_need(tool: ToolRegistryEntry, need_name: str, hints: tuple[str
     return any(hint.casefold() in haystack for hint in hints)
 
 
+_NO_EXTERNAL_TOOLS_PATTERN = re.compile(
+    r"ไม่ต้องใช้เครื่องมือภายนอก|ไม่ใช้เครื่องมือภายนอก|ห้ามใช้เครื่องมือภายนอก|ไม่ต้องการเครื่องมือภายนอก|"
+    r"\b(?:no\s+external\s+tools?|without\s+external\s+tools?|do\s+not\s+use\s+external\s+tools?|no\s+tools?\s+(?:required|needed|allowed))\b",
+    re.I,
+)
+
+
+def brief_forbids_external_tools(brief: str | None) -> bool:
+    """Return True when the user brief/constraints explicitly disallow external tools."""
+    return bool(brief and _NO_EXTERNAL_TOOLS_PATTERN.search(brief))
+
+
 def assign_capabilities_skills_tools(
     *,
     agent_definitions: dict[str, AgentDefinition],
     tool_registry: list[ToolRegistryEntry],
     skill_registry: list[SkillRegistryEntry],
     knowledge_package: Any = None,
+    no_external_tools: bool = False,
 ) -> tuple[dict[str, AgentResourceAssignment], list[MissingCapability]]:
     """Stage 3: Assign only necessary real Skills and verified Tools per agent with explicit reasoning."""
     assignments: dict[str, AgentResourceAssignment] = {}
@@ -216,9 +229,10 @@ def assign_capabilities_skills_tools(
 
         # 2. Detect genuine Tool needs (Root/Manager planning/review rarely need execution tools unless explicitly required)
         detected_needs: list[tuple[str, tuple[str, ...]]] = []
-        for need_name, pattern, hints in _TOOL_NEED_PATTERNS:
-            if pattern.search(combined_text):
-                detected_needs.append((need_name, hints))
+        if not no_external_tools:
+            for need_name, pattern, hints in _TOOL_NEED_PATTERNS:
+                if pattern.search(combined_text):
+                    detected_needs.append((need_name, hints))
 
         if not detected_needs:
             assignments[agent_id] = AgentResourceAssignment(
@@ -228,7 +242,11 @@ def assign_capabilities_skills_tools(
                 skills_assigned=matched_skills,
                 tools_required=False,
                 tools_assigned=[],
-                tool_decision_reason="No executable Tool required for this Agent's responsibilities.",
+                tool_decision_reason=(
+                    "External tools are disabled by explicit user constraints."
+                    if no_external_tools
+                    else "No executable Tool required for this Agent's responsibilities."
+                ),
                 missing_capabilities=[],
             )
             continue
@@ -421,6 +439,7 @@ def validate_team_pipeline(
     assignments: dict[str, AgentResourceAssignment],
     dag: DependencyDAG,
     tool_registry: list[ToolRegistryEntry],
+    brief: str = "",
 ) -> PipelineValidationResult:
     issues: list[PipelineValidationIssue] = []
     known_tool_ids = {t.id for t in tool_registry if t.enabled and t.connected and t.authorized}
@@ -486,9 +505,17 @@ def validate_team_pipeline(
                 ))
 
     # Stage 2 checks
+    from backend.services.architect_multistage import off_domain_capabilities
     for aid, agent in agent_definitions.items():
         if not agent.system_instructions.strip():
             issues.append(PipelineValidationIssue(stage="stage_2_agents", code="MISSING_INSTRUCTIONS", message="Agent lacks system instructions.", agent_id=aid))
+        for bad_cap in off_domain_capabilities(agent.capabilities, brief):
+            issues.append(PipelineValidationIssue(
+                stage="stage_2_agents",
+                code="OFF_DOMAIN_CAPABILITY",
+                message=f"Agent '{agent.name}' has off-domain boilerplate capability '{bad_cap}' unrelated to the brief.",
+                agent_id=aid,
+            ))
         if agent.model_selection is None or agent.role not in agent.model_selection.roles:
             issues.append(PipelineValidationIssue(stage="stage_2_agents", code="MODEL_INCOMPATIBLE", message=f"Model for '{agent.name}' is not qualified for role '{agent.role}'.", agent_id=aid))
 

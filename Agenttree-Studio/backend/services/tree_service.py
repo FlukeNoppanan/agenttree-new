@@ -231,8 +231,9 @@ class TreeService:
         if user is not None:
             AuthService(self._database).grant_created_tree(user, tree.id)
             if architect_provenance and "learning" in architect_provenance:
-                from backend.learning.store import link_draft
-                link_draft(self._database, user, tree.id, version.id)
+                from backend.learning.store import link_draft, policy as learning_policy
+                if learning_policy(self._database).memory_enabled:
+                    link_draft(self._database, user, tree.id, version.id)
         self._database.commit()
         self._database.expire_all()
         return self.get(tree.id)
@@ -716,8 +717,9 @@ class TreeService:
                     "review_state": "approved",
                 }
                 if "learning" in version.architect_provenance_json:
-                    from backend.learning.store import record_approved_blueprint
-                    record_approved_blueprint(self._database, user, tree, version)
+                    from backend.learning.store import policy as learning_policy, record_approved_blueprint
+                    if learning_policy(self._database).memory_enabled:
+                        record_approved_blueprint(self._database, user, tree, version)
                 AuthService(self._database).event("architect_draft_approved", user)
             self._database.commit()
         elif claim_review:

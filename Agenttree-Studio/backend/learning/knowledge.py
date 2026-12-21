@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import re
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.learning.contracts import SourceEvidence
@@ -145,7 +145,8 @@ def _find_semantic_duplicate(database, owner_id, domain: str, topic: str, vector
 
 def persist(database, owner_id, requirement, source: SourceEvidence, statement: str, ttl: int, *, count: int,
             vector=None, tags: list[str] | None = None, related_case_ids: list[str] | None = None,
-            embedding_status: str | None = None, quota: int = _MAX_ACTIVE_ITEMS, generation=None, verification=None):
+            embedding_status: str | None = None, quota: int = _MAX_ACTIVE_ITEMS, generation=None, verification=None,
+            scope_tree_id: str | None = None, scope_room_id: str | None = None):
     """Keep the original attribution and rich provenance for every independently verified source."""
     if source.license not in LICENSES or not useful_source_text(source.excerpt):
         return None
@@ -166,15 +167,16 @@ def persist(database, owner_id, requirement, source: SourceEvidence, statement: 
     # Canonical token order avoids merging explicitly negated or qualified statements.
     # Punctuation can express a sign, interval or decimal; keep it in new identities.
     legacy_key = identity(requirement.domain, requirement.topic, re.sub(r"[^\w\s]", "", canonical(statement)), conditions)
-    key = identity("claim-v2", requirement.domain, requirement.topic, canonical(statement), conditions)
+    scope_parts = [p for p in (f"tree:{scope_tree_id}" if scope_tree_id else "", f"room:{scope_room_id}" if scope_room_id else "") if p]
+    key = identity("claim-v2", requirement.domain, requirement.topic, canonical(statement), conditions, *scope_parts)
     query = select(KnowledgeItem).where(KnowledgeItem.owner_id == owner_id, KnowledgeItem.fingerprint == key)
     existing = database.scalar(query)
-    if existing is None:
+    if existing is None and not scope_parts:
         previous = database.scalar(select(KnowledgeItem).where(KnowledgeItem.owner_id == owner_id,
                                                                  KnowledgeItem.fingerprint == legacy_key))
         if previous is not None and canonical(previous.statement) == canonical(statement):
             existing = previous
-    if existing is None and vector is not None:
+    if existing is None and vector is not None and not scope_parts:
         existing = _find_semantic_duplicate(database, owner_id, requirement.domain, requirement.topic, vector, statement)
     if existing is not None:
         row, created = existing, False
@@ -183,7 +185,8 @@ def persist(database, owner_id, requirement, source: SourceEvidence, statement: 
             return None
         row, created = _upsert(database, query, KnowledgeItem(owner_id=owner_id, domain=requirement.domain,
             topic=requirement.topic, statement=statement, fingerprint=key, conditions=conditions,
-            verified_at=received, expires_at=received + timedelta(days=ttl)))
+            verified_at=received, expires_at=received + timedelta(days=ttl),
+            scope_tree_id=scope_tree_id, scope_room_id=scope_room_id))
     if row.status != "active":
         return None
     had_embedding = bool(row.embedding)
@@ -249,12 +252,28 @@ def list_items(owner_id):
     return select(KnowledgeItem).where(KnowledgeItem.owner_id == owner_id)
 
 
-def retrieve(database, owner_id, spec, limit):
+def _scope_filters(scope_tree_id: str | None = None, scope_room_id: str | None = None):
+    clauses = []
+    if scope_tree_id is not None:
+        clauses.append(or_(KnowledgeItem.scope_tree_id.is_(None), KnowledgeItem.scope_tree_id == scope_tree_id))
+    else:
+        clauses.append(KnowledgeItem.scope_tree_id.is_(None))
+    if scope_room_id is not None:
+        clauses.append(or_(KnowledgeItem.scope_room_id.is_(None), KnowledgeItem.scope_room_id == scope_room_id))
+    else:
+        clauses.append(KnowledgeItem.scope_room_id.is_(None))
+    return clauses
+
+
+def retrieve(database, owner_id, spec, limit, *, scope_tree_id: str | None = None, scope_room_id: str | None = None):
     """Retrieve owner-scoped KnowledgeItems for spec.domains plus open-domain concept/tag matches.
 
-    Enforces Cross-Domain Knowledge Protection: excludes quarantined/archived items and
-    rejects items whose domain collides with any DomainDescriptor.excluded_contexts.
+    Enforces Cross-Domain Knowledge Protection, active TTL expiry checks, and optional
+    per-tree / per-room namespace isolation.
     """
+    now = utc_now()
+    ttl_filter = or_(KnowledgeItem.expires_at.is_(None), KnowledgeItem.expires_at > now)
+    scope_clauses = _scope_filters(scope_tree_id, scope_room_id)
     spec_domains = tuple(spec.domains or ())
     excluded: set[str] = set()
     for desc in getattr(spec, "domain_descriptors", ()) or ():
@@ -264,10 +283,11 @@ def retrieve(database, owner_id, spec, limit):
     # Exact domain match first
     primary_rows = list(database.scalars(
         list_items(owner_id)
-        .where(KnowledgeItem.domain.in_(spec_domains), KnowledgeItem.status == "active")
+        .where(KnowledgeItem.domain.in_(spec_domains), KnowledgeItem.status == "active", ttl_filter, *scope_clauses)
         .order_by(KnowledgeItem.verified_at.desc(), KnowledgeItem.id)
         .limit(limit)
     )) if spec_domains else []
+    primary_rows = [r for r in primary_rows if r.expires_at is None or timestamp(r.expires_at) > now]
     seen_ids = {r.id for r in primary_rows}
     results = [r for r in primary_rows if r.domain.casefold() not in excluded]
 
@@ -286,11 +306,13 @@ def retrieve(database, owner_id, spec, limit):
     if extra_domains and len(results) < limit:
         extra_rows = list(database.scalars(
             list_items(owner_id)
-            .where(KnowledgeItem.domain.in_(extra_domains), KnowledgeItem.status == "active")
+            .where(KnowledgeItem.domain.in_(extra_domains), KnowledgeItem.status == "active", ttl_filter, *scope_clauses)
             .order_by(KnowledgeItem.verified_at.desc(), KnowledgeItem.id)
             .limit(max(1, limit - len(results)))
         ))
         for r in extra_rows:
+            if r.expires_at is not None and timestamp(r.expires_at) <= now:
+                continue
             if r.id not in seen_ids:
                 seen_ids.add(r.id)
                 results.append(r)

@@ -14,7 +14,9 @@ from backend.learning.contracts import (LearningEvidence, LearningRecommendation
                                         RetrievalThresholds, SourceEvidence)
 from backend.learning.embeddings import OllamaEmbeddings
 from backend.learning.requirements import analyse, research_queries
-from backend.learning.research import ResearchDiagnostics, SearXNG, configured_search, research, useful_source_text
+from backend.learning.research import (
+    ResearchDiagnostics, SearXNG, configured_search, research, sanitize_untrusted_text, useful_source_text,
+)
 from backend.learning.retrieval import PARTIAL_FACET_THRESHOLD, PARTIAL_THRESHOLD, assess_cases, embedding_input
 from backend.learning.store import policy, visible_cases
 from backend.models.experience import ExperienceCase
@@ -310,18 +312,36 @@ def design_context(recommendation: LearningRecommendation) -> dict:
     return {
         "recommendation_id": recommendation.evidence.recommendation_id,
         "decision": recommendation.evidence.decision,
+        "required_constraints": "Current user brief and explicit constraints always override historical patterns.",
         "knowledge_gaps": recommendation.evidence.gaps,
         "analysis": analysis,
         "historical_patterns": [{
             "case": blueprint["case"],
+            "title": _bounded_text(sanitize_untrusted_text(str(blueprint.get("title", ""))), 120),
+            "summary": _bounded_text(sanitize_untrusted_text(str(blueprint.get("summary", ""))), 240),
+            "objectives": [
+                _bounded_text(sanitize_untrusted_text(str(obj)), 180)
+                for obj in (blueprint.get("objectives") or [])[:4]
+                if sanitize_untrusted_text(str(obj))
+            ],
             "roles": [{
                 "role": agent["role"], "key": agent["key"], "parent": agent["parent"],
-                "responsibility": _bounded_text(" ".join(agent["responsibilities"]), 190),
-                "review": _bounded_text(agent.get("review", ""), 110),
-                "capabilities": agent["capabilities"][:4],
-            } for agent in blueprint["agents"][:8]],
-        } for blueprint in recommendation.blueprints[:2]],
+                "responsibility": _bounded_text(
+                    " ".join(
+                        cleaned
+                        for item in (agent.get("responsibilities") or ())
+                        if (cleaned := sanitize_untrusted_text(str(item)))
+                    ),
+                    190,
+                ),
+                "review": _bounded_text(sanitize_untrusted_text(str(agent.get("review", ""))), 110),
+                "capabilities": agent.get("capabilities", [])[:4],
+            } for agent in blueprint.get("agents", [])[:8]],
+        } for blueprint in recommendation.blueprints[:2]
+            if blueprint.get("experience_lifecycle") != "candidate"],
         "public_evidence": [{"reference": source.content_hash, "reliability": source.reliability,
-                             "excerpt": _bounded_text(source.excerpt, 480)} for source in recommendation.evidence.sources[:3]],
+                             "excerpt": _bounded_text(sanitize_untrusted_text(source.excerpt), 480)}
+                            for source in recommendation.evidence.sources[:3]
+                            if sanitize_untrusted_text(source.excerpt)],
         "limitations": recommendation.evidence.limitations,
     }

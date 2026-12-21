@@ -169,6 +169,24 @@ def test_primary_admin_guards_and_account_metadata(clients):
     assert "password_hash" not in account.text
 
 
+def test_primary_admin_can_be_deactivated_after_another_active_admin_exists(clients):
+    admin, second_admin, _ = clients
+    primary_id = admin.get("/api/auth/me").json()["id"]
+    created_resp = admin.post("/api/users", json={"username": "owner_admin", "password": USER_PASSWORD, "is_admin": True})
+    assert created_resp.status_code == 201
+    created = created_resp.json()
+    assert created["is_admin"] is True and created["is_active"] is True
+    assert second_admin.post("/api/auth/login", json={"username": "owner_admin", "password": USER_PASSWORD}).status_code == 200
+    deactivated = second_admin.put(f"/api/users/{primary_id}", json={"is_active": False})
+    assert deactivated.status_code == 200
+    assert deactivated.json()["is_active"] is False
+    # Deactivated bootstrap admin can no longer sign in.
+    assert admin.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 401
+    # Still cannot delete primary admin or deactivate the last remaining active admin.
+    assert second_admin.delete(f"/api/users/{primary_id}").status_code == 409
+    assert second_admin.put(f"/api/users/{created['id']}", json={"is_active": False}).status_code == 409
+
+
 def test_security_events_are_admin_only_and_metadata_only(clients):
     admin, member_client, _ = clients
     make_user(admin, name="auditmember", permissions=["use_trees"])

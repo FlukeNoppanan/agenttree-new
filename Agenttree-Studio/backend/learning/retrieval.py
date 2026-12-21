@@ -183,11 +183,19 @@ def assess_cases(db, user, requirement, vector, policy, *, category_override=Non
         seen_case_sigs.add(sig)
         dedup_eligible.append((match, case, gaps))
     eligible = dedup_eligible
-    sufficient = [row for row in eligible if row[0].score >= policy.reuse_threshold
+    reusable_eligible = [
+        row for row in eligible
+        if not (
+            (row[1].provenance or {}).get("experience_lifecycle") == "candidate"
+            and row[0].evidence == "generated"
+        )
+    ]
+    sufficient = [row for row in reusable_eligible if row[0].score >= policy.reuse_threshold
                   and row[0].evidence == "validated" and not row[2]]
     # Matching multiple bilingual facets supports provisional reuse even
     # when the briefs share few literal words. Sufficient still needs evidence.
-    usable = sufficient or [row for row in eligible if row[0].score >= PARTIAL_THRESHOLD or (
+    # Unapproved/unexecuted candidate drafts stay out of reusable patterns (RC-P5-4).
+    usable = sufficient or [row for row in reusable_eligible if row[0].score >= PARTIAL_THRESHOLD or (
         row[0].score >= PARTIAL_FACET_THRESHOLD and "multiple_objective_facets" in row[0].reasons
     )]
     result.selected = [(match, case) for match, case, _ in usable[:_SELECTION_LIMIT]]
@@ -195,7 +203,12 @@ def assess_cases(db, user, requirement, vector, policy, *, category_override=Non
     result.decision = "sufficient" if sufficient else "partial" if usable else "insufficient"
     result.gaps = usable[0][2] if usable else sorted(requested)
     if not sufficient and not result.gaps:
-        result.gaps = ["unvalidated_experience" if usable else "no_domain_evidence"]
+        if usable:
+            result.gaps = ["unvalidated_experience"]
+        elif eligible:
+            result.gaps = ["unapproved_candidate"]
+        else:
+            result.gaps = ["no_domain_evidence"]
     return result
 
 

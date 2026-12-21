@@ -572,8 +572,19 @@ class ExecutionRuntime:
                 durable_events = []
                 if delivery := _delivery_event(result):
                     durable_events.append(delivery)
-                durable_events.append(_lifecycle(execution_id,
-                    "completed" if result.success else "failed"))
+                if result.success:
+                    durable_events.append(_lifecycle(execution_id, "completed"))
+                else:
+                    fail_meta = {}
+                    stop_reason = (result.metadata.get("candidate_selection") or {}).get("stop_reason")
+                    if stop_reason:
+                        fail_meta["stop_reason"] = stop_reason
+                    if tb_diag := result.metadata.get("token_budget_diagnostic"):
+                        fail_meta.update(tb_diag)
+                        fail_meta["stop_reason"] = "token_budget"
+                    durable_events.append(ExecutionEvent(
+                        task_id=execution_id, event_type="execution.failed", metadata=fail_meta,
+                    ))
                 self.store.transition(execution_id, record.version, terminal,
                                       result_json=dumps(result, max_bytes=self.max_record_bytes),
                                       failure_type=None if result.success else (result.error or {}).get("type", "NoUsableResult"),
@@ -752,8 +763,19 @@ class ExecutionRuntime:
                 durable_events = []
                 if delivery := _delivery_event(result):
                     durable_events.append(delivery)
-                durable_events.append(_lifecycle(execution_id,
-                    "completed" if result.success else "failed"))
+                if result.success:
+                    durable_events.append(_lifecycle(execution_id, "completed"))
+                else:
+                    fail_meta = {}
+                    stop_reason = (result.metadata.get("candidate_selection") or {}).get("stop_reason")
+                    if stop_reason:
+                        fail_meta["stop_reason"] = stop_reason
+                    if tb_diag := result.metadata.get("token_budget_diagnostic"):
+                        fail_meta.update(tb_diag)
+                        fail_meta["stop_reason"] = "token_budget"
+                    durable_events.append(ExecutionEvent(
+                        task_id=execution_id, event_type="execution.failed", metadata=fail_meta,
+                    ))
                 encoded = dumps(result, max_bytes=self.max_record_bytes)
                 control.check()
                 token = _active_execution_control.set(control)

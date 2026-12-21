@@ -23,6 +23,7 @@ RUN (cd .release/core && sha256sum -c SHA256SUMS) && pip install -r requirements
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY backend ./backend
+COPY scripts ./scripts
 COPY backend/docker-entrypoint.sh /usr/local/bin/studio-entrypoint
 RUN chmod 755 /usr/local/bin/studio-entrypoint \
     && mkdir -p /workspace /var/lib/agenttree-studio

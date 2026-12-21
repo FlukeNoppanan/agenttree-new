@@ -10,7 +10,7 @@ certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
-cryptography==46.0.7
+cryptography==51.0.1
 distro==1.9.0
 fastapi==0.165.0
 google-auth==2.63.1
@@ -43,7 +43,7 @@ pydantic_core==2.50.5
 pydantic-settings==2.16.3
 Pygments==2.21.0
 PyJWT==2.15.1
-pypdf==6.19.0
+pypdf==7.4.2
 pytest==9.2.0
 python-dotenv==1.2.4
 python-multipart==0.0.34

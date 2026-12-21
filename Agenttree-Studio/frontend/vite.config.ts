@@ -24,6 +24,8 @@ export default defineConfig({
         // Keep the browser-facing Host so backend same-origin CSRF checks work
         // for localhost and LAN-IP access without accepting arbitrary origins.
         changeOrigin: false,
+        timeout: 900_000,
+        proxyTimeout: 900_000,
       },
     },
   },

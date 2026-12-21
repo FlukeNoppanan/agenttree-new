@@ -183,7 +183,7 @@ class AuthMiddleware:
                     kind_limit = ("v2_cancel", 60)
                 elif request.method == "GET" and path.endswith("/stream"):
                     kind_limit = ("v2_stream_open", 30)
-                elif request.method == "GET" and "/api/v2/runs/" in path:
+                elif request.method == "GET" and (path == "/api/v2/runs" or "/api/v2/runs/" in path):
                     kind_limit = ("v2_read", 300)
                 elif path.endswith("/invoke") and request.method == "POST":
                     kind_limit = ("invoke", 30)

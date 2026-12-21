@@ -26,7 +26,7 @@ class TrafficLedger:
         while self.days and (next(iter(self.days)) + 1) * 60 + 86400 <= now:
             self.days.popitem(last=False)
 
-    def delay(self, now, policy, total, uncached):
+    def delay(self, now, policy, total, uncached, *, reserved_ratio: float = 0.0):
         self.expire(now)
         delay = max(0.0, self.last + policy.interval_seconds - now) if self.last is not None else 0.0
         if policy.rpm and policy.burst:
@@ -37,16 +37,23 @@ class TrafficLedger:
         hour = [((bucket + 1) * 60 + 3600, amounts) for bucket, amounts in self.days.items()
                 if (bucket + 1) * 60 + 3600 > now] if policy.rph or policy.tph else []
         day = [((bucket + 1) * 60 + 86400, amounts) for bucket, amounts in self.days.items()]
-        for entries, limits in ((minute, (policy.rpm, policy.tpm, policy.uncached_tpm)),
-                                (hour, (policy.rph, policy.tph, 0)),
-                                (day, (policy.rpd, policy.tpd, policy.uncached_tpd))):
+        for window_idx, (entries, limits) in enumerate((
+            (minute, (policy.rpm, policy.tpm, policy.uncached_tpm)),
+            (hour, (policy.rph, policy.tph, 0)),
+            (day, (policy.rpd, policy.tpd, policy.uncached_tpd)),
+        )):
             for index, limit in enumerate(limits):
                 if not limit:
                     continue
                 needed = (1, total, uncached)[index]
                 if needed > limit:
                     return delay, ("requests", "total_tokens", "uncached_tokens")[index], limit, needed
-                excess = sum(amounts[index] for _, amounts in entries) + needed - limit
+                effective_limit = limit
+                if reserved_ratio > 0 and window_idx == 0 and index in (1, 2):
+                    soft = max(1, int(limit * (1.0 - reserved_ratio)))
+                    if needed <= soft:
+                        effective_limit = soft
+                excess = sum(amounts[index] for _, amounts in entries) + needed - effective_limit
                 if excess > 0:
                     for reset, amounts in entries:
                         excess -= amounts[index]

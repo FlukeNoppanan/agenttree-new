@@ -148,6 +148,13 @@ def _design_request(db, room, user, scope, frozen, files):
         if not 3 <= exact_size <= scope.max_agents:
             problem("LIFECYCLE_TEAM_LIMIT", "The requested team size exceeds the authorized team size or hierarchy limits.")
         brief["original_team_size_requirement"] = f"Create exactly {exact_size} agents."
+        spec = brief.get("specification")
+        if isinstance(spec, dict):
+            constraints = list(spec.get("constraints") or [])
+            exact_note = f"Create exactly {exact_size} agents."
+            if exact_note not in constraints:
+                constraints.append(exact_note)
+            brief["specification"] = {**spec, "constraints": constraints}
     return ArchitectRequest(
         requirements=json.dumps(brief, ensure_ascii=False, sort_keys=True),
         architect_model_id=model.id, max_agents=scope.max_agents, learning=learning,

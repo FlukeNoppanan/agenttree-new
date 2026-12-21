@@ -1596,8 +1596,11 @@ def run_multistage_generation(
             stage2_system = (
                 "You are Stage 2 (Agent Definition) of AgentTree's Multi-Stage Team Architect. "
                 "Return ONLY valid JSON matching Stage2AgentBatchOutput for the exact keys in agents_to_define. "
-                "Each agent needs concise system instructions, concrete review responsibility, ASCII capability IDs "
-                "(e.g. 'network-design'), input_contract, output_contract, and model_requirement. "
+                "Each agent needs concise system instructions, concrete review responsibility, domain-accurate "
+                "English ASCII lowercase kebab-case capability IDs matching ONLY the brief's actual domain "
+                "(strictly verb-noun English ASCII kebab-case such as 'analyze-data' or 'verify-records'; "
+                "NEVER use Thai or any non-ASCII characters in capabilities, and never copy unrelated example "
+                "domains), input_contract, output_contract, and model_requirement. "
                 "Coordination, planning, drafting, coding as text, and review do NOT require Tools. "
                 "Set tool_need to null unless the brief explicitly calls for an external operation. Use an exact brief_excerpt when required. "
                 "Set streaming_excerpt to null unless the brief explicitly requests live streaming. "
@@ -1783,7 +1786,14 @@ def run_multistage_generation(
                         )
                     except (ValidationError, ValueError, DecisionOutputError) as err:
                         batch_retries += 1
-                        batch_feedback = f"Fix Agent Definition error for {current_batch_keys}: {str(err)[:280]}"
+                        err_text = str(err)
+                        ascii_hint = (
+                            " Translate every capability ID into English ASCII lowercase kebab-case "
+                            "(verb-noun such as 'analyze-data' or 'verify-records'); NEVER output Thai or non-ASCII characters in capabilities."
+                            if "ASCII" in err_text or "non-ASCII" in err_text
+                            else ""
+                        )
+                        batch_feedback = f"Fix Agent Definition error for {current_batch_keys}: {err_text[:280]}{ascii_hint}"
                         _update_stage(
                             "agent_definition", "retrying",
                             summary=f"Retrying Agent Definition for {current_batch_keys} ({batch_retries}/{repairs_limit})...",
@@ -1876,12 +1886,14 @@ def run_multistage_generation(
                 else None
             )
 
+        from backend.services.team_pipeline import brief_forbids_external_tools
         agent_definitions = build_agent_definitions(blueprint_obj, agent_contracts, model_registry_entries)
         assignments, missing_caps = assign_capabilities_skills_tools(
             agent_definitions=agent_definitions,
             tool_registry=real_tool_registry,
             skill_registry=real_skill_registry,
             knowledge_package=knowledge_package,
+            no_external_tools=brief_forbids_external_tools(brief),
         )
         state.resource_assignments = {k: v.model_dump(mode="json") for k, v in assignments.items()}
         _update_stage(
@@ -1933,6 +1945,7 @@ def run_multistage_generation(
             assignments=assignments,
             dag=dag,
             tool_registry=real_tool_registry,
+            brief=brief,
         )
         design = assemble_team_design(blueprint_obj, agent_contracts)
         ta._validate_design(design, max_agents, tools_map, brief)
@@ -2207,7 +2220,13 @@ def run_multistage_generation(
             recommendation.evidence.akaa = audit
             save_audit(db, user.id, audit["audit_id"], audit)
         if recommendation and request.learning and request.learning.retain:
-            retained = retain_proposal(db, user, proposal, design, recommendation, vector)
+            from backend.learning.store import policy as learning_policy, validation_has_hard_blockers
+            effective_learning = learning_policy(db)
+            retained = (
+                retain_proposal(db, user, proposal, design, recommendation, vector)
+                if (not validation_has_hard_blockers(tree_validation)) and effective_learning.memory_enabled and effective_learning.knowledge_retention
+                else False
+            )
             if retained:
                 recommendation.evidence.retained = True
             recommendation.evidence.retention_outcome = "saved" if retained else "not_saved"

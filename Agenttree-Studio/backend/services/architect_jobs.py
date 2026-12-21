@@ -37,7 +37,18 @@ def utc(value):
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
-def recover(db):
+def recover(db, *, startup: bool = False):
+    # On single-worker startup, no in-flight local worker survives a crash/SIGKILL, so
+    # immediately interrupt all non-terminal jobs instead of waiting for heartbeat expiry.
+    if startup:
+        db.execute(
+            update(ArchitectJob)
+            .where(ArchitectJob.state.not_in(TERMINAL))
+            .values(state="interrupted", error="Worker stopped. Resume or start a new generation request."),
+            execution_options={"synchronize_session": False},
+        )
+        db.commit()
+        return
     # Recheck the persisted lease in the UPDATE to avoid racing a fresh heartbeat.
     candidates = db.scalars(select(ArchitectJob).where(
         ArchitectJob.state.not_in(TERMINAL),

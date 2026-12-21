@@ -7,6 +7,7 @@ import os
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, select
 
+from backend.core.authz import client_ip
 from backend.db.session import get_db
 from backend.models.auth import SecurityEvent, User, UserSession
 from backend.schemas.auth import (
@@ -37,7 +38,7 @@ def current_user(request: Request, database: Session) -> User:
 
 @router.post("/auth/login", response_model=UserRead)
 def login(payload: LoginRequest, request: Request, response: Response, database: Session = Depends(get_db)) -> UserRead:
-    user, raw = AuthService(database).login(payload.username, payload.password, request.client.host if request.client else "unknown")
+    user, raw = AuthService(database).login(payload.username, payload.password, client_ip(request))
     response.set_cookie(COOKIE_NAME, raw, max_age=SESSION_SECONDS, httponly=True,
                         secure=request.url.scheme == "https" or os.getenv("AGENTTREE_STUDIO_SECURE_COOKIES", "").lower() == "true", samesite="lax", path="/")
     return AuthService.read(user)

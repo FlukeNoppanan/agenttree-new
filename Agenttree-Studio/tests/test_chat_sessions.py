@@ -170,7 +170,7 @@ def test_upgrade_adds_history_without_changing_existing_runs(tmp_path):
     command.upgrade(config,'head')
     with sqlite3.connect(path) as db:
         assert db.execute('SELECT * FROM runs').fetchall()==[('existing-run','completed','preserved result')]
-        assert db.execute('SELECT version_num FROM alembic_version').fetchone()==('0031_conversation_api',)
+        assert db.execute('SELECT version_num FROM alembic_version').fetchone()==('0032_knowledge_scope',)
         assert db.execute('SELECT count(*) FROM chat_sessions').fetchone()==(0,)
         assert db.execute('PRAGMA foreign_key_check').fetchall()==[]
 

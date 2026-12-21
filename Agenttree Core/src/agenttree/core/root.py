@@ -144,7 +144,10 @@ class ProviderRootSynthesizer(BaseRootSynthesizer):
         self._provider = provider
 
     def synthesize(self, task: Task, root: RootAgent, result: FinalResult) -> str:
+        from agenttree.core.model_recovery import execute_with_recovery
         from agenttree.core.provider_routing import resolve_provider
+        from agenttree.providers.exceptions import MalformedProviderResponseError
+        from agenttree.providers.token_budget import TRUNCATED, TokenBudgetError
         provider, model = resolve_provider(root.id, self._provider)
         from agenttree.tools.runtime import generate_with_tools
         evidence = synthesis_context(task, result)
@@ -155,10 +158,13 @@ class ProviderRootSynthesizer(BaseRootSynthesizer):
             if evidence.get("revision_feedback")
             else ""
         )
-        response = generate_with_tools(root.id, provider, ProviderRequest(
+        base_request = ProviderRequest(
             prompt=task.objective,
             system_prompt=(root.description + "\n" if root.description else "") +
                 "Answer the original request using the scoped Manager outputs and reviewed supporting evidence. Reconcile compatible findings and address material review feedback. "
+                "Respond in clear, natural prose matching the user's language (for example, Thai for a Thai request). "
+                "Do NOT output raw JSON or wrap the answer in a JSON object unless the original request explicitly asks for JSON output. "
+                "Preserve every concrete figure, calculated total, printed/reference value, difference, comparison direction, and sub-deliverable requested by the user from the reviewed evidence—never over-compress or omit required values. "
                 "Follow any explicit output format constraints in the original request strictly (for example, numeric-only or exact JSON without extra commentary or markdown). "
                 "Never claim a required verification occurred unless the corresponding evidence is present. "
                 "Explain material gaps in the work. Leave the overall execution status to the application. "
@@ -168,15 +174,49 @@ class ProviderRootSynthesizer(BaseRootSynthesizer):
             context=evidence,
             metadata={"strategy": "root_synthesis", "task_id": task.id},
             model=model,
-        ), "root_synthesis")
-        if not isinstance(response, ProviderResponse) or not isinstance(response.content, str) or not response.content.strip():
-            raise DecisionOutputError("Root synthesis requires a nonempty provider response")
+        )
+        recovery = getattr(provider, "decision_recovery", {}).get(root.id)
+
+        def _invoke(active_provider: BaseProvider, active_request: ProviderRequest) -> ProviderResponse:
+            req = active_request
+            if getattr(active_provider, "token_budget", None):
+                try:
+                    active_provider.plan_generation(req)
+                except TokenBudgetError:
+                    from dataclasses import replace as dc_replace
+                    from agenttree.core.review_context import compact_review_evidence
+                    compact = compact_review_evidence(req.context)
+                    refs = compact.get("agenttree_review_evidence", {}).get("identical_output_at", {})
+                    sys_prompt = req.system_prompt or ""
+                    if refs:
+                        sys_prompt += (
+                            " Resolve agenttree_review_evidence.identical_output_at JSON pointers before synthesis."
+                        )
+                    candidate_req = dc_replace(
+                        req,
+                        context=compact,
+                        system_prompt=sys_prompt,
+                        metadata={**req.metadata, "compact_context": True},
+                    )
+                    try:
+                        active_provider.plan_generation(candidate_req)
+                    except TokenBudgetError:
+                        pass
+                    else:
+                        req = candidate_req
+            resp = generate_with_tools(root.id, active_provider, req, "root_synthesis")
+            if not isinstance(resp, ProviderResponse) or not isinstance(resp.content, str) or not resp.content.strip():
+                raise DecisionOutputError("Root synthesis requires a nonempty provider response")
+            if resp.finish_reason in TRUNCATED:
+                raise MalformedProviderResponseError("The provider truncated the final synthesis")
+            return resp
+
+        response = execute_with_recovery(
+            root.id, provider, base_request, "root_synthesis",
+            recovery=recovery, execute_fn=_invoke,
+        )
         from agenttree.core.usage import record_usage
         record_usage("root_synthesis", response)
-        from agenttree.providers.token_budget import TRUNCATED
-        if response.finish_reason in TRUNCATED:
-            from agenttree.providers.exceptions import MalformedProviderResponseError
-            raise MalformedProviderResponseError("The provider truncated the final synthesis")
         return response.content.strip()
 
 

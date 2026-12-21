@@ -21,18 +21,56 @@ _BRIEF_LIMIT = re.compile(
 _EXACT_TEAM_SIZE = re.compile(
     r"\b(?:exactly\s+|team\s+of\s+)(\d{1,2}|" + "|".join(_NUMBER_WORDS)
     + r")\s+(?:agents?|roles?|(?:team\s+)?members?)\b|"
-    r"(?:จำนวน(?:สมาชิก|\s*Agent)?\s*)(\d{1,2})\s*(?:Agent|คน|ตัว|บทบาท)\s*(?:เท่านั้น|พอดี)",
+    r"(?:(?:จำนวน(?:สมาชิก|\s*Agent)?|รวม(?:ทั้งหมด)?|ทั้งหมด|ต้องมี)\s*)?"
+    r"(\d{1,2})\s*(?:Agents?|คน|ตัว|บทบาท)\s*(?:เท่านั้น|พอดี)|"
+    r"(?:ต้องมี(?:ทั้งหมด)?|รวมทั้งหมด)\s*(\d{1,2})\s*(?:Agents?|คน|ตัว|บทบาท)",
     re.I,
 )
+_BOUND_PREFIX = re.compile(r"(?:ไม่เกิน|ห้าม(?:มี|ใช้)?(?:จำนวน\s*Agents?\s*)?(?:รวม)?เกิน|อย่างน้อย|อย่างต่ำ|มากกว่า|น้อยกว่า|เกิน)\s*$", re.I)
+_BOUND_SUFFIX = re.compile(r"^\s*(?:ขึ้นไป|หรือมากกว่า|หรือน้อยกว่า)", re.I)
+_ROLE_COUNTS = {
+    "root": re.compile(r"\b(\d{1,2})\s*roots?\b|\broot\s*(\d{1,2})\s*(?:ตัว|คน|บทบาท)?\b", re.I),
+    "manager": re.compile(r"\b(\d{1,2})\s*managers?\b|\bmanager\s*(\d{1,2})\s*(?:ตัว|คน|บทบาท)?\b", re.I),
+    "specialist": re.compile(r"\b(\d{1,2})\s*specialists?\b|\bspecialist\s*(\d{1,2})\s*(?:ตัว|คน|บทบาท)?\b", re.I),
+}
+
+
+def _explicit_role_sum(brief: str) -> int | None:
+    """Return total agent count when Root, Manager, and Specialist counts are all explicitly stated."""
+    counts: dict[str, int] = {}
+    for role, pattern in _ROLE_COUNTS.items():
+        role_values: set[int] = set()
+        for match in pattern.finditer(brief):
+            prefix = brief[max(0, match.start() - 24):match.start()]
+            if _BOUND_PREFIX.search(prefix) or re.search(r"(?:ห้ามมี|ไม่มี|no)\s*$", prefix, re.I):
+                return None
+            raw = match.group(1) or match.group(2)
+            if raw:
+                role_values.add(int(raw))
+        if len(role_values) != 1:
+            return None
+        counts[role] = next(iter(role_values))
+    if counts["root"] != 1 or counts["manager"] < 1 or counts["specialist"] < 1:
+        return None
+    return counts["root"] + counts["manager"] + counts["specialist"]
 
 
 def explicit_team_size(brief: str) -> int | None:
-    """Recognize unambiguous total-team counts, independently of role counts."""
-    sizes = {
-        int(value) if value.isdecimal() else _NUMBER_WORDS[value]
-        for english, thai in _EXACT_TEAM_SIZE.findall(brief)
-        for value in [(english or thai).lower()]
-    }
+    """Recognize unambiguous total-team counts, including explicit Thai totals and Root+Manager+Specialist sums."""
+    sizes: set[int] = set()
+    for match in _EXACT_TEAM_SIZE.finditer(brief):
+        prefix = brief[max(0, match.start() - 28):match.start()]
+        suffix = brief[match.end():match.end() + 20]
+        if _BOUND_PREFIX.search(prefix) or _BOUND_SUFFIX.search(suffix):
+            continue
+        raw = next((group for group in match.groups() if group), None)
+        if raw is None:
+            continue
+        value = raw.lower()
+        sizes.add(int(value) if value.isdecimal() else _NUMBER_WORDS[value])
+    role_total = _explicit_role_sum(brief)
+    if role_total is not None:
+        sizes.add(role_total)
     if len(sizes) > 1:
         raise RunRequestError("ARCHITECT_TEAM_LIMIT", "The request specifies conflicting exact team sizes.")
     return next(iter(sizes), None)
@@ -99,6 +137,11 @@ def resolve_design(db, request, architect, available, policy):
         explicit_limits.append(int(number) if number.isdecimal() else _NUMBER_WORDS[number])
     if explicit_limits:
         limit = min(limit, *explicit_limits)
+    exact_size = explicit_team_size(request.requirements)
+    if exact_size is not None:
+        if not 3 <= exact_size <= limit:
+            raise RunRequestError("ARCHITECT_TEAM_LIMIT", f"The requested exact team size {exact_size} is outside the allowed range 3–{limit}.")
+        limit = exact_size
     if limit < 3:
         raise RunRequestError("ARCHITECT_TEAM_LIMIT", "The supported hierarchy uses at least three members. Increase the requested limit.")
     suggested = None

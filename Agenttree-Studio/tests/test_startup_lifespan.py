@@ -52,7 +52,7 @@ def _exercise_lifespan(monkeypatch, *, railway: bool) -> list[str]:
             calls.append("bootstrap")
 
     monkeypatch.setattr("backend.services.qualification_jobs.recover", lambda db: calls.append("qualification"))
-    monkeypatch.setattr("backend.services.architect_jobs.recover", lambda db: calls.append("jobs"))
+    monkeypatch.setattr("backend.services.architect_jobs.recover", lambda db, *, startup=False: calls.append("jobs"))
     monkeypatch.setattr(main, "SessionLocal", fake_session)
     monkeypatch.setattr(main, "AuthService", FakeAuthService)
     monkeypatch.setattr(async_runs, "configure_run_workers", lambda db: calls.append("limits"))

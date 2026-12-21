@@ -11,6 +11,32 @@ from backend.providers.base import DiscoveredModel, ProviderAdapter, ProviderDis
 from backend.providers.http import HttpDiscoveryAdapter, url_targets_loopback
 
 
+_NON_GENERATION_PATTERNS = (
+    "embed",
+    "embedding",
+    "rerank",
+    "bge-",
+    "e5-",
+    "nomic-embed",
+    "mxbai-embed",
+    "all-minilm",
+    "snowflake-arctic-embed",
+)
+
+
+def is_ollama_generation_candidate(model_id: str, details: dict[str, Any] | None = None) -> bool:
+    """Return False for embedding/rerank models that cannot serve text generation."""
+    haystacks = [model_id.lower()]
+    if isinstance(details, dict):
+        family = details.get("family")
+        if isinstance(family, str):
+            haystacks.append(family.lower())
+        families = details.get("families")
+        if isinstance(families, list):
+            haystacks.extend(str(item).lower() for item in families if isinstance(item, str))
+    return not any(token in text for text in haystacks for token in _NON_GENERATION_PATTERNS)
+
+
 class OllamaAdapter(HttpDiscoveryAdapter, ProviderAdapter):
     provider_label = "Ollama"
 
@@ -39,6 +65,7 @@ class OllamaAdapter(HttpDiscoveryAdapter, ProviderAdapter):
                 model_id=item["name"],
                 display_name=item["name"],
                 metadata=metadata,
+                generation_candidate=is_ollama_generation_candidate(item["name"], item.get("details")),
             ))
         return tuple(models)
 

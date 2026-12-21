@@ -138,7 +138,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
                 configure_run_workers(database)
                 reconcile_interrupted_runs(database, factory=SessionLocal)
                 from backend.services.architect_jobs import recover
-                recover(database)
+                recover(database, startup=True)
                 from backend.services.qualification_jobs import recover as recover_qualification
                 recover_qualification(database)
     from backend.services.team_lifecycle import start_worker

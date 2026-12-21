@@ -112,19 +112,69 @@ def import_memory(payload: ImportSelection, request: Request, db: Session = Depe
     return {"imported": import_experiences(db, current_user(request, db), [str(item) for item in payload.tree_ids])}
 
 
+_EXPECTED_NATIVE_DIMS = 1024
+_KNOWN_NON_1024_MODELS = ("nomic-embed-text", "all-minilm", "mxbai-embed-large", "bge-small", "text-embedding-3-large")
+
+
+def _dimension_warning(db: Session, configured_model: str | None) -> str | None:
+    if configured_model:
+        lowered = configured_model.lower()
+        for pattern in _KNOWN_NON_1024_MODELS:
+            if pattern in lowered:
+                return (
+                    f"Configured embedding model '{configured_model}' typically does not emit "
+                    f"{_EXPECTED_NATIVE_DIMS} dimensions required by native pgvector vector({_EXPECTED_NATIVE_DIMS})."
+                )
+        bad_dims = list(db.scalars(
+            select(ExperienceEmbedding.dimensions)
+            .where(ExperienceEmbedding.model == configured_model, ExperienceEmbedding.dimensions != _EXPECTED_NATIVE_DIMS)
+            .distinct()
+            .limit(5)
+        ))
+        if bad_dims:
+            return (
+                f"Embedding model '{configured_model}' produced dimension(s) {bad_dims}, "
+                f"which do not match pgvector vector({_EXPECTED_NATIVE_DIMS})."
+            )
+    else:
+        bad_dims = list(db.scalars(
+            select(ExperienceEmbedding.dimensions)
+            .where(ExperienceEmbedding.dimensions != _EXPECTED_NATIVE_DIMS)
+            .distinct()
+            .limit(5)
+        ))
+        if bad_dims:
+            return (
+                f"Stored embeddings contain dimension(s) {bad_dims}, "
+                f"which do not match pgvector vector({_EXPECTED_NATIVE_DIMS})."
+            )
+    return None
+
+
 @memory.get("/readiness")
 def readiness(db: Session = Depends(get_db)):
     effective = policy(db)
     native = native_available(db)
     db.rollback()
-    search = configured_search()
     embeddings = OllamaEmbeddings()
-    identity = embeddings.identity(2)
-    return {"memory_enabled": effective.memory_enabled, "research_enabled": effective.research_enabled,
-            "search": ("unconfigured" if search is None else "ready" if search.ready() else "unavailable"),
-            "embedding_model": embeddings.model if embeddings.origin and embeddings.model else None,
-            "embedding_available": identity is not None,
-            "native_vector": native}
+    configured_model = embeddings.model if embeddings.origin and embeddings.model else None
+    identity = embeddings.identity(2) if effective.memory_enabled else None
+    if not effective.research_enabled:
+        search_status = "disabled"
+    else:
+        search = configured_search()
+        search_status = "unconfigured" if search is None else ("ready" if search.ready() else "unavailable")
+    dim_warning = _dimension_warning(db, configured_model) if effective.memory_enabled else None
+    return {
+        "memory_enabled": effective.memory_enabled,
+        "research_enabled": effective.research_enabled,
+        "search": search_status,
+        "embedding_model": configured_model,
+        "embedding_available": identity is not None,
+        "native_vector": native,
+        "expected_native_dimensions": _EXPECTED_NATIVE_DIMS,
+        "dimension_warning": dim_warning,
+    }
 
 
 @memory.get("/{identity}")
@@ -234,13 +284,28 @@ def indexing_progress(request: Request, db: Session = Depends(get_db)):
     from backend.learning.native_retrieval import telemetry
     if not current_user(request, db).is_admin:
         raise HTTPException(403, "Administrator access required")
-    result = {"profile":policy(db).retrieval_profile, "traffic":telemetry(), "projections":{}, "queue":{}}
+    effective = policy(db)
+    embeddings = OllamaEmbeddings()
+    configured_model = effective.native_model or (embeddings.model if embeddings.origin and embeddings.model else None)
+    result = {
+        "profile": effective.retrieval_profile,
+        "traffic": telemetry(),
+        "projections": {},
+        "queue": {},
+        "expected_native_dimensions": _EXPECTED_NATIVE_DIMS,
+        "dimension_warning": _dimension_warning(db, configured_model),
+    }
     if db.get_bind().dialect.name != "postgresql":
         return result
     if db.scalar(text("SELECT to_regclass('learning_index_jobs') IS NULL")):
         return result
     for name in ("learning_embeddings","learning_knowledge"):
         result["projections"][name] = dict(db.execute(text(f"SELECT native_state,count(*) FROM {name} GROUP BY 1")).all())
+    if result["projections"].get("learning_embeddings", {}).get("invalid") and not result["dimension_warning"]:
+        result["dimension_warning"] = (
+            f"Some rows in learning_embeddings have native_state='invalid' "
+            f"(likely dimension mismatch with pgvector vector({_EXPECTED_NATIVE_DIMS}))."
+        )
     result["queue"] = dict(db.execute(text("SELECT state,count(*) FROM learning_index_jobs GROUP BY 1")).all())
     return result
 
@@ -248,6 +313,8 @@ def indexing_progress(request: Request, db: Session = Depends(get_db)):
 @settings.put("")
 def save_policy(payload: PolicyChangeRequest, request: Request, db: Session = Depends(get_db)):
     actor = current_user(request, db)
+    if not actor.is_admin:
+        raise HTTPException(403, "Administrator access required")
     row = db.get(RuntimePolicy, POLICY_SCOPE)
     if (row.revision if row else 0) != payload.revision:
         raise HTTPException(409, "Learning settings changed. Reload before saving.")

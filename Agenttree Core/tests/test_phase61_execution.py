@@ -25,13 +25,13 @@ def test_result_integrity_accepts_analysis_but_rejects_the_prompt_and_envelope()
 
 
 def test_context_budget_respects_runtime_allocation_and_configured_safety_cap():
-    request = ProviderRequest(prompt="ก" * 7800, max_tokens=4096)
+    request = ProviderRequest(prompt="ก" * 11000, max_tokens=4096)
     with pytest.raises(TokenBudgetError) as rejected:
         plan(request, TokenBudget(local_context=16384), operation="root_planning")
     diagnostic = rejected.value.diagnostic
-    assert diagnostic["estimated_input_tokens"] == 23464
+    assert diagnostic["estimated_input_tokens"] == 17114
     assert diagnostic["effective_context_limit"] == 16384
-    assert diagnostic["estimate_method"] == "utf8_bytes_with_framing"
+    assert diagnostic["estimate_method"] == "char_weighted_with_framing"
     corrected, facts = plan(request, TokenBudget(local_context=32768, configured_context=32768,
                            advertised_context=40960), operation="root_planning")
     assert corrected.max_tokens == 4096

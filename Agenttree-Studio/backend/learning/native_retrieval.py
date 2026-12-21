@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from threading import BoundedSemaphore, Lock
 from dataclasses import dataclass, field
 from heapq import nsmallest
+import logging
 from math import ceil, isfinite
 import re
 from time import monotonic
@@ -20,6 +21,8 @@ from backend.learning.store import visible_cases
 from backend.models.auth import User
 from backend.models.experience import ExperienceCase, ExperienceEmbedding
 from backend.models.knowledge import KnowledgeItem
+
+logger = logging.getLogger(__name__)
 
 
 def reciprocal_ranks(lists, limit, smoothing=60, *, weights=None):
@@ -48,6 +51,7 @@ def available(db):
 def experience_scores(db, ids, vector):
     if not ids or vector is None or len(vector.values) != 1024:
         return {}
+    started = monotonic()
     distance = literal_column("native_embedding").op("<=>")(
         text("CAST(:embedding AS public.vector)")
     )
@@ -57,10 +61,25 @@ def experience_scores(db, ids, vector):
         ExperienceEmbedding.model == vector.model,
         ExperienceEmbedding.digest == vector.digest,
     )
-    return {
-        key: max(0.0, 1 - value)
-        for key, value in db.execute(query, {"embedding": str(vector.values)})
-    }
+    try:
+        scores = {
+            key: max(0.0, 1 - value)
+            for key, value in db.execute(query, {"embedding": str(vector.values)})
+        }
+        _record(Candidates(list(scores), {"kind": "experience_scores", "degraded": []}), started)
+        return scores
+    except DBAPIError as exc:
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        logger.warning(
+            "Native retrieval experience_scores failed with DBAPIError (sqlstate=%s): %s",
+            sqlstate,
+            exc,
+        )
+        _record(
+            Candidates([], {"kind": "experience_scores", "degraded": ["experience_scores_db_error"]}),
+            started,
+        )
+        return {}
 
 
 def eligible_knowledge(owner_id, excluded):
@@ -564,9 +583,29 @@ def _budget(db, deadline):
 
 
 def _recover_timeout(exc, info, stage):
-    if isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) != "57014":
-        raise exc
+    if isinstance(exc, DBAPIError):
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        if sqlstate == "57014":
+            info["degraded"].append(stage + "_timeout")
+        else:
+            logger.warning(
+                "Native retrieval %s degraded on DBAPIError (sqlstate=%s): %s",
+                stage,
+                sqlstate,
+                exc,
+            )
+            info["degraded"].append(stage + "_db_error")
+        return
     info["degraded"].append(stage + "_timeout")
+
+
+def _estimate_evidence_cost(text_value: str) -> int:
+    """Char-weighted cost estimator preventing 3x UTF-8 byte over-counting for Thai/non-ASCII text."""
+    if not text_value:
+        return 1
+    ascii_chars = sum(1 for ch in text_value if ord(ch) < 128)
+    non_ascii_chars = len(text_value) - ascii_chars
+    return max(1, ceil(ascii_chars + non_ascii_chars * 1.2))
 
 
 def allocate_evidence(
@@ -588,7 +627,7 @@ def allocate_evidence(
     pool = []
     for rank, row in enumerate(rows):
         words = tokens(row.text)
-        costs = max(1, len(row.text.encode("utf-8")))  # conservative byte upper bound
+        costs = _estimate_evidence_cost(row.text)
         supports = [
             len(words & target) / max(1, len(target))
             if related(r, row) and not applicable(r, row)

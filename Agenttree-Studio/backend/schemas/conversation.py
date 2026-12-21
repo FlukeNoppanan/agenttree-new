@@ -119,7 +119,7 @@ class LifecycleAuthorization(Contract):
     allow_external_files: bool = False
     execution_mode: Literal["fast", "deep"] = "fast"
     max_agents: int = Field(default=4, ge=3, le=8)
-    max_run_seconds: int = Field(default=300, ge=30, le=3600)
+    max_run_seconds: int = Field(default=900, ge=30, le=3600)
     approved_tool_ids: list[UUID] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")

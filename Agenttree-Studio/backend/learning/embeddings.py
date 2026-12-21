@@ -69,7 +69,7 @@ class OllamaEmbeddings:
             with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as client:
                 digest = self._digest(client, origin)
                 with client.stream("POST", f"{origin}/api/embed", json={
-                    "model": self.model, "input": text[:3500], "truncate": False,
+                    "model": self.model, "input": text[:3500], "truncate": True,
                 }) as response:
                     value = bounded_json(response, 192 * 1024)
                 returned = value.get("model")

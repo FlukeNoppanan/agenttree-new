@@ -90,6 +90,7 @@ def local_defaults(provider, model):
             "output_tokens": spec.architect_initial if spec else 4096,
             "unknown_context_tokens": 32768 if provider != "ollama" else 16384,
             "queue_capacity":64 if provider != "ollama" else 16,
+            **({"queue_seconds": 300} if provider == "ollama" else {}),
             **({"burst_capacity":2 if concurrency > 1 else 1} if rpm else {})}
     if spec and provider == "groq" and spec.published_tiers:
         defaults.update(provider_tpm=6800, provider_rpd=850, provider_tpd=170000)

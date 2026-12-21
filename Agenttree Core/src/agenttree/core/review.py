@@ -61,7 +61,15 @@ class ProviderManagerReviewer(_ProviderDecision, BaseManagerReviewer):
 
         return self._generate(
             "manager_review", REVIEW_PROMPT,
-            "Review the specialist results for this subtask as its manager. Do not create or modify artifacts during review. Return revise if the deliverables need changes.",
+            "Review the specialist results for this subtask as its manager. "
+            "Evaluate ONLY against this subtask's own objective and scope—do not reject an upstream "
+            "pipeline step for omitting later steps or a complete final report. "
+            "Before returning pass, verify: (1) arithmetic and numeric calculations, "
+            "(2) comparison sign/direction (e.g. over/higher vs under/lower), and "
+            "(3) explicit user constraints (such as tax exclusion or required inputs). "
+            "Return pass once those substantive requirements are satisfied; do not request revisions "
+            "for stylistic wording or formatting preferences. Return revise only for concrete defects "
+            "or missing subtask deliverables. Do not create or modify artifacts during review.",
             {"task": context, "subtask": asdict(subtask), "manager": {
                 "id": manager.id,
                 "name": manager.name, "description": manager.description,

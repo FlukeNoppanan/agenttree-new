@@ -26,8 +26,8 @@ from backend.models.auth import User
 from backend.models.run import Run, RunArtifact, RunIdempotency, TraceEvent
 from backend.schemas.public_api import PublicError
 from backend.schemas.public_api_v2 import (
-    ArtifactList, ArtifactSummary, CancelResponse, EventPage, PublicEvent,
-    RunAccepted, RunLinks, RunResult, RunState, RunSubmitRequest,
+    ArtifactList, ArtifactSummary, CancelResponse, EventPage, PublicEvent, PublicRunStatus,
+    RunAccepted, RunLinks, RunList, RunResult, RunState, RunSubmitRequest,
 )
 from backend.schemas.run import InvocationRequest
 from backend.services.async_runs import RuntimeCapacityError, get_async_run_coordinator
@@ -191,6 +191,46 @@ def submit_run(payload: RunSubmitRequest, request: Request,
     return RunAccepted(execution_mode=payload.execution_mode, run_id=run.id, tree_id=run.tree_id,
                        tree_version_id=run.tree_version_id, status="queued",
                        created_at=run.created_at, links=links(run.id))
+
+
+@router.get("/runs", response_model=RunList,
+            dependencies=[Depends(bearer_docs)],
+            responses={401: {"model": PublicError}, 422: {"model": PublicError}})
+def list_runs(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    tree_id: str | None = Query(default=None, max_length=36),
+    status: PublicRunStatus | None = Query(default=None),
+    database: Session = Depends(get_db),
+) -> RunList:
+    user = public_user(request, database)
+    allowed_ids = [tree.id for tree in AuthService(database).my_trees(user)]
+    if not allowed_ids or (tree_id is not None and tree_id not in allowed_ids):
+        return RunList(runs=[], total=0, limit=limit, offset=offset, has_more=False)
+    filters = [
+        Run.submitted_by_user_id == user.id,
+        Run.tree_id.in_(allowed_ids),
+    ]
+    if tree_id is not None:
+        filters.append(Run.tree_id == tree_id)
+    if status is not None:
+        db_status = "pending" if status == "queued" else status
+        filters.append(Run.status == db_status)
+    total = database.scalar(select(func.count()).select_from(Run).where(*filters)) or 0
+    rows = list(database.scalars(
+        select(Run).where(*filters)
+        .order_by(Run.created_at.desc(), Run.id.desc())
+        .offset(offset).limit(limit)
+    ))
+    visible = [run for run in rows if AuthService.can_view_conversation_run(user.id, run)]
+    return RunList(
+        runs=[run_read(database, run) for run in visible],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(visible)) < total,
+    )
 
 
 @router.get("/runs/{run_id}", response_model=RunState,

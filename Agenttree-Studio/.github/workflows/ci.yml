@@ -33,7 +33,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-base.txt -c requirements-release-constraints.txt
-          python -m pip install .release/core/agenttree-0.2.3rc3-py3-none-any.whl
+          python -m pip install "agenttree[providers,mcp] @ file://$PWD/.release/core/agenttree-0.2.3rc3-py3-none-any.whl" -c requirements-release-constraints.txt
           python -m pip install "pytest>=8,<10"
 
       - name: Run backend pytest suite

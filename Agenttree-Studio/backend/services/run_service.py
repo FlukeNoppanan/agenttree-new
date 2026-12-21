@@ -256,9 +256,20 @@ class RunService:
                 return self._read(run, detail=True)
             state = bundle.runtime.last_state
             serialized_state = state.to_dict() if state is not None else None
+            stop_reason = (result.metadata.get("candidate_selection") or {}).get("stop_reason")
             if result.metadata.get("termination_reason") == "deadline":
                 serialized_state = {**(serialized_state or {}), "termination_reason": "deadline",
                                     "candidate_selection": result.metadata.get("candidate_selection")}
+            if (result.status.value == "failed" or not result.success) and stop_reason:
+                serialized_state = {
+                    **(serialized_state or {}),
+                    "failure_reason": stop_reason,
+                    **({"subtask_revision_exhausted": True,
+                        "exhausted_subtask_ids": list(result.metadata.get("exhausted_subtask_ids") or ())}
+                       if result.metadata.get("subtask_revision_exhausted") else {}),
+                    **({"failed_subtask_ids": list(result.metadata.get("failed_subtask_ids") or ())}
+                       if result.metadata.get("failed_subtask_ids") else {}),
+                }
             run.output_json = sanitize_for_persistence(
                 self._format_output(version, result),
                 bundle.sensitive_values,
@@ -280,15 +291,42 @@ class RunService:
                 run.status = "failed"
                 run.error_code = "EXECUTION_ERROR"
                 run.error_message = "AgentTree execution failed"
-                if result.error and result.error.get("type") == "NoWork":
+                error_type = result.error.get("type") if isinstance(result.error, dict) else None
+                tb_diag = (
+                    result.metadata.get("token_budget_diagnostic")
+                    or (result.error.get("diagnostic") if isinstance(result.error, dict) and error_type == "TokenBudgetError" else None)
+                )
+                is_partial = result.status.value == "partial" and bool(result.partial_output)
+                if error_type == "NoWork":
                     run.error_code = "NO_MATCHING_AGENT"
                     run.error_message = "Tree has no matching Agent for this request"
-                elif result.error and result.error.get("type") == "NoUsableResult":
+                elif error_type == "TokenBudgetError" or stop_reason == "token_budget":
+                    run.error_code = (
+                        "PROVIDER_TOKEN_QUOTA"
+                        if isinstance(tb_diag, dict) and tb_diag.get("limiting_factor") == "quota"
+                        else "CONTEXT_BUDGET_EXCEEDED"
+                    )
+                    run.error_message = "Required input and completion exceed the applicable token budget"
+                elif stop_reason in {"revision_limit_reached", "revision_budget"}:
+                    run.error_code = "FINAL_REVIEW_LIMIT"
+                    if is_partial:
+                        run.error_message = "Final requirements remain unresolved after reaching revision limit. Reviewed partial work is available."
+                    elif stop_reason == "revision_limit_reached":
+                        run.error_message = "Execution stopped because a subtask reached the manager revision limit without acceptance"
+                    else:
+                        run.error_message = "Execution stopped because the final review revision limit was reached"
+                elif stop_reason == "execution_budget_exhausted":
+                    run.error_code = "RUN_TIMEOUT"
+                    run.error_message = "Execution time budget was exhausted before remaining work could complete"
+                elif stop_reason == "required_manager_work_missing":
+                    run.error_code = "ROOT_REVIEW_FAILED"
+                    run.error_message = "Required manager work is missing or incomplete; inspect Execution Trace"
+                elif error_type == "NoUsableResult":
                     run.error_message = "No coherent result was available for delivery"
-                elif result.status.value == "partial" and result.partial_output:
+                elif is_partial:
                     run.error_message = "Final requirements remain unresolved. Reviewed partial work is available."
-                    if self._execution is not None:
-                        self._append_public_event(run, "output.partial.available", {"run_id": run.id, "final_status": run.final_status})
+                if is_partial and self._execution is not None:
+                    self._append_public_event(run, "output.partial.available", {"run_id": run.id, "final_status": run.final_status})
             else:
                 run.status = "completed"
                 self._append_public_event(run, "output.final.available", {
@@ -337,6 +375,10 @@ class RunService:
                     if diagnostic.get("stop_reason") == "token_budget":
                         run.error_code = "CONTEXT_BUDGET_EXCEEDED" if diagnostic.get("limiting_factor") != "quota" else "PROVIDER_TOKEN_QUOTA"
                         run.error_message = "Required input and completion exceed the applicable token budget"
+                    elif run.error_code == "EXECUTION_ERROR" and diagnostic.get("stop_reason") in {"revision_limit_reached", "revision_budget"}:
+                        run.error_code = "FINAL_REVIEW_LIMIT"
+                    elif run.error_code == "EXECUTION_ERROR" and diagnostic.get("stop_reason") == "execution_budget_exhausted":
+                        run.error_code = "RUN_TIMEOUT"
                 self._ensure_terminal_event(run)
                 finished = datetime.now(timezone.utc)
                 run.finished_at = finished
@@ -362,7 +404,7 @@ class RunService:
             except ValueError:
                 pass
         # Prior releases saved only the V2 timeout. Chat used a fixed limit.
-        timeout = (300 if run.invocation_source == "user_chat" else
+        timeout = (900 if run.invocation_source == "user_chat" else
                    metadata.get("_runtime_timeout_seconds") if run.invocation_source == "public_api_v2" else None)
         if (isinstance(timeout, (int, float)) and not isinstance(timeout, bool)
                 and 0 < timeout <= 86_400):

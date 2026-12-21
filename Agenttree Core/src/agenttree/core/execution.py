@@ -129,11 +129,21 @@ class ProviderSpecialistExecutor(BaseSpecialistExecutor):
         if specialist.id in self._model_bindings:
             request = replace(request, model=self._model_bindings[specialist.id])
         try:
+            from agenttree.core.model_recovery import execute_with_recovery
             from agenttree.tools.runtime import generate_with_tools
-            response = generate_with_tools(specialist.id, provider, request, "specialist")
-            if isinstance(response, ProviderResponse) and response.finish_reason in TRUNCATED:
-                from agenttree.providers.exceptions import MalformedProviderResponseError
-                raise MalformedProviderResponseError("Specialist output was truncated by the provider")
+            recovery = getattr(provider, "decision_recovery", {}).get(specialist.id)
+
+            def _invoke(active_provider: BaseProvider, active_request: ProviderRequest) -> ProviderResponse:
+                resp = generate_with_tools(specialist.id, active_provider, active_request, "specialist")
+                if isinstance(resp, ProviderResponse) and resp.finish_reason in TRUNCATED:
+                    from agenttree.providers.exceptions import MalformedProviderResponseError
+                    raise MalformedProviderResponseError("Specialist output was truncated by the provider")
+                return resp
+
+            response = execute_with_recovery(
+                specialist.id, provider, request, "specialist",
+                recovery=recovery, execute_fn=_invoke,
+            )
         except ExecutionCancelled:
             raise
         except Exception as error:

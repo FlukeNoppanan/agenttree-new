@@ -86,8 +86,9 @@ export function UsersPage() {
     setBusy(true)
     try {
       const profilePayload = !admin && profile !== "custom" ? { access_profile: profile } : {}
+      const canTogglePrimaryActive = !!selected?.is_primary_admin && users.some(u => u.id !== selected.id && u.is_admin && u.is_active)
       const result = selected
-        ? await api.updateUser(selected.id, { is_admin: selected.is_primary_admin ? true : admin, is_active: selected.is_primary_admin ? true : active, permissions: grants, allowed_tree_ids: treeIds, tree_access_mode: treeAccessMode, ...profilePayload })
+        ? await api.updateUser(selected.id, { is_admin: selected.is_primary_admin ? true : admin, is_active: selected.is_primary_admin && !canTogglePrimaryActive ? true : active, permissions: grants, allowed_tree_ids: treeIds, tree_access_mode: treeAccessMode, ...profilePayload })
         : await api.createUser({ username, password, is_admin: admin, permissions: grants, allowed_tree_ids: treeIds, tree_access_mode: treeAccessMode, ...profilePayload })
       if (selected && password) await api.resetUserPassword(selected.id, password)
       setUsers(current => [...current.filter(user => user.id !== result.id), result].sort((a, b) => a.username.localeCompare(b.username)))
@@ -177,7 +178,7 @@ export function UsersPage() {
               <label className="users-form-label">{selected ? t("auth.resetPassword") : t("auth.password")}<Input type="password" minLength={12} required={!selected} value={password} onChange={event => setPassword(event.target.value)} /></label>
               <label className="users-form-label">{t("auth.confirmPassword")}<Input type="password" minLength={12} required={!selected || !!password} value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>
             </div>
-          <div className="flex gap-6"><label className="flex items-center gap-2"><input type="checkbox" disabled={selected?.is_primary_admin} checked={admin} onChange={event => setAdmin(event.target.checked)} />{t("accountUx.administrator")}</label>{selected && !selected.is_primary_admin && <label className="flex items-center gap-2"><input type="checkbox" checked={active} onChange={event => setActive(event.target.checked)} />{t("auth.active")}</label>}</div>
+          <div className="flex gap-6"><label className="flex items-center gap-2"><input type="checkbox" disabled={selected?.is_primary_admin} checked={admin} onChange={event => setAdmin(event.target.checked)} />{t("accountUx.administrator")}</label>{selected && (!selected.is_primary_admin || users.some(u => u.id !== selected.id && u.is_admin && u.is_active)) && <label className="flex items-center gap-2"><input type="checkbox" checked={active} onChange={event => setActive(event.target.checked)} />{t("auth.active")}</label>}</div>
           <fieldset disabled={admin || loading} className="space-y-3"><legend className="font-semibold">{t("userAccess.profileTitle")}</legend>
             <p className="text-sm text-muted-foreground">{admin ? t("userAccess.adminHelp") : t("userAccess.profileHelp")}</p>
             {!admin && <>{profiles.map(option => <label key={option.id} className="users-profile-option"><input className="mt-1" type="radio" aria-label={t(`userAccess.profiles.${option.id}.title`)} name="access-profile" checked={profile === option.id} onChange={() => chooseProfile(option.id)} /><span><strong>{t(`userAccess.profiles.${option.id}.title`)}</strong><span className="mt-1 block text-muted-foreground">{t(`userAccess.profiles.${option.id}.help`)}</span></span></label>)}

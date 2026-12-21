@@ -38,6 +38,7 @@ CONTROLS = {
  "failover_attempts": Control("failover",6,1,16,"calls","Recovery calls per operation","จำนวนคำขอรวมต่อขั้น","Counts dispatches for the primary, transport retries, structured repairs and fallbacks together.","นับคำขอของ Model หลัก การลองซ้ำ การแก้ผล และ Model สำรองรวมกัน",True),
  "failover_run_calls": Control("failover",256,8,4096,"calls","Structured calls per Run","จำนวนคำขอตัดสินใจต่อ Run","Bounds structured dispatches across the Run, including repairs and switches.","จำกัดคำขอตัดสินใจทั้ง Run รวมรอบแก้ผลและการเปลี่ยน Model"),
  "failover_independent_quota": Control("failover",0,0,1,"","Model has verified independent quota","ยืนยันว่า Model มีโควตาแยก","Administrator confirmation. Eligible only when the failure itself is explicitly model-scoped. Shared and unknown upstream scopes always block switching.","ผู้ดูแลยืนยันว่า Model สำรองใช้โควตาแยก จะใช้เมื่อ Provider ระบุชัดว่าปัญหาอยู่ที่ Model เท่านั้น",True),
+ "failover_cross_connection": Control("failover",0,0,1,"","Allow cross-connection failover","อนุญาตสลับข้าม Connection","Opt-in failover across qualified connections within the same residency boundary (local-to-local or cloud-to-cloud). Never sends local Ollama traffic to cloud automatically.","อนุญาตให้สลับข้าม Connection ที่ผ่านการตรวจในขอบเขตเดียวกัน (local↔local หรือ cloud↔cloud) และไม่ส่งข้อมูล Ollama ออกคลาวด์อัตโนมัติ",True),
  "circuit_threshold": Control("failover",2,1,8,"failures","Circuit failure threshold","จำนวนข้อผิดพลาดก่อนพัก Model","Open a model circuit on repeated transient failures within its cooldown window.","พัก Model หลังข้อผิดพลาดชั่วคราวซ้ำในช่วงสังเกต",True),
  "circuit_cooldown": Control("failover",120,5,3600,"s","Model recovery cooldown","เวลาพักก่อนลอง Model หลัก","Allows one recovery operation after the cooldown or a later upstream reset.","ให้หนึ่งงานลองใช้ Model หลักหลังครบเวลาพักหรือเวลาที่ Provider อนุญาต",True),
  "profile_mode": Control("profiles",0,0,2,"","Configuration profile","โปรไฟล์การตั้งค่า","Recommended uses the local preset. Automatic can tighten supported observed quotas. Custom keeps inherited and explicit settings.","แนะนำใช้ค่าเริ่มต้นของระบบ อัตโนมัติปรับลดตามโควตาที่ตรวจพบและรองรับ กำหนดเองใช้ค่าที่สืบทอดและค่าที่ระบุ",True),
@@ -51,6 +52,7 @@ CONTROLS = {
  "specialist_tokens": Control("tokens",8192,256,65536,"tokens","Specialist generation budget","งบการตอบของ Specialist","Starting completion budget for Specialist work.","งบขาออกเริ่มต้นสำหรับงาน Specialist",True),
  "manager_review_tokens": Control("tokens",3072,256,65536,"tokens","Manager review budget","งบตรวจงานของ Manager","Inherited budgets scale with review input. Explicit values fix the starting allocation.","งบที่สืบทอดจะปรับตามขนาดหลักฐาน ค่าที่ระบุเองกำหนดงบเริ่มต้นตายตัว",True),
  "final_review_tokens": Control("tokens",4096,256,65536,"tokens","Root final review budget","งบตรวจสุดท้ายของ Root","Inherited budgets scale with review input. Explicit values fix the starting allocation.","งบที่สืบทอดจะปรับตามขนาดหลักฐาน ค่าที่ระบุเองกำหนดงบเริ่มต้นตายตัว",True),
+ "root_synthesis_tokens": Control("tokens",4096,256,65536,"tokens","Root final synthesis budget","งบสรุปคำตอบสุดท้ายของ Root","Starting completion budget for Root final synthesis.","งบขาออกเริ่มต้นสำหรับการสรุปคำตอบสุดท้ายของ Root",True),
  "adaptive_architect": Control("tokens",1,0,1,"","Architect budget adaptation","การปรับงบ Architect","Adjusts the inherited starting budget by team size and permits a larger budget after truncation.","ปรับงบเริ่มต้นตามขนาดทีม และอนุญาตให้เพิ่มงบเมื่อ Provider ตัดคำตอบ",True),
  "truncation_retries": Control("retry",3,0,3,"attempts","Architect truncation recovery attempts","จำนวนรอบกู้คืนเมื่อคำตอบถูกตัด","Additional limit inside the total design repair budget.","จำกัดจำนวนรอบกู้คืนภายในจำนวนรอบแก้แบบทีมทั้งหมด",True),
  "staged_architect": Control("architect",1,0,1,"","Staged Architect generation","การสร้างทีมแบบหลายขั้น","Uses a validated outline and detailed instructions for larger teams or eligible recovery.","ใช้โครงทีมที่ผ่านการตรวจ แล้วแยกสร้างคำสั่งเมื่อทีมใหญ่หรือเมื่อต้องกู้คืน",True),
@@ -99,6 +101,7 @@ CONTROLS = {
  "stale_seconds": Control("recovery",60,30,600,"s","Interrupted worker threshold","เวลาตรวจ worker ที่หยุด","On startup or status read, mark a job interrupted after its heartbeat has been absent this long. Retry is explicit.","เมื่อเริ่มระบบหรือเปิดสถานะ หากขาด heartbeat นานถึงค่านี้จะเปลี่ยนเป็น interrupted ผู้ใช้เลือกเริ่มใหม่เอง"),
  "refresh_ms": Control("monitoring",800,250,10000,"ms","Generation status refresh","ช่วงอ่านสถานะงาน","Interval between completed status reads while watching generation.","ช่วงเวลาระหว่างการอ่านสถานะเมื่อเปิดหน้าสร้างทีม"),
  "run_seconds": Control("execution",3600,1,86400,"s","Total run deadline","เวลารวมของ Run","Includes queue time. A shorter operation deadline still applies.","รวมเวลารอคิว ถ้า Run ขอเวลาสั้นกว่าจะใช้ค่าที่สั้นกว่า"),
+ "assistant_turn_seconds": Control("timeout",300,30,3600,"s","Primary Assistant turn deadline","เวลารวมต่อรอบของ Primary Assistant","Bounds one Primary Assistant reply turn including queue wait and failover.","จำกัดเวลารวมต่อหนึ่งรอบคำตอบของ Primary Assistant รวมเวลารอคิวและสลับโมเดล",True),
  "manager_revisions": Control("review",2,0,12,"attempts","Manager revision budget","รอบแก้ของ Specialist","Caps corrections a Manager may request. A Tree may select fewer.","เพดานการแก้งานที่ Manager ขอจาก Specialist แต่ละ Tree กำหนดให้น้อยกว่าได้"),
  "root_revisions": Control("review",1,0,12,"attempts","Root reconsideration budget","รอบทบทวนของ Root","Caps reconsiderations and eligible direct corrections. A Tree may select fewer.","จำกัดรอบคืนให้ Manager ทบทวนหรือแก้คำตอบตรงของ Root แต่ละ Tree ลดค่าได้"),
 }
@@ -353,7 +356,7 @@ def provider_policy(db, connection, identity, *, family_name=None, policy_rows=N
     values["_stage_output"] = {operation: values[key] for operation,key in {
         "root_planning":"root_planning_tokens", "decomposition":"manager_planning_tokens",
         "specialist":"specialist_tokens", "manager_review":"manager_review_tokens", "manager_synthesis":"manager_review_tokens",
-        "final_review":"final_review_tokens"}.items() if sources[key] != "default"}
+        "final_review":"final_review_tokens", "root_synthesis":"root_synthesis_tokens"}.items() if sources[key] != "default"}
     return values
 
 

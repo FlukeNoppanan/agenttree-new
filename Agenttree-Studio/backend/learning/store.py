@@ -3,6 +3,7 @@
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -27,9 +28,45 @@ _REVISIONS = {
 POLICY_SCOPE = "studio:experience-memory"
 
 
+_ENV_BOOL_TRUE = {"1", "true", "yes", "on"}
+_ENV_BOOL_FALSE = {"0", "false", "no", "off"}
+
+
+def _parse_env_bool(name: str) -> bool | None:
+    raw = os.getenv(name)
+    if raw is None:
+        return None
+    normalized = raw.strip().lower()
+    if normalized in _ENV_BOOL_TRUE:
+        return True
+    if normalized in _ENV_BOOL_FALSE:
+        return False
+    return None
+
+
+def _is_poor_outcome(rating: int | None, completed: int, failed: int) -> bool:
+    if rating is not None and rating <= 2:
+        return True
+    if failed >= 1 and completed == 0:
+        return True
+    total = completed + failed
+    if failed >= 2 and total > 0 and (failed / total) >= 0.5:
+        return True
+    return False
+
+
 def policy(db: Session) -> LearningPolicy:
     row = db.get(RuntimePolicy, POLICY_SCOPE)
-    return LearningPolicy.model_validate(row.values if row else {})
+    data = dict(row.values) if row and isinstance(row.values, dict) else {}
+    for env_name, field in (
+        ("AGENTTREE_STUDIO_MEMORY_ENABLED", "memory_enabled"),
+        ("AGENTTREE_STUDIO_KNOWLEDGE_RETENTION", "knowledge_retention"),
+        ("AGENTTREE_STUDIO_RESEARCH_ENABLED", "research_enabled"),
+    ):
+        override = _parse_env_bool(env_name)
+        if override is not None:
+            data[field] = override
+    return LearningPolicy.model_validate(data)
 
 
 def permitted_versions(user):
@@ -59,7 +96,29 @@ def _fingerprint(value) -> str:
     return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+_SOFT_APPROVAL_CODES = frozenset({
+    "architect_tool_approval_required",
+    "architect_model_feature_required",
+})
+
+
+def validation_has_hard_blockers(validation) -> bool:
+    """Return True if validation failed due to real blockers rather than pending user tool approval."""
+    if validation is None or getattr(validation, "valid", True):
+        return False
+    errors = getattr(validation, "errors", None) or ()
+    if not errors:
+        return True
+    return any(getattr(err, "code", None) not in _SOFT_APPROVAL_CODES for err in errors)
+
+
 def retain_proposal(db, user, proposal, design, recommendation: LearningRecommendation, vector: Vector | None):
+    effective = policy(db)
+    if not effective.memory_enabled or not effective.knowledge_retention:
+        return False
+    validation = getattr(proposal, "validation", None)
+    if validation_has_hard_blockers(validation):
+        return False
     proposal_id = str(proposal.id)
     evidence = recommendation.evidence.model_dump(mode="json")
     evidence["retained"] = True
@@ -107,6 +166,8 @@ def write_embedding(db, case_id: str, vector: Vector) -> None:
 
 
 def link_draft(db, user, proposal_id: str, version_id: str) -> None:
+    if not policy(db).memory_enabled:
+        return
     row = db.scalar(select(ExperienceCase).where(
         ExperienceCase.owner_id == user.id, ExperienceCase.proposal_id == proposal_id,
     ))
@@ -135,16 +196,25 @@ def _version_blueprint(tree, version):
 
 def record_approved_blueprint(db, user, tree, version):
     """Freeze the version that was actually approved after potential draft edits."""
+    if not policy(db).memory_enabled:
+        return
     row = db.scalar(visible_cases(user).where(ExperienceCase.tree_version_id == version.id))
     if row is not None:
         snapshot = _version_blueprint(tree, version)
         if row.origin == "saved":
             snapshot["review"] = row.blueprint.get("review", {})
-        row.provenance = {**row.provenance, "approved_blueprint_hash": _fingerprint(snapshot)}
+        row.provenance = {
+            **row.provenance,
+            "approved_blueprint_hash": _fingerprint(snapshot),
+            "experience_lifecycle": "approved",
+        }
         row.blueprint = snapshot
 
 
 def import_experiences(db: Session, user, tree_ids: list[str]) -> int:
+    effective = policy(db)
+    if not effective.memory_enabled or not effective.knowledge_retention:
+        return 0
     trees = list(db.scalars(select(Tree).where(
         Tree.id.in_(tree_ids), AuthService.tree_access_filter(user),
     )))
@@ -193,7 +263,7 @@ def ranking_outcomes(db, cases, user):
     results = {}
     for case in cases:
         runs = totals.get(case.tree_version_id, Counter())
-        poor = (case.rating is not None and case.rating <= 2) or (runs["failed"] >= 2 and not runs["completed"])
+        poor = _is_poor_outcome(case.rating, runs["completed"], runs["failed"])
         state = ("poor" if poor else "validated" if (case.rating or 0) >= 4 and runs["completed"] else
                  "evaluated" if case.rating is not None else "executed" if runs else
                  "approved" if case.tree_version_id in approved else "generated")
@@ -224,7 +294,7 @@ def outcomes(db, case, user) -> dict:
                 TraceEvent.event_type.startswith("execution.recovery."),
                 TraceEvent.event_type.startswith("provider.")),
         ).limit(1500)))
-    poor = (case.rating is not None and case.rating <= 2) or (totals["failed"] >= 2 and not totals["completed"])
+    poor = _is_poor_outcome(case.rating, totals["completed"], totals["failed"])
     state = ("archived" if case.archived else "quarantined" if fixture_bound(db, case) else "poor" if poor else
              "validated" if (case.rating or 0) >= 4 and totals["completed"] else
              "evaluated" if case.rating is not None else "executed" if runs else
@@ -244,6 +314,4 @@ def outcomes(db, case, user) -> dict:
             "usage": dict(usage), "revisions": sum(trace[name] for name in _REVISIONS),
             "recovery_events": {event: count for event, count in trace.items() if "recovery" in event},
             "provider_events": {event: count for event, count in trace.items() if event.startswith("provider.")},
-            "errors": dict(Counter(run.error_code for run in runs if run.error_code in {
-                "PROVIDER_ERROR", "PROVIDER_TIMEOUT", "PROVIDER_RATE_LIMIT", "EXECUTION_TIMEOUT", "EXECUTION_FAILED",
-            }))}
+            "errors": dict(Counter(run.error_code for run in runs if run.error_code))}

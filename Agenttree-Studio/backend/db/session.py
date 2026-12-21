@@ -14,7 +14,7 @@ def create_database_engine(database_url: str) -> Engine:
     if is_sqlite:
         options = {"connect_args": {"check_same_thread": False, "timeout": 30}}
     else:
-        options = {"pool_pre_ping": True, "pool_size": 10, "max_overflow": 20}
+        options = {"pool_pre_ping": True, "pool_recycle": 1800, "pool_size": 10, "max_overflow": 20}
     database_engine = create_engine(database_url, hide_parameters=True, **options)
     if database_engine.dialect.name == "sqlite":
         is_memory = ":memory:" in database_url

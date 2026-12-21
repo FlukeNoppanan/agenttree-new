@@ -257,8 +257,8 @@ class AuthService:
 
     def update_user(self, user_id: str, request: UpdateUserRequest, actor: User) -> UserRead:
         user = self.get_user(user_id)
-        if user.is_primary_admin and (request.is_active is False or request.is_admin is False):
-            raise HTTPException(409, "The primary administrator account cannot be deactivated or lose Admin access")
+        if user.is_primary_admin and request.is_admin is False:
+            raise HTTPException(409, "The primary administrator account cannot lose Admin access")
         if (request.is_active is False or request.is_admin is False) and user.is_admin and user.is_active:
             self._guard_last_admin(user)
         if request.is_admin is not None:
@@ -273,6 +273,7 @@ class AuthService:
                              request.allowed_tree_ids if request.allowed_tree_ids is not None else [item.tree_id for item in user.tree_grants])
             self.event("permissions_or_tree_access_changed", actor, user)
         if request.is_active is False:
+            self.db.execute(delete(UserSession).where(UserSession.user_id == user.id))
             self.event("user_deactivated", actor, user)
         self.db.commit()
         return self.read(user)

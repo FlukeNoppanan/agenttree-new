@@ -24,7 +24,7 @@ from backend.services.chat_uploads import MAX_UPLOAD_BYTES, checked_path, upload
 from backend.services.runtime_policy import resolve
 
 CLARIFICATION_LIMIT = 3
-TURN_LIMIT_SECONDS = 180
+TURN_LIMIT_SECONDS = 300
 NEW = {"state": "NEW", "model_id": None}
 _workers = ThreadPoolExecutor(max_workers=12, thread_name_prefix="primary-assistant")
 _slots = BoundedSemaphore(32)
@@ -34,6 +34,7 @@ _logger = logging.getLogger(__name__)
 _THAI_WEEKDAY = r"วัน(?:จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์)"
 _REQUIRED_THAI_DAY = re.compile(r"(?<!ไม่)ต้องจัด[^.!?\n]{0,60}?(" + _THAI_WEEKDAY + r")")
 _EXCLUDED_THAI_DAY = re.compile(r"(?:ต้องเว้น|ห้ามจัด[^.!?\n]{0,60}?)\s*(" + _THAI_WEEKDAY + r")")
+_HAS_THAI = re.compile(r"[\u0E00-\u0E7F]")
 
 
 def now():
@@ -254,10 +255,11 @@ def submit(db, room, identity, request, *, digest=None, answers=None, api_scope=
                  "request_id": identity, "request_digest": digest, "in_reply_to": source["id"]}
         messages.append(reply)
         configured = resolve(db)[0]
+        turn_limit = configured.get("assistant_turn_seconds", TURN_LIMIT_SECONDS)
         model = state.get("model_id")
         active = {"id": reply["id"], "phase": "queued", "preview": "", "model_id": model, "sequence": 0,
                   "previous_state": state["state"],
-                  "expires": (now() + timedelta(seconds=min(configured["run_seconds"], TURN_LIMIT_SECONDS))).isoformat()}
+                  "expires": (now() + timedelta(seconds=min(configured["run_seconds"], turn_limit))).isoformat()}
         if api_scope:
             active["api_scope"] = api_scope
         new_state = {**state, "state": "EXECUTING", "active": active,
@@ -476,7 +478,38 @@ def _complete(db, room, identity, source, result, scopes, metrics):
     missing.update(key for key in ("objective", "deliverables") if not getattr(spec, key))
     if spec.constraints is None:
         missing.add("constraints")
-    conflicts = spec.conflicts
+    from backend.services.architect_configuration import explicit_team_size
+    from backend.services.errors import RunRequestError
+
+    conflicts = list(spec.conflicts)
+    constraints = list(spec.constraints) if spec.constraints is not None else None
+    try:
+        exact_size = explicit_team_size(source["text"])
+    except RunRequestError:
+        exact_size = None
+        if not conflicts:
+            conflicts.append(
+                "ข้อกำหนดจำนวน Agent ขัดกันเอง"
+                if _HAS_THAI.search(source["text"])
+                else "Conflicting exact team-size constraints"
+            )
+    if exact_size is not None and constraints is not None:
+        exact_note = f"Create exactly {exact_size} agents."
+        already_captured = False
+        for item in constraints:
+            if not isinstance(item, str):
+                continue
+            if item == exact_note:
+                already_captured = True
+                break
+            try:
+                if explicit_team_size(item) == exact_size:
+                    already_captured = True
+                    break
+            except RunRequestError:
+                continue
+        if not already_captured:
+            constraints.append(exact_note)
     inferred_thai_conflict = False
     if not conflicts:
         excluded_days = set(_EXCLUDED_THAI_DAY.findall(source["text"]))
@@ -484,6 +517,15 @@ def _complete(db, room, identity, source, result, scopes, metrics):
         if repeated_days:
             conflicts = [f"ต้องจัดกิจกรรมใน{day} กับต้องเว้น{day}" for day in repeated_days]
             inferred_thai_conflict = True
+    if not conflicts and result.reason == "conflicting_constraints":
+        if constraints and len(constraints) >= 2:
+            conflicts = [item for item in constraints[:6] if isinstance(item, str) and item.strip()]
+        else:
+            conflicts = [
+                f"เงื่อนไขในคำขอขัดแย้งกัน: {source['text'][:240]}"
+                if _HAS_THAI.search(source["text"])
+                else f"Conflicting constraints in request: {source['text'][:240]}"
+            ]
     if result.route == "CLARIFICATION_REQUIRED" and not missing and not conflicts:
         missing.update(q.field for q in result.questions if not q.optional and q.field not in answered)
         if not missing:
@@ -494,10 +536,16 @@ def _complete(db, room, identity, source, result, scopes, metrics):
                  and q.field not in asked and q.field not in answered]
     ready = not missing and not conflicts
     rounds = 0 if new_requirements else data.get("rounds", 0)
-    thai = inferred_thai_conflict or bool(spec.language and (
+    thai = inferred_thai_conflict or bool(_HAS_THAI.search(source["text"])) or bool(spec.language and (
         spec.language.casefold() in {"th", "th-th"} or "thai" in spec.language.casefold() or "ไทย" in spec.language
     ))
     conflict_text = " \u2022 ".join(conflicts)
+    prompts = {
+        "objective": ("What is the main objective?", "เป้าหมายหลักคืออะไร"),
+        "deliverables": ("What should the completed work contain?", "ผลลัพธ์ที่ต้องส่งมอบควรมีอะไรบ้าง"),
+        "constraints": ("What constraints should we follow? Say 'none' if there are none.",
+                        "มีข้อจำกัดอะไรที่ต้องปฏิบัติตามหรือไม่ หากไม่มีให้ตอบว่าไม่มี"),
+    }
     if ready or rounds >= CLARIFICATION_LIMIT:
         questions = []
     elif conflicts:
@@ -510,26 +558,34 @@ def _complete(db, room, identity, source, result, scopes, metrics):
             questions = []
     elif not questions:
         # Supply deterministic required-field prompts when a model omitted them.
-        prompts = {
-            "objective": ("What is the main objective?", "เป้าหมายหลักคืออะไร"),
-            "deliverables": ("What should the completed work contain?", "ผลลัพธ์ที่ต้องส่งมอบควรมีอะไรบ้าง"),
-            "constraints": ("What constraints should we follow? Say 'none' if there are none.",
-                            "มีข้อจำกัดอะไรที่ต้องปฏิบัติตามหรือไม่ หากไม่มีให้ตอบว่าไม่มี"),
-        }
         questions = [Question(field=key, prompt=prompts[key][thai]) for key in sorted(missing)
                      if key in prompts and key not in asked and key not in answered]
+    elif thai:
+        # Enforce Thai clarification questions whenever the user's message is in Thai.
+        localized: list[Question] = []
+        for q in questions:
+            if not _HAS_THAI.search(q.prompt) and q.field in prompts:
+                localized.append(Question(field=q.field, prompt=prompts[q.field][True]))
+            else:
+                localized.append(q)
+        questions = localized
     previous = data.get("requirements") or {}
     upload_ids = [entry["id"] for entry in scopes]
     if new_requirements:
         upload_ids = [identity for identity in source["upload_ids"] if identity in upload_ids]
+    spec_dump = {
+        **spec.model_dump(),
+        "constraints": constraints,
+        "language": spec.language or ("ไทย" if thai else None),
+        "missing_information": sorted(missing),
+        "conflicts": conflicts,
+    }
     package = {
         "conversation_id": room.id, "message_id": source["id"], "version": previous.get("version", 0) + 1,
         "attachment_ids": upload_ids,
         "input_documents": [scope for scope in scopes if scope["id"] in upload_ids],
         "user_answers": answered,
-        "specification": {
-            **spec.model_dump(), "missing_information": sorted(missing), "conflicts": conflicts,
-        }, "status": "ready" if ready else "needs_input", "reason": result.reason,
+        "specification": spec_dump, "status": "ready" if ready else "needs_input", "reason": result.reason,
     }
     state = ("TEAM_REQUIRED" if result.route == "TEAM_REQUIRED" else "REQUIREMENTS_READY") if ready else "CLARIFYING"
     text = "\n\n".join(q.prompt for q in questions)
@@ -564,9 +620,25 @@ def handoff_request(db, room, version, model_id, knowledge="off"):
         raise HTTPException(409, "One or more requirement attachments are unavailable")
     # No filenames, excerpts, or history are passed to downstream jobs. The
     # authorized spec may still summarize facts and explicit user choices.
+    from backend.services.architect_configuration import explicit_team_size
+
     brief = {key: value for key, value in package.items() if key != "input_documents"}
-    brief["specification"] = spec.model_dump()
+    spec_dict = spec.model_dump()
+    source_text = next(
+        (m.get("text", "") for m in room.messages_json if m.get("role") == "user" and m.get("id") == package.get("message_id")),
+        "",
+    )
+    exact_size = explicit_team_size(source_text) if source_text else None
+    request_kwargs: dict = {}
+    if exact_size is not None and 3 <= exact_size <= 8:
+        brief["original_team_size_requirement"] = f"Create exactly {exact_size} agents."
+        constraints = list(spec_dict.get("constraints") or [])
+        if brief["original_team_size_requirement"] not in constraints:
+            constraints.append(brief["original_team_size_requirement"])
+        spec_dict["constraints"] = constraints
+        request_kwargs["max_agents"] = exact_size
+    brief["specification"] = spec_dict
     learning = (LearningOptions(knowledge_mode="akaa", external_research=knowledge == "research", retain=False)
                 if knowledge != "off" else None)
     return ArchitectRequest(requirements=json.dumps(brief, ensure_ascii=False),
-                            architect_model_id=model_id, learning=learning)
+                            architect_model_id=model_id, learning=learning, **request_kwargs)

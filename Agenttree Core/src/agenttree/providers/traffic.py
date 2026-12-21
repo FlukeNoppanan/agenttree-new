@@ -135,6 +135,21 @@ def _terminal(error, model, reason, **details):
     return error
 
 
+_FINALIZATION_STRATEGIES = frozenset({"final_review", "root_synthesis"})
+_SOFT_RESERVE_STRATEGIES = frozenset({
+    "specialist", "decomposition", "manager_review", "manager_synthesis", "triage", "root_planning",
+})
+_FINALIZATION_TPM_RESERVE_RATIO = 0.20
+
+
+def _ticket_reserved_ratio(strategy: str | None) -> float:
+    return _FINALIZATION_TPM_RESERVE_RATIO if strategy in _SOFT_RESERVE_STRATEGIES else 0.0
+
+
+def _is_finalization(strategy: str | None) -> bool:
+    return strategy in _FINALIZATION_STRATEGIES
+
+
 class ProviderRequestGovernor:
     """Coordinate eligible FIFO dispatch and local quotas in one process."""
 
@@ -190,7 +205,8 @@ class ProviderRequestGovernor:
         return delay
 
     def _candidate(self, ticket, now):
-        _, key, model, policies, reserve, uncached = ticket
+        _, key, model, policies, reserve, uncached, strategy = ticket
+        reserved_ratio = _ticket_reserved_ratio(strategy)
         upstream = [self._scope(key), self._scope((key, model))]
         delay = max(self._upstream_delay(scope, reserve, now) for scope in upstream)
         room = True
@@ -199,7 +215,9 @@ class ProviderRequestGovernor:
         for quota_key, policy in policies:
             scope = self._scope(quota_key)
             if policy is not None:
-                local_delay, dimension, limit, estimated = scope.ledger.delay(now, policy, reserve, uncached)
+                local_delay, dimension, limit, estimated = scope.ledger.delay(
+                    now, policy, reserve, uncached, reserved_ratio=reserved_ratio,
+                )
                 if local_delay > delay:
                     delay, reason = local_delay, "local_quota"
                 if dimension:
@@ -210,12 +228,12 @@ class ProviderRequestGovernor:
         return delay, room, reason, oversized
 
     @contextmanager
-    def admission(self, key, model, *, reserve=0, uncached=None, max_wait=None, attempt_fields=None):
+    def admission(self, key, model, *, reserve=0, uncached=None, max_wait=None, attempt_fields=None, strategy=None):
         context = _traffic_context.get()
         attempt_fields = attempt_fields or {}
         policy = context.get("policy")
         quotas = context.get("quota_layers") or ((key, policy),)
-        ticket = (uuid4().hex, key, model, quotas, reserve, reserve if uncached is None else uncached)
+        ticket = (uuid4().hex, key, model, quotas, reserve, reserve if uncached is None else uncached, strategy)
         started = self.clock()
         bound = self.max_wait if max_wait is None else max_wait
         waiting = None
@@ -241,10 +259,14 @@ class ProviderRequestGovernor:
                         raise _terminal(error, model, "estimate_exceeds_limit", dimension=dimension,
                                         configured_limit=limit, estimated_tokens=estimated)
                     earlier = False
+                    ticket_final = _is_finalization(strategy)
                     for prior in self._queue:
                         if prior == ticket:
                             break
-                        if len(prior) == 6 and ({k for k, _ in prior[3]} & {k for k, _ in quotas}):
+                        if len(prior) >= 6 and ({k for k, _ in prior[3]} & {k for k, _ in quotas}):
+                            prior_strategy = prior[6] if len(prior) > 6 else None
+                            if ticket_final and not _is_finalization(prior_strategy):
+                                continue
                             ahead, has_room, _, impossible = self._candidate(prior, now)
                             if not ahead and has_room and not impossible:
                                 earlier = True
@@ -260,7 +282,7 @@ class ProviderRequestGovernor:
                             acquired.append(scope)
                             if quota_policy:
                                 reservations.append(scope.ledger.record(
-                                    now, quota_policy, context.get("traffic_request_id"), reserve, ticket[-1]))
+                                    now, quota_policy, context.get("traffic_request_id"), reserve, ticket[5]))
                         for scope in (self._scope(key), self._scope((key, model))):
                             for unit, (balance, reset) in list(scope.budgets.items()):
                                 scope.budgets[unit] = (max(0, balance - (1 if unit == "requests" else reserve)), reset)
@@ -310,7 +332,10 @@ class ProviderRequestGovernor:
             initial, maximum, jitter = ((policy.backoff, policy.max_backoff, policy.jitter_seconds)
                                          if policy else (2, 30, .5))
             delay = min(maximum, initial * 2 ** attempt + self.jitter(0, jitter))
-        scope_key = (key, model) if signal.scope == "model" else key
+        model_scoped_capacity = (
+            failure is not None and failure.category == "capacity" and signal.scope != "provider"
+        )
+        scope_key = (key, model) if (signal.scope == "model" or model_scoped_capacity) else key
         with self._condition:
             scope = self._scope(scope_key)
             now = self.clock()
@@ -546,8 +571,10 @@ class GovernedProvider(BaseProvider):
                 fields = dict(attempt=attempt, remaining_retries=remaining_retries, streaming=streaming)
                 emitted = False
                 try:
+                    strategy = request.metadata.get("strategy") or _traffic_context.get().get("operation")
                     with self.governor.admission(self.scope_key, model, reserve=reserve, uncached=uncached,
-                                                 max_wait=max(0, wait - waited_total), attempt_fields=fields) as waited:
+                                                 max_wait=max(0, wait - waited_total), attempt_fields=fields,
+                                                 strategy=strategy) as waited:
                         waited_total += waited
                         _check()
                         remaining = _remaining()

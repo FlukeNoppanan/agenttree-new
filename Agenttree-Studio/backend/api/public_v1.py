@@ -2,7 +2,7 @@
 
 import json
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.security import HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -85,7 +85,12 @@ def me(request: Request, database: Session = Depends(get_db)) -> PublicMe:
 
 
 @router.get("/trees", response_model=PublicTreeList, dependencies=[Depends(bearer_docs)], responses={401: {"model": PublicError}})
-def trees(request: Request, database: Session = Depends(get_db)) -> PublicTreeList:
+def trees(
+    request: Request,
+    limit: int | None = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    database: Session = Depends(get_db),
+) -> PublicTreeList:
     user = public_user(request, database)
     allowed = AuthService(database).my_trees(user)
     # One eager-loaded query for versions/agents, including selected-grant filtering.
@@ -95,7 +100,9 @@ def trees(request: Request, database: Session = Depends(get_db)) -> PublicTreeLi
     rows = database.scalars(select(Tree).options(
         selectinload(Tree.current_version).selectinload(TreeVersion.agents),
     ).where(Tree.id.in_(ids)).order_by(Tree.name)).all()
-    return PublicTreeList(data=[tree_read(tree) for tree in rows if ready(tree)])
+    ready_trees = [tree_read(tree) for tree in rows if ready(tree)]
+    sliced = ready_trees[offset:] if limit is None else ready_trees[offset:offset + limit]
+    return PublicTreeList(data=sliced)
 
 
 @router.get("/trees/{tree_id}", response_model=PublicTreeDetail, dependencies=[Depends(bearer_docs)], responses={404: {"model": PublicError}})

@@ -1,13 +1,33 @@
 """Provider-neutral generation budgets, before admission or transport."""
 from dataclasses import dataclass, field, replace
 import json
+import math
 
 TRUNCATED = frozenset({"length", "max_tokens", "MAX_TOKENS", "max_output_tokens"})
 
 _STAGE_OUTPUT = {
     "triage": 2048, "root_planning": 3072, "decomposition": 4096,
-    "manager_review": 3072, "final_review": 4096, "specialist": 8192,
+    "manager_review": 3072, "final_review": 4096, "root_synthesis": 4096, "specialist": 8192,
 }
+
+_NON_ASCII_TOKENS_PER_CHAR = 1.55
+
+
+def _estimate_input_tokens(body) -> tuple[int, int]:
+    """Estimate input tokens without 3x UTF-8 byte inflation on Thai/CJK text."""
+    input_bytes = 0
+    ascii_chars = 0
+    non_ascii_chars = 0
+    for part in body:
+        input_bytes += len(part.encode())
+        if part.isascii():
+            ascii_chars += len(part)
+        else:
+            part_ascii = sum(1 for ch in part if ord(ch) < 128)
+            ascii_chars += part_ascii
+            non_ascii_chars += len(part) - part_ascii
+    estimated = ascii_chars + math.ceil(non_ascii_chars * _NON_ASCII_TOKENS_PER_CHAR)
+    return input_bytes, estimated
 
 
 @dataclass(frozen=True)
@@ -45,8 +65,8 @@ def plan(request, policy, quota=0, operation=None):
         json.dumps(value, default=str, ensure_ascii=False) for value in
         (request.tools, request.tool_history, request.response_format) if value
     ))
-    input_bytes = sum(len(part.encode()) for part in body)
-    input_estimate = input_bytes + policy.context_reserve + 16 * len(request.tool_history)
+    input_bytes, text_estimate = _estimate_input_tokens(body)
+    input_estimate = text_estimate + policy.context_reserve + 16 * len(request.tool_history)
     split_context = policy.input_limit + policy.completion if policy.input_limit and policy.completion else None
     context = policy.context or split_context or policy.local_context
     if not (policy.context or split_context) and (policy.configured_context or policy.allocated_context):
@@ -101,7 +121,7 @@ def plan(request, policy, quota=0, operation=None):
                       required_total_tokens=required_total,
                       overflow_tokens=max(0, required_total - effective_limit),
                       effective_output_tokens=max(0, result), output_ceiling=max(0, ceiling),
-                      limiting_factor=binding, estimate_method="utf8_bytes_with_framing")
+                      limiting_factor=binding, estimate_method="char_weighted_with_framing")
     if result < min(requested, 256):
         raise TokenBudgetError(diagnostic)
     return replace(request, max_tokens=result), diagnostic

@@ -31,7 +31,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.models.provider import ProviderConnection, ProviderModel
-from backend.services.model_capabilities import RESERVED_TEST_MODELS, model_disallows_tools, supports_agent_role
+from backend.services.model_capabilities import (
+    RESERVED_TEST_MODELS,
+    cross_connection_residency_allows,
+    model_disallows_tools,
+    ollama_model_footprint,
+    ollama_vram_guard_allows,
+    supports_agent_role,
+)
 from backend.models.tool import ToolConnection
 from backend.models.tree import AgentConfig, Tree, TreeVersion
 from backend.repositories.protocols import TreeRepository
@@ -336,11 +343,30 @@ class RuntimeBuilder:
         }
         recovery_run = CallBudget(policy["failover_run_calls"])
         tool_agents = {assignment.agent_config_id for assignment in version.tool_assignments}
-        role_strategies = {"root": frozenset({"root_planning", "triage", "final_review"}),
-                           "manager": frozenset({"decomposition", "manager_review", "manager_synthesis"})}
-        connection_catalogues = {}
+        role_strategies = {
+            "root": frozenset({"root_planning", "triage", "final_review", "root_synthesis"}),
+            "manager": frozenset({"decomposition", "manager_review", "manager_synthesis"}),
+            "specialist": frozenset({"specialist"}),
+        }
+        connection_catalogues: dict[str, list[ProviderModel]] = {}
+        connection_cache: dict[str, ProviderConnection] = {}
+
+        def _get_connection(conn_id: str) -> ProviderConnection | None:
+            if conn_id not in connection_cache:
+                row = self._database.get(ProviderConnection, conn_id)
+                if row is not None:
+                    connection_cache[conn_id] = row
+            return connection_cache.get(conn_id)
+
+        def _get_catalogue(conn_id: str) -> list[ProviderModel]:
+            if conn_id not in connection_catalogues:
+                connection_catalogues[conn_id] = list(self._database.scalars(select(ProviderModel).where(
+                    ProviderModel.provider_connection_id == conn_id, ProviderModel.is_available.is_(True),
+                    ProviderModel.generation_candidate.is_(True))))
+            return connection_catalogues[conn_id]
+
         tree_recovery_disabled = (root_config.settings_json or {}).get("tree_fallback_disabled") is True
-        for config in (root_config, *manager_configs):
+        for config in (root_config, *manager_configs, *specialist_configs):
             provider = resolved_providers[config.id]
             configured = model_policy(self._database, config.provider_connection_id, config.model_id)
             mode = configured["failover_mode"]
@@ -349,49 +375,110 @@ class RuntimeBuilder:
                 mode = 0
             ordered = agent_settings.get("fallback_policy") == "ordered"
             ordered_ids = agent_settings.get("fallback_models") or []
+            explicit_fallback_conns = agent_settings.get("fallback_connections") or []
+            allow_cross = bool(configured.get("failover_cross_connection")) or bool(explicit_fallback_conns)
+            allow_local_to_cloud = agent_settings.get("allow_local_to_cloud_failover") is True
             connection_id = config.provider_connection_id
+            primary_conn = _get_connection(connection_id)
+            primary_type = primary_conn.provider_type if primary_conn is not None else ""
+            needs_tools = config.id in tool_agents
             strategies = role_strategies[config.agent_type]
             candidates = []
-            if mode and config.id not in tool_agents:
-                if connection_id not in connection_catalogues:
-                    connection_catalogues[connection_id] = list(self._database.scalars(select(ProviderModel).where(
-                        ProviderModel.provider_connection_id == connection_id, ProviderModel.is_available.is_(True),
-                        ProviderModel.generation_candidate.is_(True))))
+            if mode:
+                same_models = _get_catalogue(connection_id)
+                primary_row = next((m for m in same_models if m.model_id == config.model_id), None)
+                primary_footprint = (
+                    ollama_model_footprint(primary_row.metadata_json)
+                    if primary_type == "ollama" and primary_row is not None
+                    else 0
+                )
+                candidate_pool: list[tuple[str, str, ProviderModel]] = [
+                    (connection_id, primary_type, item) for item in same_models
+                ]
+                if allow_cross:
+                    other_conns = list(self._database.scalars(select(ProviderConnection).where(
+                        ProviderConnection.id != connection_id,
+                        ProviderConnection.status == "connected",
+                    )))
+                    for other_conn in other_conns:
+                        connection_cache[other_conn.id] = other_conn
+                        if explicit_fallback_conns and other_conn.id not in explicit_fallback_conns:
+                            continue
+                        if not cross_connection_residency_allows(
+                            primary_type, other_conn.provider_type, allow_local_to_cloud=allow_local_to_cloud,
+                        ):
+                            continue
+                        for item in _get_catalogue(other_conn.id):
+                            candidate_pool.append((other_conn.id, other_conn.provider_type, item))
+
                 alternatives = []
-                for item in connection_catalogues[connection_id]:
-                    if item.model_id == config.model_id or not supports_agent_role(item, config.agent_type):
+                for cand_conn_id, cand_type, item in candidate_pool:
+                    if cand_conn_id == connection_id and item.model_id == config.model_id:
                         continue
-                    if ordered and item.model_id not in ordered_ids:
+                    if not supports_agent_role(item, config.agent_type):
                         continue
+                    if needs_tools and model_disallows_tools(item):
+                        continue
+                    if ordered and cand_conn_id == connection_id and item.model_id not in ordered_ids:
+                        continue
+                    cand_footprint = ollama_model_footprint(item.metadata_json) if cand_type == "ollama" else 0
+                    if primary_type == "ollama" and cand_type == "ollama":
+                        if not ollama_vram_guard_allows(primary_footprint, cand_footprint, mode=mode):
+                            continue
                     meta = json.loads(item.metadata_json or "{}")
                     if meta.get("qualification_attempt", {}).get("status") == "pending":
                         continue
-                    alternative = model_policy(self._database, connection_id, item.model_id)
+                    alternative = model_policy(self._database, cand_conn_id, item.model_id)
                     if not alternative["failover_mode"]:
                         continue
                     caps = (alternative.get("_model_metadata") or {}).get("effective", {})
-                    alternatives.append((item, caps, bool(alternative["failover_independent_quota"])))
-                if mode == 4:
-                    # Same-connection price can vary by model. Without verified
-                    # pricing, continue within the original model only.
-                    alternatives.clear()
+                    alternatives.append((
+                        cand_conn_id, cand_type, item, caps,
+                        bool(alternative["failover_independent_quota"]), cand_footprint,
+                    ))
                 if ordered:
-                    alternatives.sort(key=lambda entry: ordered_ids.index(entry[0].model_id))
+                    alternatives.sort(key=lambda entry: (
+                        entry[0] != connection_id,
+                        ordered_ids.index(entry[2].model_id) if entry[2].model_id in ordered_ids else len(ordered_ids),
+                        entry[2].model_id,
+                    ))
                 elif mode == 2:
-                    alternatives.sort(key=lambda entry: (-entry[1].get("context", entry[1].get("input_limit", 0)), entry[0].model_id))
+                    alternatives.sort(key=lambda entry: (
+                        entry[0] != connection_id,
+                        -entry[3].get("context", entry[3].get("input_limit", 0)),
+                        entry[2].model_id,
+                    ))
+                elif mode == 4:
+                    # Cost First: prefer smaller/lighter models and smaller context windows
+                    alternatives.sort(key=lambda entry: (
+                        entry[0] != connection_id,
+                        entry[2].qualification_status != "qualified",
+                        entry[5] if entry[5] > 0 else 10**18,
+                        entry[3].get("context", entry[3].get("input_limit", 10**18)),
+                        entry[2].model_id,
+                    ))
                 else:
-                    alternatives.sort(key=lambda entry: (entry[0].qualification_status != "qualified", entry[0].model_id))
-                for item, _, independent_quota in alternatives[:8]:
-                    adapter = resolve(SimpleNamespace(provider_connection_id=connection_id, model_id=item.model_id))
-                    if provider.capabilities.structured_output is True and adapter.capabilities.structured_output is not True:
+                    alternatives.sort(key=lambda entry: (
+                        entry[0] != connection_id,
+                        entry[2].qualification_status != "qualified",
+                        (entry[5] > primary_footprint) if (primary_type == "ollama" and entry[5] > 0 and primary_footprint > 0) else False,
+                        abs(entry[5] - primary_footprint) if (primary_type == "ollama" and entry[5] > 0 and primary_footprint > 0) else 0,
+                        entry[2].model_id,
+                    ))
+                for cand_conn_id, _, item, _, independent_quota, _ in alternatives[:8]:
+                    adapter = resolve(SimpleNamespace(provider_connection_id=cand_conn_id, model_id=item.model_id))
+                    if config.agent_type in {"root", "manager"} and provider.capabilities.structured_output is True and adapter.capabilities.structured_output is not True:
                         continue
-                    candidates.append(Candidate(adapter, item.model_id, connection_id, strategies, independent_quota))
+                    if needs_tools and not adapter.capabilities.tool_calling:
+                        continue
+                    candidates.append(Candidate(adapter, item.model_id, cand_conn_id, strategies, independent_quota))
             if not hasattr(provider, "decision_recovery"):
                 provider.decision_recovery = {}
             provider.decision_recovery[config.id] = RecoveryPolicy(
                 Candidate(provider, config.model_id, connection_id, strategies), tuple(candidates), recovery_run,
                 attempts=configured["failover_attempts"], switches=configured["failover_switches"], mode=mode,
                 threshold=configured["circuit_threshold"], cooldown=configured["circuit_cooldown"],
+                allow_cross_connection=allow_cross,
             )
         for assignment in version.tool_assignments:
             agent = configs.get(assignment.agent_config_id)

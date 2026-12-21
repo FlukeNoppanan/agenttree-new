@@ -685,17 +685,19 @@ def generate_with_tools(agent_id: str | None, provider: BaseProvider,
                         request: ProviderRequest, strategy: str, *,
                         transcript: list[dict[str, Any]] | None = None) -> ProviderResponse:
     from agenttree.core.execution_control import check_execution
+    from agenttree.providers.traffic import traffic_context
     check_execution()
     session = _active_tool_session.get()
-    if session is None or agent_id is None or agent_id not in session.agents:
-        from agenttree.core.operation_journal import current_journal
-        journal = current_journal()
-        response = (journal.run(journal.next_key("provider"), "provider.generate",
-                                (agent_id, provider.name, request),
-                                lambda: _provider_response(provider, request, False, agent_id=agent_id, strategy=strategy), agent_id=agent_id)
-                    if journal is not None else _provider_response(provider, request, False, agent_id=agent_id, strategy=strategy))
-    else:
-        response = session.generate(agent_id, provider, request, strategy, transcript=transcript)
+    with traffic_context(operation=strategy):
+        if session is None or agent_id is None or agent_id not in session.agents:
+            from agenttree.core.operation_journal import current_journal
+            journal = current_journal()
+            response = (journal.run(journal.next_key("provider"), "provider.generate",
+                                    (agent_id, provider.name, request),
+                                    lambda: _provider_response(provider, request, False, agent_id=agent_id, strategy=strategy), agent_id=agent_id)
+                        if journal is not None else _provider_response(provider, request, False, agent_id=agent_id, strategy=strategy))
+        else:
+            response = session.generate(agent_id, provider, request, strategy, transcript=transcript)
     check_execution()
     return response
 

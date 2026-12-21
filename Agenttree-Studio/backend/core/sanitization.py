@@ -8,6 +8,7 @@ from typing import Any
 
 _AUTHORIZATION = re.compile(r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;}]+")
 _URL_CREDENTIALS = re.compile(r"(https?://)[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
+_TOKEN_PREFIXES = re.compile(r"\b(?:ats_[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,})\b")
 _SENSITIVE_KEYS = {
     "authorization", "cookie", "password", "secret", "token", "api_key", "api-key",
     "x-api-key", "access_token", "refresh_token",
@@ -27,7 +28,8 @@ def sanitize_value(value: Any, sensitive_values: tuple[str, ...] = ()) -> Any:
             if secret:
                 cleaned = cleaned.replace(secret, "[REDACTED]")
         cleaned = _AUTHORIZATION.sub(r"\1[REDACTED]", cleaned)
-        return _URL_CREDENTIALS.sub(r"\1[REDACTED]@", cleaned)
+        cleaned = _URL_CREDENTIALS.sub(r"\1[REDACTED]@", cleaned)
+        return _TOKEN_PREFIXES.sub("[REDACTED]", cleaned)
     if isinstance(value, dict):
         return {
             str(key): (

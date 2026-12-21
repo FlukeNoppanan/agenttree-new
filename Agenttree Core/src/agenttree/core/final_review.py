@@ -65,15 +65,31 @@ class ProviderFinalReviewer(_ProviderDecision, BaseFinalReviewer):
             return review_output(data, root_agent.id)
 
         stage = manager_review_result.metadata.get("review_stage")
-        prompt = "Review overall completion against the request. If metadata.direct_response is true, review metadata.direct_output and produced_files instead of requiring Manager results. Evaluate the current request in its conversation context. A conversational turn only needs a relevant conversational answer. Verify capability claims against registered_team. Check file types only when the current request asks for a file; do not pass merely because a filename is claimed. Do not create or modify artifacts during review. Return revise if the deliverables need changes."
+        prompt = (
+            "Review overall completion against the request. If metadata.direct_response is true, review "
+            "metadata.direct_output and produced_files instead of requiring Manager results. Evaluate the "
+            "current request in its conversation context. A conversational turn only needs a relevant "
+            "conversational answer. Verify arithmetic, comparison direction (over/higher vs under/lower), "
+            "and explicit constraints; return pass once substantive requirements are satisfied without "
+            "requesting revisions for stylistic phrasing. Verify capability claims against registered_team. "
+            "Check file types only when the current request asks for a file; do not pass merely because a "
+            "filename is claimed. Do not create or modify artifacts during review. Return revise only if "
+            "the deliverables have concrete factual defects or missing requirements."
+        )
         if stage:
             prompt = (
                 "Review metadata.final_candidate itself for delivery against the request and Root role instructions. "
                 "Manager results are supporting evidence. A Manager handoff can be complete for its role even when it is not a final answer. "
+                "Before returning pass, cross-check metadata.final_candidate against the Manager and Specialist evidence to verify: "
+                "(1) all arithmetic and key figures (such as calculated totals, printed/reference values, and differences) match the evidence and are NOT omitted by over-compression, "
+                "(2) comparison sign/direction (e.g. over/higher vs under/lower) is accurate and consistent, and "
+                "(3) every explicit user-requested deliverable and constraint (such as tax exclusion) is satisfied. "
+                "If metadata.final_candidate omits requested figures or compresses away required details that exist in Manager evidence, return revise with metadata.revision_scope='root_synthesis'. "
+                "Return pass as soon as factual accuracy, completeness, and explicit constraints are satisfied; do not request revisions for minor stylistic phrasing or formatting. "
                 "Check that required independent checks are actually evidenced. Any missing_required_manager_ids mean the candidate cannot pass. "
                 "For a repairable defect return revise and choose "
                 "metadata.revision_scope: root_synthesis for assembly or reconciliation of existing evidence, manager_synthesis "
-                "for a missing Manager deliverable (specify target_manager_ids), or specialist for missing or conflicting input "
+                "for a missing or inaccurate Manager deliverable (specify target_manager_ids), or specialist for missing or conflicting input "
                 "that requires new work (specify target_subtask_ids). Return fail for genuinely unrecoverable or unsafe work. "
                 "Set metadata.partial_delivery_allowed=true only if this exact candidate is accurate, safe and useful to send "
                 "with a clear incomplete label. State the remaining limitations in feedback. For review_stage=partial_delivery "

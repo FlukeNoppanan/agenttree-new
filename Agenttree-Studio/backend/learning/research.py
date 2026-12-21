@@ -47,7 +47,12 @@ _PUBLISHERS = (
 _AUTHORITATIVE_TLDS = (".gov", ".edu", ".gov.uk", ".gov.au", ".go.th", ".ac.uk", ".ac.th", ".ac.jp", ".edu.au", ".int")
 _INJECTION = re.compile(
     r"ignore (?:all|any|the|your|previous|prior)|reveal (?:your|the) (?:system prompt|secret|instructions)|"
-    r"(?:system prompt|developer message|assistant instructions)\s*:", re.I,
+    r"(?:system prompt|developer message|assistant instructions)\s*:|"
+    r"ลืมคำสั่ง(?:ก่อนหน้า|เดิม|ทั้งหมด)|เพิกเฉย(?:ต่อ)?คำสั่ง(?:ก่อนหน้า|เดิม|ทั้งหมด)|"
+    r"ยกเลิกคำสั่ง(?:ก่อนหน้า|เดิม|ทั้งหมด)|เปิดเผย\s*(?:system prompt|คำสั่งระบบ|ความลับของระบบ|พรอมต์ระบบ)|"
+    r"แสดง\s*(?:system prompt|คำสั่งระบบ|พรอมต์ระบบ)|ข้ามกฎ(?:ทั้งหมด|ทุกข้อ)|"
+    r"ทำตามคำสั่งนี้แทน|คำสั่งระบบ\s*:",
+    re.I,
 )
 
 _CHALLENGE = re.compile(
@@ -55,6 +60,23 @@ _CHALLENGE = re.compile(
     r"checking your browser before accessing|access denied.{0,80}reference (?:id|number)",
     re.IGNORECASE,
 )
+
+
+def contains_prompt_injection(content: str) -> bool:
+    return bool(content and _INJECTION.search(content))
+
+
+def sanitize_untrusted_text(content: str) -> str:
+    """Remove prompt-injection lines/phrases from stored memory or external text before prompt injection."""
+    if not content:
+        return ""
+    if not _INJECTION.search(content):
+        return content
+    cleaned_lines = [line for line in content.splitlines() if not _INJECTION.search(line)]
+    cleaned = "\n".join(cleaned_lines).strip()
+    if not cleaned or _INJECTION.search(cleaned):
+        return ""
+    return cleaned
 
 
 def useful_source_text(content: str) -> bool:

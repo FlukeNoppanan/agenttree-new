@@ -4,10 +4,10 @@ uvicorn[standard]>=0.30,<1
 pydantic>=2.9,<3
 SQLAlchemy>=2.0,<3
 alembic>=1.14,<2
-cryptography>=44,<47
+cryptography>=50.0.0,<52
 argon2-cffi>=23.1,<26
 httpx>=0.28,<1
 psycopg[binary]>=3.2,<4
 
 # Bounded, isolated PDF text extraction for chat attachments.
-pypdf==6.19.0
+pypdf>=6.21.4,<8
