@@ -1,7 +1,10 @@
+import { ArrowUpRight } from "lucide-react"
 import { useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { api, ApiError, type ArchitectCatalog, type ArchitectKnowledge, type ExecutionMode, type TeamLifecycle, type TeamLifecycleScope } from "@/lib/api"
+import { summarizeFiveStepProgress } from "@/lib/chat-activity"
+import { FiveStepProgressList } from "@/components/chat-run-activity"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/select"
 import { useChatFirst } from "@/components/chat-first/experience"
@@ -66,10 +69,31 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   }
 
   const authorization = ready && !existing && !privateFiles && (canCreate||boundTeam)
+  const lifecycleProgress = lifecycle && preview
+    ? summarizeFiveStepProgress([], {
+        active: lifecycleBusy(lifecycle.state),
+        failed: lifecycle.state === "FAILED" || lifecycle.state === "BLOCKED",
+        cancelled: lifecycle.state === "CANCELLED",
+        lifecycleState: lifecycle.state,
+      })
+    : null
   if (!lifecycle && !authorization && !(ready&&privateFiles)) return null
-  return <section className="chat-requirement-card" aria-label={t("teamLifecycle.title")}>
+  return <section className={`chat-requirement-card${preview ? " cf-lifecycle-card" : ""}`} aria-label={t("teamLifecycle.title")}>
     {lifecycle && <>
-      <h2>{t(`teamLifecycle.states.${lifecycle.phase}`,{defaultValue:lifecycle.phase})}</h2>
+      <div className={preview ? "cf-progress-head" : undefined}>
+        <h2>{t(`teamLifecycle.states.${lifecycle.phase}`,{defaultValue:lifecycle.phase})}</h2>
+        {preview && lifecycleProgress && (
+          <div className="cf-progress-head-end">
+            <span className="cf-progress-counter">{lifecycleProgress.completedCount}/5</span>
+            {lifecycle.run_id && (
+              <Link className="cf-progress-run-link" to={`/executions/${encodeURIComponent(lifecycle.run_id)}?trace=1`}>
+                {t("chatFirst.viewRunDetails")} <ArrowUpRight size={13} aria-hidden="true" />
+              </Link>
+            )}
+          </div>
+        )}
+      </div>
+      {preview && lifecycleProgress && <FiveStepProgressList steps={lifecycleProgress.steps} />}
       {lifecycle.cancel_requested && (lifecycleBusy(lifecycle.state)||lifecycle.state==="TEAM_READY") && <p role="status">{t("teamLifecycle.stopping")}</p>}
       {lifecycle.error_code && <p role="alert">{t(`teamLifecycle.errors.${lifecycle.error_code}`,{defaultValue:lifecycle.error_code})}</p>}
       {lifecycle.knowledge_status && <p>{t(`teamLifecycle.knowledgeStates.${lifecycle.knowledge_status}`,{defaultValue:lifecycle.knowledge_status})}</p>}

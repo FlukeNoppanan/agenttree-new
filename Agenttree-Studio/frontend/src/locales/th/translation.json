@@ -20,7 +20,47 @@
     "teamValidated": "บันทึกและตรวจโครงสร้างแล้ว", "agents_other": "Agent {{count}} ตัว", "runLinks": "ประวัติการทำงาน",
     "useTeam": "ใช้ในแชต", "teamEmpty": "สร้างทีมเองหรือเริ่มแชตแล้วให้ AgentTree ออกแบบทีมตามโจทย์",
     "pendingFiles": "ไฟล์ที่ยังอัปโหลดไม่สำเร็จ {{names}}",
-    "researchAttempts": "ค้นคว้าภายนอก {{queries}} ครั้ง · พยายามเปิด {{checked}} หน้า · ดึงเนื้อหาจาก {{sources}} แหล่ง"
+    "researchAttempts": "ค้นคว้าภายนอก {{queries}} ครั้ง · พยายามเปิด {{checked}} หน้า · ดึงเนื้อหาจาก {{sources}} แหล่ง",
+    "teams": "ทีม AI",
+    "multiAgentTeams": "ทีม Multi-Agent",
+    "providersAndTools": "Provider และเครื่องมือ",
+    "moreAdmin": "เพิ่มเติม / ผู้ดูแล",
+    "settingsHub": {
+      "subtitle": "จัดการการตั้งค่า เครื่องมือ ทรัพยากรพื้นที่ทำงาน และเมนูผู้ดูแลระบบ",
+      "general": "ทั่วไปและบัญชี",
+      "workspace": "เครื่องมือและพื้นที่ทำงาน",
+      "admin": "ระบบและผู้ดูแล",
+      "preferences": "การตั้งค่าการใช้งาน",
+      "accountApiKeys": "บัญชีและ API Key",
+      "toolsMcp": "เครื่องมือและ MCP",
+      "learningMemory": "การเรียนรู้และความจำ",
+      "runtimeSettings": "การตั้งค่า Runtime"
+    },
+    "noModelConnected": "ยังไม่ได้เชื่อมต่อ Model",
+    "defaultTag": "ค่าเริ่มต้น",
+    "isDefaultModel": "เป็นค่าเริ่มต้นแล้ว",
+    "manageProviders": "จัดการ Provider",
+    "emptyProviderTitle": "เชื่อมต่อ AI Provider เพื่อเริ่มแชต",
+    "emptyProviderBody": "เชื่อมต่อ Ollama บนเครื่อง หรือ Cloud API (เช่น OpenAI, Anthropic, Gemini, OpenRouter) เพื่อเริ่มใช้งานแชตและสร้างทีม AI",
+    "connectProviderCta": "ตั้งค่า AI Provider",
+    "emptyProviderAdminHint": "กรุณาติดต่อผู้ดูแลระบบเพื่อเชื่อมต่อ AI Provider สำหรับพื้นที่ทำงานนี้",
+    "checkAgain": "ตรวจสอบอีกครั้ง",
+    "progressSteps": "ความคืบหน้าการทำงาน",
+    "viewRunDetails": "ดูรายละเอียดการทำงาน",
+    "steps": {
+      "understand": "เข้าใจโจทย์และวางแผน",
+      "organize": "จัดโครงสร้าง / ออกแบบทีม",
+      "work": "Agent กำลังทำงานและใช้เครื่องมือ",
+      "review": "ตรวจทานความถูกต้อง",
+      "answer": "สรุปคำตอบสุดท้าย"
+    },
+    "stepStatus": {
+      "completed": "เสร็จแล้ว",
+      "active": "กำลังทำ",
+      "waiting": "รอคิว",
+      "pending": "รอดำเนินการ",
+      "failed": "ไม่สำเร็จ"
+    }
   },
   "teamLifecycle": {
     "title": "วงจรทีม",

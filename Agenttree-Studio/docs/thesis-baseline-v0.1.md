@@ -12,7 +12,7 @@ This is the frozen generic platform baseline shared by all three thesis case stu
 
 | Repository | Branch at freeze | Exact revision | Application/package version |
 | --- | --- | --- | --- |
-| [AgentTree Studio](https://github.com/FlukeNoppanan/agenttree-studio) | `main` | `14d12c5e0bedbade2f3bcb736ebd222c5585fb74` | Studio `0.1.0` |
+| [AgentTree Studio](https://github.com/FlukeNoppanan/agenttree-studio) | `main` | `c6a85725456df2306a70332d6fcaed36531b04b5` | Studio `0.1.0` |
 | [AgentTree Core](https://github.com/FlukeNoppanan/Agenttree) | `main` | `f01856b99a079c01e00c60988d3657819c95a188` | Core `0.2.2` alpha |
 
 Both repositories use the local annotated tag **`thesis-baseline-v0.1`**. The Studio revision above is a Git `export-subst` field: `git archive` substitutes the exact commit containing this manifest. In a normal checkout, resolve the immutable reference with `git rev-parse 'thesis-baseline-v0.1^{commit}'`. Do not mistake the literal substitution field for a SHA. A commit cannot embed its own resulting hash without changing that hash; an extra correction commit cannot solve that recursion. This manifest uses Git's deterministic revision substitution instead of recording an incorrect pre-manifest SHA.

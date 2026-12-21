@@ -20,7 +20,47 @@
     "teamValidated": "Saved and validated", "agents_one": "{{count}} agent", "agents_other": "{{count}} agents", "runLinks": "Execution history",
     "useTeam": "Use in chat", "teamEmpty": "Create a team or start a chat and let AgentTree design one for the task.",
     "pendingFiles": "Still waiting to upload {{names}}",
-    "researchAttempts": "External research · {{queries}} searches · {{checked}} pages attempted · {{sources}} distinct sources extracted"
+    "researchAttempts": "External research · {{queries}} searches · {{checked}} pages attempted · {{sources}} distinct sources extracted",
+    "teams": "Teams",
+    "multiAgentTeams": "Multi-Agent Teams",
+    "providersAndTools": "Providers & Tools",
+    "moreAdmin": "More / Admin",
+    "settingsHub": {
+      "subtitle": "Manage preferences, tools, workspace resources, and administration.",
+      "general": "General & Account",
+      "workspace": "Tools & Workspace",
+      "admin": "System & Admin",
+      "preferences": "Preferences",
+      "accountApiKeys": "Account & API Keys",
+      "toolsMcp": "Tools & MCP",
+      "learningMemory": "Learning & Memory",
+      "runtimeSettings": "Runtime Settings"
+    },
+    "noModelConnected": "No model connected",
+    "defaultTag": "Default",
+    "isDefaultModel": "Current default",
+    "manageProviders": "Manage providers",
+    "emptyProviderTitle": "Connect an AI provider to start chatting",
+    "emptyProviderBody": "Configure local Ollama or a cloud API provider (OpenAI, Anthropic, Gemini, OpenRouter) to start chatting and building AI teams.",
+    "connectProviderCta": "Connect AI Provider",
+    "emptyProviderAdminHint": "Ask an administrator to connect a model provider for this workspace.",
+    "checkAgain": "Check again",
+    "progressSteps": "Execution progress",
+    "viewRunDetails": "View run details",
+    "steps": {
+      "understand": "Understanding & Planning",
+      "organize": "Team / Task Organization",
+      "work": "Agents Working & Tools",
+      "review": "Reviewing & Refining",
+      "answer": "Synthesizing Final Answer"
+    },
+    "stepStatus": {
+      "completed": "Done",
+      "active": "Running",
+      "waiting": "Waiting",
+      "pending": "Pending",
+      "failed": "Failed"
+    }
   },
   "teamLifecycle": {
     "title": "Team lifecycle",

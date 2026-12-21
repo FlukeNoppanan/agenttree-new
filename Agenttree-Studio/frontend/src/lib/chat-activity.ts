@@ -100,3 +100,109 @@ export function describeChatActivity(events: LiveEvent[]) {
     milestones: milestones.slice(-16),
   }
 }
+
+export type ProgressStageId = "understand" | "organize" | "work" | "review" | "answer"
+export type ProgressStageStatus = "completed" | "active" | "waiting" | "pending" | "failed"
+
+export interface FiveStepProgressItem {
+  id: ProgressStageId
+  status: ProgressStageStatus
+}
+
+export interface FiveStepProgressSummary {
+  steps: FiveStepProgressItem[]
+  completedCount: number
+  currentStep: ProgressStageId
+  waiting: boolean
+}
+
+const STAGE_ORDER: readonly ProgressStageId[] = [
+  "understand",
+  "organize",
+  "work",
+  "review",
+  "answer",
+] as const
+
+const STEP_TO_STAGE_INDEX: Partial<Record<Step, number>> = {
+  received: 0,
+  understand: 0,
+  planning: 0,
+  routing: 0,
+  organize: 1,
+  work: 2,
+  tool: 2,
+  toolDone: 2,
+  gather: 2,
+  review: 3,
+  revise: 3,
+  adjust: 3,
+  answer: 4,
+  ready: 4,
+  completed: 4,
+}
+
+const LIFECYCLE_TO_STAGE_INDEX: Record<string, number> = {
+  QUEUED: 0,
+  DESIGNING: 1,
+  SAVING: 1,
+  VALIDATING: 1,
+  AWAITING_APPROVAL: 1,
+  BINDING: 1,
+  TEAM_READY: 1,
+  STARTING: 2,
+  EXECUTING: 2,
+  COMPLETED: 4,
+}
+
+export function summarizeFiveStepProgress(
+  events: LiveEvent[],
+  options: {
+    active: boolean
+    failed?: boolean
+    cancelled?: boolean
+    lifecycleState?: string | null
+  },
+): FiveStepProgressSummary {
+  const { active, failed = false, cancelled = false, lifecycleState } = options
+  const { milestones } = describeChatActivity(events)
+  let highestIndex = 0
+
+  for (const item of milestones) {
+    const idx = STEP_TO_STAGE_INDEX[item.step]
+    if (idx !== undefined && idx > highestIndex) highestIndex = idx
+  }
+
+  if (lifecycleState && Object.hasOwn(LIFECYCLE_TO_STAGE_INDEX, lifecycleState)) {
+    const lifecycleIdx = LIFECYCLE_TO_STAGE_INDEX[lifecycleState]
+    if (lifecycleIdx > highestIndex) highestIndex = lifecycleIdx
+  }
+
+  const waiting = waitingProviderRequests(events).length > 0 || lifecycleState === "AWAITING_APPROVAL"
+  const finishedCleanly = (!active && !failed && !cancelled) || lifecycleState === "COMPLETED"
+
+  const steps: FiveStepProgressItem[] = STAGE_ORDER.map((id, index) => {
+    if (finishedCleanly) return { id, status: "completed" }
+    if (failed) {
+      if (index < highestIndex) return { id, status: "completed" }
+      if (index === highestIndex) return { id, status: "failed" }
+      return { id, status: "pending" }
+    }
+    if (cancelled) {
+      return { id, status: index < highestIndex ? "completed" : "pending" }
+    }
+    if (index < highestIndex) return { id, status: "completed" }
+    if (index === highestIndex) return { id, status: waiting ? "waiting" : "active" }
+    return { id, status: "pending" }
+  })
+
+  const completedCount = steps.filter(step => step.status === "completed").length
+  const currentStep = finishedCleanly ? "answer" : STAGE_ORDER[highestIndex]
+
+  return {
+    steps,
+    completedCount,
+    currentStep,
+    waiting,
+  }
+}

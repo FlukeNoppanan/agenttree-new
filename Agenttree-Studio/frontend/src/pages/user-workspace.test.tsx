@@ -216,7 +216,8 @@ it("submits typed clarification choices for the current requirement version",asy
 
 it("restores an Assistant turn and ignores older streamed snapshots",async()=>{
  const stream=new EventTarget()
- vi.stubGlobal("EventSource",class {addEventListener=stream.addEventListener.bind(stream);close=vi.fn()})
+ const listen=vi.fn(stream.addEventListener.bind(stream))
+ vi.stubGlobal("EventSource",class {addEventListener=listen;close=vi.fn()})
  const direct={...saved,tree_id:null,messages:saved.messages.map(message=>({...message,run_id:null}))}
  const active={id:"a",phase:"running" as const,model_id:"model-1",preview:"Saved prefix",sequence:3}
  const running={...direct,messages:[direct.messages[0],{...direct.messages[1],text:"",status:"running"}],
@@ -224,12 +225,13 @@ it("restores an Assistant turn and ignores older streamed snapshots",async()=>{
  const receive=vi.spyOn(api,"getChatSession").mockResolvedValue(running)
  mount(<UserChatPage/>,"/chat?session=room-1")
  await screen.findByText("Saved prefix")
+ await waitFor(()=>expect(listen).toHaveBeenCalledWith("assistant.snapshot",expect.any(Function)))
  const emit=(event:string, data:object)=>stream.dispatchEvent(new MessageEvent(event,{data:JSON.stringify(data)}))
  act(()=>{
   emit("assistant.snapshot",{...active,preview:"New streamed text",sequence:5})
   emit("assistant.snapshot",{...active,preview:"Older snapshot",sequence:4})
  })
- expect(screen.getByText("New streamed text")).toBeVisible()
+ expect(await screen.findByText("New streamed text")).toBeVisible()
  expect(screen.queryByText("Older snapshot")).not.toBeInTheDocument()
  receive.mockResolvedValue({...direct,conversation:{state:"DIRECT_CHAT",active_turn:null}})
  act(()=>emit("assistant.finished",{}))

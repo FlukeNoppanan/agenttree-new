@@ -12,7 +12,10 @@ import { configurationIssue, ExecutionDiagnostic } from "@/components/live/execu
 import { describeChatActivity, isChatActivityEvent, mergeChatActivity } from "@/lib/chat-activity"
 import { loadChatDraft, loadChatSubmission, saveChatDraft, type ChatSubmission } from "@/lib/chat-drafts"
 import { useChatFirst } from "@/components/chat-first/experience"
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { useChatFirstBridge } from "@/components/chat-first/context"
+import { TopBarModelSelector } from "@/components/chat-first/model-selector"
+import { ProviderEmptyState } from "@/components/chat-first/provider-empty-state"
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { Plus, Copy, ArrowUp, Square, PanelLeft, X, Paperclip, Search, Info, FileText, ListTree, Sparkles, ArrowUpRight, ArrowDown, Ellipsis, SlidersHorizontal, Bot, PanelRight, History } from "lucide-react"
@@ -44,6 +47,7 @@ function requestIdentity() {
 export function UserChatPage() {
  const { user } = useAuth()
  const preview = useChatFirst()
+ const { hasTopBarHost, setModelControl, bumpHistory, setTopBarAction } = useChatFirstBridge()
  const location = useLocation()
  const {t, i18n}=useTranslation(); const [params,setParams]=useSearchParams(); const selected=params.get("session")
  const panel = params.get("panel")
@@ -99,8 +103,10 @@ export function UserChatPage() {
  const ready=catalog?.trees.filter(item=>item.ready)||[]
  const tree=session ? session.tree_id ?? "" : treeChoice
  const needsAssistant=!tree||session?.lifecycle!==undefined&&session?.lifecycle!==null||session?.conversation?.bound_version_id!==undefined
- const preferredModel=session ? session.conversation?.model_id ?? "" : modelChoice ?? assistantModels?.default_model_id ?? ""
- const reportChatError=useEffectEvent((key: string)=>setError(t(key)))
+  const preferredModel=session ? session.conversation?.model_id ?? "" : modelChoice ?? assistantModels?.default_model_id ?? ""
+  const canConfigureProviders = Boolean(user?.is_admin || user?.permissions?.includes("manage_providers_models"))
+  const noProvidersConnected = Boolean(preview && needsAssistant && assistantModels && assistantModels.models.length === 0)
+  const reportChatError=useEffectEvent((key: string)=>setError(t(key)))
  function setInput(value: string) {
   setInputState(value)
   saveChatDraft(draftKey, value)
@@ -320,9 +326,10 @@ export function UserChatPage() {
     ? await (retryOf ? api.sendChatMessage(room.id,text,mode,request.id,ids,retryOf) : api.sendChatMessage(room.id,text,mode,request.id,ids))
     : await api.sendChatMessage(room.id,text,mode,request.id,ids,undefined,{retry_of_assistant_id:retryOf,share_attachments_with_cloud:share})
    if(current!==epoch.current)return
-   saveChatDraft(submissionKey, "");saveChatDraft(roomDraft, "")
-   apply(saved);setInput("");setUploads([]);setShareFiles(false);setPreparedRetry("");setSubmissionIssue(undefined);retry.current=null
-   if(!preview && selected!==saved.id){selectedAfterSend.current=saved.id;setParams({session:saved.id})}
+    saveChatDraft(submissionKey, "");saveChatDraft(roomDraft, "")
+    apply(saved);setInput("");setUploads([]);setShareFiles(false);setPreparedRetry("");setSubmissionIssue(undefined);retry.current=null
+    if (preview) bumpHistory()
+    if(!preview && selected!==saved.id){selectedAfterSend.current=saved.id;setParams({session:saved.id})}
   }catch(cause){if(current===epoch.current){
    if (cause instanceof ApiError && configurationIssue(cause.code)) setSubmissionIssue(cause.code)
    else setError(cause instanceof ApiError && !tree ? cause.message : t(cause instanceof ApiError && [403,404,409].includes(cause.status) ? "workspace.treeUnavailable" : "workspace.submitFailed"))
@@ -517,11 +524,55 @@ export function UserChatPage() {
    setHistoryFeedback(t("conversation.deleted"))
   }
   void loadHistory()
+  if (preview) bumpHistory()
  }
+ const selectModelCallback = useEffectEvent((value: string) => { void selectAssistantModel(value) })
+ const saveDefaultCallback = useEffectEvent(() => { void saveAssistantDefault() })
+ const retryModelsCallback = useEffectEvent(() => { void loadAssistantModels() })
+ const handleSelectModel = useCallback((value: string) => { selectModelCallback(value) }, [])
+ const handleSaveDefault = useCallback(() => { saveDefaultCallback() }, [])
+ const handleRetryModels = useCallback(() => { retryModelsCallback() }, [])
+ const modelControlValue = useMemo(() => ({
+  models: assistantModels,
+  value: preferredModel,
+  busy,
+  error: modelsError,
+  localOnly: Boolean(assistantState?.local_only),
+  canConfigureProviders,
+  onSelect: handleSelectModel,
+  onSaveDefault: handleSaveDefault,
+  onRetry: handleRetryModels,
+ }), [assistantModels, preferredModel, busy, modelsError, assistantState?.local_only, canConfigureProviders, handleSelectModel, handleSaveDefault, handleRetryModels])
+ useEffect(() => {
+  if (!preview || !hasTopBarHost) return
+  if (needsAssistant) setModelControl(modelControlValue)
+  else setModelControl(null)
+  return () => setModelControl(null)
+ }, [preview, hasTopBarHost, needsAssistant, modelControlValue, setModelControl])
+ useEffect(() => {
+  if (!preview || !hasTopBarHost) return
+  if (activityRunId || session?.lifecycle) {
+   setTopBarAction(
+    <button
+     className="cf-icon"
+     type="button"
+     aria-label={t("chatFirst.inspector")}
+     title={t("chatFirst.inspector")}
+     aria-expanded={inspector}
+     onClick={() => setInspector(value => !value)}
+    >
+     <PanelRight size={18} />
+    </button>
+   )
+  } else {
+   setTopBarAction(null)
+  }
+  return () => setTopBarAction(null)
+ }, [preview, hasTopBarHost, activityRunId, session?.lifecycle, inspector, setTopBarAction, t])
  const chosenHistory = history.items.filter(item => pickedHistory.includes(item.id))
  const groups = (["today", "yesterday", "earlier"] as const).map(group => [group,history.items.filter(item=>historyGroup(item.updated_at)===group)] as const).filter(([,items])=>items.length)
  const teamInfo = (catalog?.visible_teams ?? catalog?.trees ?? []).find(item=>item.id===tree)
- const canCompose = !busy && (needsAssistant || ready.some(item => item.id === tree)) && (!selected || Boolean(session))
+ const canCompose = !busy && !noProvidersConnected && (needsAssistant || ready.some(item => item.id === tree)) && (!selected || Boolean(session))
  const [copied, setCopied] = useState("")
  async function copyReply(id: string, text: string) {
   try { await navigator.clipboard.writeText(text); setCopied(id) }
@@ -583,13 +634,17 @@ export function UserChatPage() {
    {historyAction && <ChatHistoryDialog action={historyAction} updated={historyUpdated} openConversation={openConversation}
      close={()=>{setHistoryAction(undefined);setHistoryMenu(undefined)}} />}
    <div className="chat-thread">
-     <header className="chat-thread-header">
-       <button className="chat-icon-action" aria-label={t("chatUi.history")} title={t("chatUi.history")} aria-expanded={historyOpen} aria-controls={historyOpen?"chat-history":undefined}
-         onClick={()=>{if(historyOpen) closeHistory();else setHistoryOpen(true)}}>{preview ? <History size={18}/> : <PanelLeft size={18}/>}</button>
-       {preview ? <strong className="cf-thread-title">{session?.title || t("workspace.newChat")}</strong> :
+     {(!preview || !hasTopBarHost || Boolean(teamInfo?.description) || historyOpen) && <header className="chat-thread-header">
+       {(!preview || !hasTopBarHost || historyOpen) && <button className="chat-icon-action" aria-label={t("chatUi.history")} title={t("chatUi.history")} aria-expanded={historyOpen} aria-controls={historyOpen?"chat-history":undefined}
+         onClick={()=>{if(historyOpen) closeHistory();else setHistoryOpen(true)}}>{preview ? <History size={18}/> : <PanelLeft size={18}/>}</button>}
+       {preview ? (
+         <>
+           {!hasTopBarHost && needsAssistant ? <TopBarModelSelector control={modelControlValue} /> : <strong className="cf-thread-title">{session?.title || t("workspace.newChat")}</strong>}
+         </>
+       ) :
          <button className="chat-new-action" disabled={sending||uploading||restoring} aria-label={t("workspace.newChat")} title={t("workspace.newChat")}
            onClick={()=>{reset();composer.current?.focus()}}><Plus size={18}/><span>{t("workspace.newChat")}</span></button>}
-       {preview && (activityRunId || session?.lifecycle) && <button className="chat-icon-action cf-inspector-toggle" type="button"
+       {preview && !hasTopBarHost && (activityRunId || session?.lifecycle) && <button className="chat-icon-action cf-inspector-toggle" type="button"
          aria-label={t("chatFirst.inspector")} aria-expanded={inspector} onClick={()=>setInspector(value=>!value)}><PanelRight size={18}/></button>}
        <div className="chat-team-control" hidden={preview}>
         {!preview && <>
@@ -608,13 +663,16 @@ export function UserChatPage() {
            <option value="fast">{t("phase61.mode.fast")}</option><option value="deep">{t("phase61.mode.deep")}</option>
          </Select>
        </div>}
-     </header>
+     </header>}
      <div className="chat-transcript" ref={transcript} role="log" aria-label={t("workspace.conversation")} aria-live="polite" onScroll={event=>{
        const panel=event.currentTarget
        pinned.current=panel.scrollHeight-panel.clientHeight-panel.scrollTop<112
        setShowLatest(!pinned.current)
      }}>
-       {restoring ? <MotionLoading scene="chat" label={t("chatUi.historyLoading")}/> : !session?.messages.length && !sending &&
+       {restoring ? <MotionLoading scene="chat" label={t("chatUi.historyLoading")}/> : !session?.messages.length && !sending && (
+         noProvidersConnected ? (
+           <ProviderEmptyState canConfigure={canConfigureProviders} busy={modelBusy} onRetry={handleRetryModels} />
+         ) : (
          <section className="chat-welcome">
            {preview ? <div className="cf-welcome-mark" aria-hidden="true"><Bot size={28}/></div> : <>
              <WinterStage scene="chat" />
@@ -625,7 +683,9 @@ export function UserChatPage() {
            <div className="chat-quick-prompts">{suggestions.map(({key,icon:Icon})=><button key={key} disabled={!canCompose} onClick={()=>{
              setInput(t(`workspace.prompt.${key}`));composer.current?.focus()
            }}><Icon size={17} aria-hidden="true"/><span>{t(`workspace.suggestion.${key}`)}</span><ArrowUpRight size={14} aria-hidden="true"/></button>)}</div>
-         </section>}
+         </section>
+         )
+       )}
        <div className="chat-message-column">
          {session?.messages.map(message => {
            const assistant = message.role === "assistant"
@@ -693,7 +753,7 @@ export function UserChatPage() {
        {preparedRetry&&input.trim()&&<p role="status" className="chat-compose-note">{t("phase61.retryPrepared")}</p>}
        {catalogError&&tree&&<p role="alert" className="chat-compose-note">{t("workspace.loadError")} <button onClick={()=>void reload()}>{t("workspace.retry")}</button></p>}
        {error&&<p role="alert" className="chat-compose-note">{error}</p>}
-       {needsAssistant && <div className="chat-assistant-settings">
+       {!preview && needsAssistant && <div className="chat-assistant-settings">
          <div className="chat-assistant-selection">
            <Select aria-label={t("assistantChat.model")} value={preferredModel} disabled={busy||!assistantModels} onChange={event=>void selectAssistantModel(event.target.value)}>
              <option value="">{t("assistantChat.auto")}</option>

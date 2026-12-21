@@ -1,42 +1,122 @@
-import { ArrowLeft, Bot, Brain, ChevronDown, MessageSquare, Network, PanelLeft, Plus, Settings2, Shapes, ShieldCheck, UserRound, X } from "lucide-react"
-import { Suspense, useEffect, useRef, useState } from "react"
+import {
+  Activity,
+  Bot,
+  Ellipsis,
+  Network,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings,
+  UserRound,
+  X,
+} from "lucide-react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
+import { ChatHistoryDialog, type HistoryAction } from "@/components/chat-history-dialog"
 import { LanguageSelect } from "@/components/language-select"
+import { Button } from "@/components/ui/button"
+import { api, type ChatHistory } from "@/lib/api"
+import { ChatFirstBridge, type TopBarModelControl } from "./context"
+import { TopBarModelSelector } from "./model-selector"
+import { SettingsHubDialog } from "./settings-hub-dialog"
 import "./tokens.css"
+
+function historyGroup(value: string, today = new Date()) {
+  const date = new Date(value)
+  const previous = new Date(today)
+  previous.setDate(previous.getDate() - 1)
+  return date.toDateString() === today.toDateString()
+    ? "today"
+    : date.toDateString() === previous.toDateString()
+      ? "yesterday"
+      : "earlier"
+}
 
 export function ChatFirstLayout() {
   const { t } = useTranslation()
-  const { user, can } = useAuth()
+  const { can } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [compact, setCompact] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [modelControl, setModelControl] = useState<TopBarModelControl | null>(null)
+  const [topBarAction, setTopBarAction] = useState<ReactNode | null>(null)
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const [history, setHistory] = useState<ChatHistory>({ items: [], next_offset: null })
+  const [historyQuery, setHistoryQuery] = useState("")
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyError, setHistoryError] = useState(false)
+  const [historyMenu, setHistoryMenu] = useState<string>()
+  const [historyAction, setHistoryAction] = useState<HistoryAction>()
+
   const drawer = useRef<HTMLDialogElement>(null)
   const shell = useRef<HTMLDivElement>(null)
   const navigationToggle = useRef<HTMLButtonElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const historyRequest = useRef(0)
+
   const chat = location.pathname === "/chat" || location.pathname === "/"
   const chatParams = new URLSearchParams(location.search)
-  const session = chat ? chatParams.get("session") : null
-  const conversationsOpen = chat && chatParams.has("panel")
-  const history = (find = false) => {
-    const params = new URLSearchParams({ panel: find ? "search" : "history" })
-    if (session) params.set("session", session)
-    return `/chat?${params}`
-  }
-  const searchPath = history(true)
+  const activeSession = chat ? chatParams.get("session") : null
+
+  const bumpHistory = useCallback(() => {
+    setHistoryVersion(value => value + 1)
+  }, [])
+
+  const loadSidebarHistory = useCallback(async (append = false, term = "") => {
+    const request = ++historyRequest.current
+    setHistoryBusy(true)
+    setHistoryError(false)
+    try {
+      const offset = append ? history.next_offset || 0 : 0
+      const result = await api.chatHistory(offset, term.trim())
+      if (request !== historyRequest.current || !result || !Array.isArray(result.items)) return
+      setHistory(previous => ({
+        ...result,
+        items: append
+          ? [...new Map([...previous.items, ...result.items].map(item => [item.id, item])).values()]
+          : result.items,
+      }))
+    } catch {
+      if (request === historyRequest.current) setHistoryError(true)
+    } finally {
+      if (request === historyRequest.current) setHistoryBusy(false)
+    }
+  }, [history.next_offset])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadSidebarHistory(false, historyQuery)
+    }, historyQuery.trim() ? 180 : 0)
+    return () => {
+      clearTimeout(timer)
+      historyRequest.current++
+    }
+  }, [historyQuery, historyVersion, activeSession, loadSidebarHistory])
+
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault()
-        navigate(searchPath)
-        if (drawer.current?.open) drawer.current.close()
+        if (window.matchMedia("(max-width: 800px)").matches) {
+          if (!drawer.current?.open) drawer.current?.showModal()
+        } else {
+          setCompact(false)
+        }
+        requestAnimationFrame(() => searchInput.current?.focus())
       }
     }
     window.addEventListener("keydown", shortcut)
     return () => window.removeEventListener("keydown", shortcut)
-  }, [navigate, searchPath])
-  useEffect(() => { if (drawer.current?.open) drawer.current.close() }, [location.key])
+  }, [])
+
+  useEffect(() => {
+    if (drawer.current?.open) drawer.current.close()
+    setHistoryMenu(undefined)
+  }, [location.key])
+
   useEffect(() => {
     const viewport = window.visualViewport
     if (!viewport) return
@@ -53,58 +133,328 @@ export function ChatFirstLayout() {
     return () => viewport.removeEventListener("resize", sync)
   }, [])
 
-  function links() {
-    return <>
-      <Link className="cf-new" to="/chat" state={{ focusComposer: true }}><Plus size={17} />{t("workspace.newChat")}</Link>
-      <Link className="cf-nav-item" to={history()} aria-current={conversationsOpen ? "page" : undefined}><MessageSquare size={17} />{t("chatFirst.conversations")}</Link>
-      <div className="cf-nav-rule" />
-      {can("manage_trees_agents") && <NavLink className="cf-nav-item" to="/trees"><Bot size={17} />{t("chatFirst.multiAgent")}</NavLink>}
-      {can("manage_trees_agents") && <NavLink className="cf-nav-item" to="/learning"><Brain size={17} />{t("nav.learning")}</NavLink>}
-      <NavLink className="cf-nav-item" to="/capabilities"><Shapes size={17} />{t("chatFirst.capabilities")}</NavLink>
-      {can("manage_providers_models") && <NavLink className="cf-nav-item" to="/providers"><Network size={17} />{t("chatFirst.providerManagement")}</NavLink>}
-      <NavLink className="cf-nav-item" to="/preferences"><Settings2 size={17} />{t("nav.settings")}</NavLink>
-      <details className="cf-nav-advanced">
-        <summary className="cf-nav-item"><ShieldCheck size={17}/>{t("chatFirst.advanced")}<ChevronDown size={14}/></summary>
-        <NavLink className="cf-nav-item" to="/dashboard">{t("nav.dashboard")}</NavLink>
-        <NavLink className="cf-nav-item" to="/apps">{t("nav.apps")}</NavLink>
-        <NavLink className="cf-nav-item" to="/getting-started">{t("chatFirst.gettingStarted")}</NavLink>
-        {can("manage_trees_agents") && <NavLink className="cf-nav-item" to="/templates">{t("nav.templates")}</NavLink>}
-        {can("view_executions") && <NavLink className="cf-nav-item" to="/executions">{t("nav.runs")}</NavLink>}
-        {user?.is_admin && <NavLink className="cf-nav-item" to="/system-health">{t("chatFirst.observatory")}</NavLink>}
-        {user?.is_admin && <NavLink className="cf-nav-item" to="/users">{t("chatFirst.users")}</NavLink>}
-        {user?.is_admin && <NavLink className="cf-nav-item" to="/security-events">{t("audit.title")}</NavLink>}
-        <Link className="cf-nav-item" to="/workspace?layout=legacy"><ArrowLeft size={16}/>{t("chatFirst.legacy")}</Link>
-      </details>
-    </>
+  const openConversation = useCallback((id: string) => {
+    setHistoryMenu(undefined)
+    navigate(`/chat?session=${encodeURIComponent(id)}`)
+    if (drawer.current?.open) drawer.current.close()
+  }, [navigate])
+
+  const onHistoryUpdated = useCallback((action: HistoryAction, title?: string) => {
+    setHistoryAction(undefined)
+    setHistoryMenu(undefined)
+    const ids = new Set(action.items.map(item => item.id))
+    if (action.kind === "rename" && title) {
+      setHistory(previous => ({
+        ...previous,
+        items: previous.items.map(item => (ids.has(item.id) ? { ...item, title } : item)),
+      }))
+    } else {
+      setHistory(previous => ({
+        ...previous,
+        items: previous.items.filter(item => !ids.has(item.id)),
+      }))
+      if (activeSession && ids.has(activeSession)) {
+        navigate("/chat", { replace: true, state: { focusComposer: true } })
+      }
+    }
+    bumpHistory()
+  }, [activeSession, navigate, bumpHistory])
+
+  const groupedHistory = useMemo(
+    () =>
+      (["today", "yesterday", "earlier"] as const)
+        .map(group => [group, history.items.filter(item => historyGroup(item.updated_at) === group)] as const)
+        .filter(([, items]) => items.length > 0),
+    [history.items],
+  )
+
+  const bridgeValue = useMemo(
+    () => ({
+      hasTopBarHost: true,
+      modelControl,
+      setModelControl,
+      historyVersion,
+      bumpHistory,
+      topBarAction,
+      setTopBarAction,
+    }),
+    [modelControl, historyVersion, bumpHistory, topBarAction],
+  )
+
+  const showProviders = can("manage_providers_models")
+
+  function openSettings() {
+    if (drawer.current?.open) drawer.current.close()
+    setSettingsOpen(true)
   }
-  return <div ref={shell} className="cf-shell" data-compact={compact} data-chat={chat}>
-    <a className="studio-skip" href="#studio-main">{t("phase4.skip")}</a>
-    <aside className="cf-rail" aria-label={t("chatFirst.navigation")}>
-      <Link to="/chat" className="cf-identity"><span aria-hidden="true" className="cf-brand"><Bot size={18}/></span>AgentTree</Link>
-      <nav>{links()}</nav>
-    </aside>
-    <div className="cf-workspace">
-      <header className="cf-bar">
-        <button ref={navigationToggle} type="button" aria-label={t("chatFirst.navigation")} aria-controls="cf-drawer"
-          className="cf-icon" onClick={() => {
-            if (window.matchMedia("(max-width: 800px)").matches) drawer.current?.showModal()
-            else setCompact(value => !value)
-          }}><PanelLeft size={18}/></button>
-        <span className="cf-bar-title">{chat ? t("nav.chat") : "AgentTree"}</span>
-        <div className="cf-language"><LanguageSelect compact /></div>
-        <NavLink className="cf-icon" to="/account" aria-label={t("chatFirst.account")} title={t("chatFirst.account")}><UserRound size={18} /></NavLink>
-      </header>
-      <main id="studio-main" className="cf-main" tabIndex={-1}>
-        <Suspense fallback={<p className="cf-loading" role="status">{t("common.loading")}</p>}><Outlet /></Suspense>
-      </main>
-    </div>
-    <dialog id="cf-drawer" ref={drawer} className="cf-drawer" aria-label={t("chatFirst.navigation")}
-      onClose={() => navigationToggle.current?.focus()} onKeyDown={event => {
-        if (event.key === "Escape") { event.preventDefault(); drawer.current?.close() }
-      }}>
-      <div className="cf-drawer-head"><span className="cf-identity">AgentTree</span>
-        <button type="button" className="cf-icon" aria-label={t("common.close")} onClick={() => drawer.current?.close()}><X size={20}/></button></div>
-      <nav>{links()}</nav>
-    </dialog>
-  </div>
+
+  function renderSidebarContent(isDrawer: boolean) {
+    return (
+      <>
+        <Link className="cf-new" to="/chat" state={{ focusComposer: true }}>
+          <Plus size={16} aria-hidden="true" />
+          <span>{t("workspace.newChat")}</span>
+        </Link>
+
+        <div className="cf-history-section" aria-label={t("chatUi.history")}>
+          <div className="cf-history-head">
+            <Link className="cf-history-title" to="/chat?panel=history">
+              {t("chatFirst.conversations")}
+            </Link>
+          </div>
+          <label className="cf-history-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              ref={isDrawer ? undefined : searchInput}
+              type="search"
+              aria-label={t("chat612.search")}
+              placeholder={t("chat612.search")}
+              maxLength={120}
+              value={historyQuery}
+              onChange={event => setHistoryQuery(event.target.value)}
+            />
+          </label>
+
+          <div className="cf-history-list" aria-busy={historyBusy}>
+            {historyBusy && !history.items.length && (
+              <p className="cf-history-state" role="status">{t("chatUi.historyLoading")}</p>
+            )}
+            {historyError && !history.items.length && (
+              <p className="cf-history-state">
+                <span>{t("chatUi.historyError")}</span>{" "}
+                <button type="button" className="cf-history-retry" onClick={() => void loadSidebarHistory(false, historyQuery)}>
+                  {t("workspace.retry")}
+                </button>
+              </p>
+            )}
+            {!historyBusy && !historyError && !history.items.length && (
+              <p className="cf-history-state">
+                {t(historyQuery.trim() ? "chat612.noMatches" : "chatUi.historyEmpty")}
+              </p>
+            )}
+
+            {groupedHistory.map(([group, items]) => (
+              <section key={group} className="cf-history-group">
+                <h3>{t(`chat612.${group}`)}</h3>
+                <ul>
+                  {items.map(item => {
+                    const isCurrent = item.id === activeSession
+                    const menuOpen = historyMenu === item.id
+                    return (
+                      <li key={item.id} className="cf-history-row" data-current={isCurrent}>
+                        <button
+                          type="button"
+                          className="cf-history-item"
+                          aria-current={isCurrent ? "page" : undefined}
+                          disabled={!item.available}
+                          title={item.title}
+                          onClick={() => openConversation(item.id)}
+                        >
+                          <span>{item.title}</span>
+                        </button>
+                        <div className="cf-history-menu-wrap">
+                          <button
+                            type="button"
+                            className="cf-history-more"
+                            aria-label={t("conversation.actions", { title: item.title })}
+                            aria-expanded={menuOpen}
+                            onClick={() => setHistoryMenu(value => (value === item.id ? undefined : item.id))}
+                            onKeyDown={event => {
+                              if (event.key === "Escape") setHistoryMenu(undefined)
+                            }}
+                          >
+                            <Ellipsis size={15} aria-hidden="true" />
+                          </button>
+                          {menuOpen && (
+                            <div
+                              className="cf-history-popover"
+                              onKeyDown={event => {
+                                if (event.key === "Escape") setHistoryMenu(undefined)
+                              }}
+                            >
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setHistoryMenu(undefined)
+                                  setHistoryAction({ kind: "rename", items: [item] })
+                                }}
+                              >
+                                {t("conversation.rename")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setHistoryMenu(undefined)
+                                  setHistoryAction({ kind: "delete", items: [item] })
+                                }}
+                              >
+                                {t("conversation.delete")}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
+
+            {history.next_offset !== null && (
+              <button
+                type="button"
+                className="cf-history-load-more"
+                disabled={historyBusy}
+                onClick={() => void loadSidebarHistory(true, historyQuery)}
+              >
+                {t("chatUi.loadMore")}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="cf-nav-footer">
+          <div className="cf-nav-rule" />
+          {can("manage_trees_agents") && (
+            <NavLink className="cf-nav-item" to="/trees">
+              <Bot size={16} aria-hidden="true" />
+              <span>{t("chatFirst.multiAgentTeams")}</span>
+            </NavLink>
+          )}
+          {can("view_executions") && (
+            <NavLink className="cf-nav-item" to="/executions">
+              <Activity size={16} aria-hidden="true" />
+              <span>{t("nav.runs")}</span>
+            </NavLink>
+          )}
+          {showProviders && (
+            <NavLink className="cf-nav-item" to="/providers">
+              <Network size={16} aria-hidden="true" />
+              <span>{t("nav.providers")}</span>
+            </NavLink>
+          )}
+          <div className="cf-rail-gear-row">
+            <button
+              type="button"
+              className="cf-gear-btn"
+              aria-label={t("nav.settings")}
+              title={t("nav.settings")}
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              onClick={openSettings}
+            >
+              <Settings size={17} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <ChatFirstBridge.Provider value={bridgeValue}>
+      <div ref={shell} className="cf-shell" data-compact={compact} data-chat={chat}>
+        <a className="studio-skip" href="#studio-main">{t("phase4.skip")}</a>
+        <aside className="cf-rail" aria-label={t("chatFirst.navigation")}>
+          <Link to="/" className="cf-identity">
+            <span aria-hidden="true" className="cf-brand"><Bot size={17} /></span>
+            <span>AgentTree</span>
+          </Link>
+          <nav>{renderSidebarContent(false)}</nav>
+        </aside>
+
+        <div className="cf-workspace">
+          <header className="cf-bar">
+            <button
+              ref={navigationToggle}
+              type="button"
+              aria-label={t("chatFirst.navigation")}
+              aria-controls="cf-drawer"
+              aria-expanded={!compact}
+              className="cf-icon"
+              onClick={() => {
+                if (window.matchMedia("(max-width: 800px)").matches) drawer.current?.showModal()
+                else setCompact(value => !value)
+              }}
+            >
+              <PanelLeft size={18} />
+            </button>
+
+            {chat && modelControl ? (
+              <TopBarModelSelector control={modelControl} />
+            ) : (
+              <span className="cf-bar-title">{chat ? t("nav.chat") : "AgentTree"}</span>
+            )}
+
+            <div className="cf-bar-end">
+              {chat && topBarAction}
+              {compact && (
+                <button
+                  type="button"
+                  className="cf-icon"
+                  aria-label={t("nav.settings")}
+                  title={t("nav.settings")}
+                  aria-haspopup="dialog"
+                  aria-expanded={settingsOpen}
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Settings size={18} aria-hidden="true" />
+                </button>
+              )}
+              <div className="cf-language"><LanguageSelect compact /></div>
+              <NavLink
+                className="cf-icon"
+                to="/account"
+                aria-label={t("chatFirst.account")}
+                title={t("chatFirst.account")}
+              >
+                <UserRound size={18} />
+              </NavLink>
+            </div>
+          </header>
+
+          <main id="studio-main" className="cf-main" tabIndex={-1}>
+            <Suspense fallback={<p className="cf-loading" role="status">{t("common.loading")}</p>}>
+              <Outlet />
+            </Suspense>
+          </main>
+        </div>
+
+        <dialog
+          id="cf-drawer"
+          ref={drawer}
+          className="cf-drawer"
+          aria-label={t("chatFirst.navigation")}
+          onClose={() => navigationToggle.current?.focus()}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.preventDefault()
+              drawer.current?.close()
+            }
+          }}
+        >
+          <div className="cf-drawer-head">
+            <span className="cf-identity">AgentTree</span>
+            <button type="button" className="cf-icon" aria-label={t("common.close")} onClick={() => drawer.current?.close()}>
+              <X size={20} />
+            </button>
+          </div>
+          <nav>{renderSidebarContent(true)}</nav>
+        </dialog>
+
+        <SettingsHubDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+
+        {historyAction && (
+          <ChatHistoryDialog
+            action={historyAction}
+            updated={onHistoryUpdated}
+            openConversation={openConversation}
+            close={() => setHistoryAction(undefined)}
+          />
+        )}
+      </div>
+    </ChatFirstBridge.Provider>
+  )
 }

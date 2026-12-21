@@ -48,12 +48,12 @@ function ProductHome() {
 }
 
 export function preloadChatEntry(pathname: string, search: string) {
-  const explicitPreview = new URLSearchParams(search).get("layout") === "chat-first"
-  if (pathname === "/chat" || (pathname === "/" && explicitPreview)) {
+  const requested = new URLSearchParams(search).get("layout")
+  if (pathname === "/chat" || (pathname === "/" && requested !== "legacy")) {
     // Load static chunks while translations and authentication resolve. The
     // protected route still controls access to all conversation information.
     void loadUserChat().catch(() => undefined)
-    if (explicitPreview) void loadChatFirstLayout().catch(() => undefined)
+    if (requested !== "legacy") void loadChatFirstLayout().catch(() => undefined)
   }
 }
 

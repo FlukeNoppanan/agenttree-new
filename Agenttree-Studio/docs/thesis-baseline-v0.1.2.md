@@ -3,7 +3,7 @@
 | Identity | Exact revision |
 | --- | --- |
 | Studio tag | `thesis-baseline-v0.1.2` (annotated) |
-| Studio commit | `14d12c5e0bedbade2f3bcb736ebd222c5585fb74` |
+| Studio commit | `c6a85725456df2306a70332d6fcaed36531b04b5` |
 | Studio application version | 0.1.0 (unchanged) |
 | Previous Studio v0.1.1 | `8cad7bd38a6f2381520dd6c44cefef1afb456d20` |
 | Historical Studio v0.1 | `6438d29e96c8fdff577bc5858e5c23ca090705a2` |
