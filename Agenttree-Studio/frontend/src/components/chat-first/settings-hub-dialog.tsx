@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Brain,
   KeyRound,
+  LogOut,
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
@@ -12,12 +13,14 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { lazy, Suspense } from "react"
-import { Link } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
 import { LanguageSelect } from "@/components/language-select"
+import { MotionPreference } from "@/components/motion/motion-preference"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { api } from "@/lib/api"
 import type { SettingsTab } from "./context"
 
 const AccountPage = lazy(() => import("@/pages/account-page").then(m => ({ default: m.AccountPage })))
@@ -48,8 +51,19 @@ export function SettingsHubDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
-  const { user, can } = useAuth()
+  const { user, can, setUser } = useAuth()
+  const navigate = useNavigate()
   const close = () => onOpenChange(false)
+
+  async function signOut() {
+    close()
+    try {
+      await api.logout()
+    } finally {
+      setUser(null)
+      navigate("/login", { replace: true })
+    }
+  }
 
   const workspaceTabCandidates: TabItem[] = [
     { id: "general", label: t("chatFirst.general"), icon: Settings2, visible: true },
@@ -76,33 +90,32 @@ export function SettingsHubDialog({
     if (activeTab === "general") {
       return (
         <div className="cf-settings-general">
-          <h2>{t("chatFirst.general")}</h2>
-          <p className="cf-settings-general-sub">{t("chatFirst.settingsHub.subtitle")}</p>
-          <div className="cf-settings-hub-controls">
+          <header className="cf-settings-pane-head">
+            <h1>{t("chatFirst.general")}</h1>
+            <p>{t("chatFirst.settingsHub.generalHelp")}</p>
+          </header>
+          <div className="cf-settings-general-rows">
             <div className="cf-settings-hub-control">
-              <span>{t("settings.language")}</span>
-              <LanguageSelect compact />
+              <div className="cf-settings-control-copy">
+                <strong>{t("settings.language")}</strong>
+                <span>{t("settings.languageHelp")}</span>
+              </div>
+              <div className="cf-settings-control-input">
+                <LanguageSelect />
+              </div>
             </div>
             <div className="cf-settings-hub-control">
-              <span>{t("christmas.appearance")}</span>
-              <ThemeToggle />
+              <div className="cf-settings-control-copy">
+                <strong>{t("christmas.appearance")}</strong>
+                <span>{t("chatFirst.settingsHub.appearanceHelp")}</span>
+              </div>
+              <div className="cf-settings-control-input">
+                <ThemeToggle />
+              </div>
             </div>
-          </div>
-          <div className="cf-settings-general-links">
-            <Link className="cf-settings-hub-link" to="/preferences" onClick={close}>
-              <Settings2 size={16} aria-hidden="true" />
-              <span>{t("chatFirst.settingsHub.preferences")}</span>
-            </Link>
-            <Link className="cf-settings-hub-link" to="/apps" onClick={close}>
-              <SlidersHorizontal size={16} aria-hidden="true" />
-              <span>{t("nav.apps")}</span>
-            </Link>
-            {can("manage_trees_agents") && (
-              <Link className="cf-settings-hub-link" to="/templates" onClick={close}>
-                <Brain size={16} aria-hidden="true" />
-                <span>{t("nav.templates")}</span>
-              </Link>
-            )}
+            <div className="cf-settings-motion-box">
+              <MotionPreference />
+            </div>
           </div>
         </div>
       )
@@ -168,6 +181,10 @@ export function SettingsHubDialog({
             </div>
 
             <div className="cf-settings-modal-footer">
+              <button type="button" className="cf-settings-hub-legacy" onClick={() => void signOut()}>
+                <LogOut size={14} aria-hidden="true" />
+                <span>{t("auth.signOut")}</span>
+              </button>
               <Link className="cf-settings-hub-legacy" to="/workspace?layout=legacy" onClick={close}>
                 <ArrowLeft size={14} aria-hidden="true" />
                 <span>{t("chatFirst.legacy")}</span>

@@ -27,6 +27,8 @@
     "moreAdmin": "More / Admin",
     "settingsHub": {
       "subtitle": "Manage preferences, tools, workspace resources, and administration.",
+      "generalHelp": "Configure display language, theme appearance, and interface motion.",
+      "appearanceHelp": "Choose Light or Dark theme for the workspace.",
       "general": "General & Account",
       "workspace": "Tools & Workspace",
       "admin": "System & Admin",
@@ -36,6 +38,7 @@
       "learningMemory": "Learning & Memory",
       "runtimeSettings": "Runtime Settings"
     },
+    "chatMenu": "Chat actions",
     "noModelConnected": "No model connected",
     "defaultTag": "Default",
     "isDefaultModel": "Current default",

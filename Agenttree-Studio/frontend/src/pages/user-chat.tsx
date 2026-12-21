@@ -47,7 +47,7 @@ function requestIdentity() {
 export function UserChatPage() {
  const { user } = useAuth()
  const preview = useChatFirst()
- const { hasTopBarHost, setModelControl, bumpHistory, setTopBarAction } = useChatFirstBridge()
+ const { hasTopBarHost, setModelControl, setChatMenuControl, bumpHistory } = useChatFirstBridge()
  const location = useLocation()
  const {t, i18n}=useTranslation(); const [params,setParams]=useSearchParams(); const selected=params.get("session")
  const panel = params.get("panel")
@@ -549,26 +549,42 @@ export function UserChatPage() {
   else setModelControl(null)
   return () => setModelControl(null)
  }, [preview, hasTopBarHost, needsAssistant, modelControlValue, setModelControl])
+ const newChatCallback = useEffectEvent(() => {
+  reset()
+  composer.current?.focus()
+ })
+ const archiveCurrentCallback = useEffectEvent(async (id: string) => {
+  await toggleArchive(id)
+  if (id === session?.id) reset()
+  bumpHistory()
+ })
+ const handleNewChatFromMenu = useCallback(() => { newChatCallback() }, [])
+ const handleArchiveFromMenu = useCallback((id: string) => { void archiveCurrentCallback(id) }, [])
+ const handleToggleInspector = useCallback(() => { setInspector(value => !value) }, [])
+ const currentSessionHistoryItem = useMemo(() => (
+  session ? {
+   id: session.id,
+   tree_id: session.tree_id,
+   title: session.title,
+   updated_at: session.updated_at,
+   available: true,
+   has_active_run: Boolean(session.active_run_id),
+  } : null
+ ), [session])
+ const chatMenuValue = useMemo(() => ({
+  sessionItem: currentSessionHistoryItem,
+  hasInspector: Boolean(activityRunId || session?.lifecycle),
+  inspectorOpen: inspector,
+  busy,
+  onToggleInspector: handleToggleInspector,
+  onNewChat: handleNewChatFromMenu,
+  onArchive: handleArchiveFromMenu,
+ }), [currentSessionHistoryItem, activityRunId, session?.lifecycle, inspector, busy, handleToggleInspector, handleNewChatFromMenu, handleArchiveFromMenu])
  useEffect(() => {
   if (!preview || !hasTopBarHost) return
-  if (activityRunId || session?.lifecycle) {
-   setTopBarAction(
-    <button
-     className="cf-icon"
-     type="button"
-     aria-label={t("chatFirst.inspector")}
-     title={t("chatFirst.inspector")}
-     aria-expanded={inspector}
-     onClick={() => setInspector(value => !value)}
-    >
-     <PanelRight size={18} />
-    </button>
-   )
-  } else {
-   setTopBarAction(null)
-  }
-  return () => setTopBarAction(null)
- }, [preview, hasTopBarHost, activityRunId, session?.lifecycle, inspector, setTopBarAction, t])
+  setChatMenuControl(chatMenuValue)
+  return () => setChatMenuControl(null)
+ }, [preview, hasTopBarHost, chatMenuValue, setChatMenuControl])
  const chosenHistory = history.items.filter(item => pickedHistory.includes(item.id))
  const groups = (["today", "yesterday", "earlier"] as const).map(group => [group,history.items.filter(item=>historyGroup(item.updated_at)===group)] as const).filter(([,items])=>items.length)
  const teamInfo = (catalog?.visible_teams ?? catalog?.trees ?? []).find(item=>item.id===tree)

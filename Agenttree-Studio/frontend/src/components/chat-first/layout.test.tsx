@@ -121,7 +121,27 @@ it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside 
   expect(within(sidebar).queryByRole("link", { name: "Tools" })).not.toBeInTheDocument()
   expect(within(sidebar).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument()
 
-  // Single Gear button opens 2-column Settings Hub Dialog
+  // Bottom-left Profile button next to Gear button opens Settings Modal on Account tab
+  const profileButton = within(sidebar).getByRole("button", { name: "Account" })
+  expect(profileButton).toHaveTextContent("owner")
+  fireEvent.click(profileButton)
+  const accountDialog = await screen.findByRole("dialog", { name: "Settings" })
+  expect(within(accountDialog).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true")
+  expect(screen.getByTestId("current-path")).toHaveTextContent("/")
+  fireEvent.keyDown(accountDialog, { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument())
+
+  // Top Bar has NO Profile link or Language select; instead shows 3-dot Chat actions menu on the right
+  const topHeader = screen.getByRole("banner")
+  expect(within(topHeader).queryByRole("link", { name: "Account" })).not.toBeInTheDocument()
+  expect(within(topHeader).queryByRole("combobox", { name: "Language" })).not.toBeInTheDocument()
+  const chatMenuButton = within(topHeader).getByRole("button", { name: "Chat actions" })
+  fireEvent.click(chatMenuButton)
+  const chatMenu = await within(topHeader).findByRole("menu", { name: "Chat actions" })
+  expect(within(chatMenu).getByRole("menuitem", { name: "New chat" })).toBeInTheDocument()
+  fireEvent.keyDown(document, { key: "Escape" })
+
+  // Single Gear button opens 2-column Settings Hub Dialog on clean General tab
   const gearButton = within(sidebar).getByRole("button", { name: "Settings" })
   fireEvent.click(gearButton)
 
@@ -136,7 +156,15 @@ it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside 
   expect(within(tablist).getByRole("tab", { name: "Users" })).toBeInTheDocument()
   expect(within(tablist).getByRole("tab", { name: "System Health" })).toBeInTheDocument()
   expect(within(tablist).getByRole("tab", { name: "Security Events" })).toBeInTheDocument()
+  expect(within(dialog).getByRole("button", { name: /Sign out/i })).toBeInTheDocument()
   expect(within(dialog).getByRole("link", { name: "Classic workspace" })).toHaveAttribute("href", "/workspace?layout=legacy")
+
+  // General tab contains direct Language/Appearance/Motion controls and NO nested links jumping out of modal
+  const generalPane = within(dialog).getByRole("tabpanel", { name: "general" })
+  expect(within(generalPane).getByRole("combobox", { name: "Language" })).toBeInTheDocument()
+  expect(within(generalPane).queryByRole("link", { name: "Preferences" })).not.toBeInTheDocument()
+  expect(within(generalPane).queryByRole("link", { name: "Apps" })).not.toBeInTheDocument()
+  expect(within(generalPane).queryByRole("link", { name: "Templates" })).not.toBeInTheDocument()
 
   // Switch to Secrets tab in-place without changing URL
   fireEvent.click(within(tablist).getByRole("tab", { name: "Secrets" }))
@@ -159,12 +187,13 @@ it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside 
   fireEvent.keyDown(dialog, { key: "Escape" })
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument())
 
-  // Sidebar collapse button toggles data-compact and exposes gear icon in top bar
+  // Sidebar collapse button toggles data-compact and exposes Profile + Gear icons cleanly in top bar
   const shell = container.querySelector(".cf-shell")!
   expect(shell).toHaveAttribute("data-compact", "false")
   fireEvent.click(screen.getByRole("button", { name: "Product navigation" }))
   expect(shell).toHaveAttribute("data-compact", "true")
   const header = screen.getByRole("banner")
+  expect(within(header).getByRole("button", { name: "Account" })).toBeInTheDocument()
   expect(within(header).getByRole("button", { name: "Settings" })).toBeInTheDocument()
 })
 

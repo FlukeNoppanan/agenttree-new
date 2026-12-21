@@ -97,7 +97,7 @@ Studio documentation commit: `README.md`, `.gitattributes`, `.gitignore`, `docs/
 
 Core documentation commit: **`a1315a4f3d9498005522fd233c4e4cd6f849b0d7` — `README.md` only**. Studio UI commit: **`46be37c6038c3becc0141b11352af3d7425b9aa7`**.
 
-Exact final Studio revision in an exported archive: **`c459b1984164a7d2412e6c7928292a3df7ca5e1a`**. Canonical tag: annotated **`thesis-baseline-v0.1.1`**, first message line **AgentTree Thesis Baseline v0.1.1 - UI polish**. The deterministic `export-subst` field avoids claiming a pre-manifest SHA as the tagged revision; normal checkout resolution is `git rev-parse 'thesis-baseline-v0.1.1^{commit}'`. Actual full SHAs also appear in the tag message and ignored post-commit receipt.
+Exact final Studio revision in an exported archive: **`4e75600cdfd81a8ea68e191e6907cec963d9e7a7`**. Canonical tag: annotated **`thesis-baseline-v0.1.1`**, first message line **AgentTree Thesis Baseline v0.1.1 - UI polish**. The deterministic `export-subst` field avoids claiming a pre-manifest SHA as the tagged revision; normal checkout resolution is `git rev-parse 'thesis-baseline-v0.1.1^{commit}'`. Actual full SHAs also appear in the tag message and ignored post-commit receipt.
 
 ## Publication verification record
 

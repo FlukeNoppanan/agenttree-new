@@ -1,8 +1,8 @@
 import { TechnologyArt } from "@/components/technology/technology-art"
 import { CreateTreeMenu } from "@/components/create-tree-menu"
-import { ArrowUpRight, Copy, Ellipsis, LayoutGrid, List, Network, Pencil, Play, Plug, Search, Trash2 } from "lucide-react"
+import { ArrowUpRight, Copy, Ellipsis, FileCode2, LayoutGrid, List, Network, Pencil, Play, Plug, Search, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
 import { useAuth } from "@/auth"
@@ -158,7 +158,20 @@ export function TreeListPage() {
   return (
     <div className={`team-library space-y-4${preview ? " cf-page cf-teams" : ""}`}>
       <DeleteTreeDialog error={notice?.tone === "error" ? notice.message : undefined} name={deleting?.name ?? ""} open={Boolean(deleting)} onOpenChange={open => { if (!open) setDeleting(null) }} onConfirm={async () => { if (deleting) await remove(deleting) }} />
-      <PageHeader title={t(preview ? "chatFirst.multiAgent" : "phase41.teamLibrary")} description={t("phase41.libraryHelp")} action={<CreateTreeMenu />} />
+      <PageHeader
+        title={t(preview ? "chatFirst.multiAgent" : "phase41.teamLibrary")}
+        description={t("phase41.libraryHelp")}
+        action={
+          <>
+            {preview && (
+              <Button asChild variant="outline">
+                <Link to="/templates"><FileCode2 className="size-4" aria-hidden="true" />{t("nav.templates")}</Link>
+              </Button>
+            )}
+            <CreateTreeMenu />
+          </>
+        }
+      />
       {notice ? <Notice {...notice} onDismiss={() => setNotice(null)} /> : null}
       {!loading && trees.length > 0 && <div className="studio-index-filters">
         <div className="studio-search tech-search tech-interactive"><Search aria-hidden="true" /><Input type="search" aria-label={t("treeListUx.search")} placeholder={t("treeListUx.search")} value={search} onChange={event => setSearch(event.target.value)} />{!preview && <TechnologyArt kind="neural" location="team-search" />}</div>

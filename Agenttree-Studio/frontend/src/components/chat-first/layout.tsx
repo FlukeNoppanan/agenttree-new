@@ -1,12 +1,17 @@
 import {
   Activity,
+  Archive,
   Bot,
   Ellipsis,
+  MoreHorizontal,
   Network,
   PanelLeft,
+  PanelRight,
+  Pencil,
   Plus,
   Search,
   Settings,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react"
@@ -15,10 +20,9 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
 import { ChatHistoryDialog, type HistoryAction } from "@/components/chat-history-dialog"
-import { LanguageSelect } from "@/components/language-select"
 import { Button } from "@/components/ui/button"
 import { api, type ChatHistory } from "@/lib/api"
-import { ChatFirstBridge, type SettingsTab, type TopBarModelControl } from "./context"
+import { ChatFirstBridge, type ChatMenuControl, type SettingsTab, type TopBarModelControl } from "./context"
 import { TopBarModelSelector } from "./model-selector"
 import { SettingsHubDialog } from "./settings-hub-dialog"
 import "./tokens.css"
@@ -36,13 +40,15 @@ function historyGroup(value: string, today = new Date()) {
 
 export function ChatFirstLayout() {
   const { t } = useTranslation()
-  const { can } = useAuth()
+  const { user, can } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [compact, setCompact] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general")
+  const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const [modelControl, setModelControl] = useState<TopBarModelControl | null>(null)
+  const [chatMenuControl, setChatMenuControl] = useState<ChatMenuControl | null>(null)
   const [topBarAction, setTopBarAction] = useState<ReactNode | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [history, setHistory] = useState<ChatHistory>({ items: [], next_offset: null })
@@ -56,11 +62,13 @@ export function ChatFirstLayout() {
   const shell = useRef<HTMLDivElement>(null)
   const navigationToggle = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
+  const chatMenuWrap = useRef<HTMLDivElement>(null)
   const historyRequest = useRef(0)
 
   const chat = location.pathname === "/chat" || location.pathname === "/"
   const chatParams = new URLSearchParams(location.search)
   const activeSession = chat ? chatParams.get("session") : null
+  const displayName = user?.display_name || user?.username || t("chatFirst.account")
 
   const bumpHistory = useCallback(() => {
     setHistoryVersion(value => value + 1)
@@ -114,8 +122,25 @@ export function ChatFirstLayout() {
   }, [])
 
   useEffect(() => {
+    if (!chatMenuOpen) return
+    function onPointerDown(event: PointerEvent) {
+      if (!chatMenuWrap.current?.contains(event.target as Node)) setChatMenuOpen(false)
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setChatMenuOpen(false)
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [chatMenuOpen])
+
+  useEffect(() => {
     if (drawer.current?.open) drawer.current.close()
     setHistoryMenu(undefined)
+    setChatMenuOpen(false)
   }, [location.key])
 
   useEffect(() => {
@@ -180,13 +205,15 @@ export function ChatFirstLayout() {
       hasTopBarHost: true,
       modelControl,
       setModelControl,
+      chatMenuControl,
+      setChatMenuControl,
       historyVersion,
       bumpHistory,
       topBarAction,
       setTopBarAction,
       openSettings,
     }),
-    [modelControl, historyVersion, bumpHistory, topBarAction, openSettings],
+    [modelControl, chatMenuControl, historyVersion, bumpHistory, topBarAction, openSettings],
   )
 
   const showProviders = can("manage_providers_models")
@@ -338,14 +365,28 @@ export function ChatFirstLayout() {
               <span>{t("nav.providers")}</span>
             </NavLink>
           )}
-          <div className="cf-rail-gear-row">
+          <div className="cf-rail-footer-bar">
+            <button
+              type="button"
+              className="cf-profile-btn"
+              aria-label={t("chatFirst.account")}
+              title={displayName}
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen && settingsTab === "account"}
+              onClick={() => openSettings("account")}
+            >
+              <span className="cf-profile-avatar" aria-hidden="true">
+                <UserRound size={15} />
+              </span>
+              <span className="cf-profile-name">{displayName}</span>
+            </button>
             <button
               type="button"
               className="cf-gear-btn"
               aria-label={t("nav.settings")}
               title={t("nav.settings")}
               aria-haspopup="dialog"
-              aria-expanded={settingsOpen}
+              aria-expanded={settingsOpen && settingsTab === "general"}
               onClick={() => openSettings("general")}
             >
               <Settings size={17} aria-hidden="true" />
@@ -392,29 +433,124 @@ export function ChatFirstLayout() {
             )}
 
             <div className="cf-bar-end">
-              {chat && topBarAction}
               {compact && (
-                <button
-                  type="button"
-                  className="cf-icon"
-                  aria-label={t("nav.settings")}
-                  title={t("nav.settings")}
-                  aria-haspopup="dialog"
-                  aria-expanded={settingsOpen}
-                  onClick={() => openSettings("general")}
-                >
-                  <Settings size={18} aria-hidden="true" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="cf-icon"
+                    aria-label={t("chatFirst.account")}
+                    title={displayName}
+                    aria-haspopup="dialog"
+                    onClick={() => openSettings("account")}
+                  >
+                    <UserRound size={17} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="cf-icon"
+                    aria-label={t("nav.settings")}
+                    title={t("nav.settings")}
+                    aria-haspopup="dialog"
+                    onClick={() => openSettings("general")}
+                  >
+                    <Settings size={17} aria-hidden="true" />
+                  </button>
+                </>
               )}
-              <div className="cf-language"><LanguageSelect compact /></div>
-              <NavLink
-                className="cf-icon"
-                to="/account"
-                aria-label={t("chatFirst.account")}
-                title={t("chatFirst.account")}
-              >
-                <UserRound size={18} />
-              </NavLink>
+
+              {chat && (
+                <div ref={chatMenuWrap} className="cf-chat-menu-wrap">
+                  <button
+                    type="button"
+                    className="cf-icon"
+                    aria-label={t("chatFirst.chatMenu")}
+                    title={t("chatFirst.chatMenu")}
+                    aria-haspopup="menu"
+                    aria-expanded={chatMenuOpen}
+                    onClick={() => setChatMenuOpen(open => !open)}
+                  >
+                    <MoreHorizontal size={18} aria-hidden="true" />
+                  </button>
+                  {chatMenuOpen && (
+                    <div className="cf-chat-menu" role="menu" aria-label={t("chatFirst.chatMenu")}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cf-chat-menu-item"
+                        disabled={Boolean(chatMenuControl?.busy)}
+                        onClick={() => {
+                          setChatMenuOpen(false)
+                          if (chatMenuControl) chatMenuControl.onNewChat()
+                          else navigate("/chat", { state: { focusComposer: true } })
+                        }}
+                      >
+                        <Plus size={15} aria-hidden="true" />
+                        <span>{t("workspace.newChat")}</span>
+                      </button>
+
+                      {chatMenuControl?.hasInspector && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cf-chat-menu-item"
+                          onClick={() => {
+                            setChatMenuOpen(false)
+                            chatMenuControl.onToggleInspector()
+                          }}
+                        >
+                          <PanelRight size={15} aria-hidden="true" />
+                          <span>{t("chatFirst.inspector")}</span>
+                        </button>
+                      )}
+
+                      {chatMenuControl?.sessionItem && (
+                        <>
+                          <div className="cf-chat-menu-sep" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cf-chat-menu-item"
+                            disabled={chatMenuControl.busy}
+                            onClick={() => {
+                              setChatMenuOpen(false)
+                              setHistoryAction({ kind: "rename", items: [chatMenuControl.sessionItem!] })
+                            }}
+                          >
+                            <Pencil size={15} aria-hidden="true" />
+                            <span>{t("conversation.rename")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cf-chat-menu-item"
+                            disabled={chatMenuControl.busy}
+                            onClick={() => {
+                              setChatMenuOpen(false)
+                              chatMenuControl.onArchive(chatMenuControl.sessionItem!.id)
+                            }}
+                          >
+                            <Archive size={15} aria-hidden="true" />
+                            <span>{t("chatFirst.archive")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cf-chat-menu-item cf-chat-menu-danger"
+                            disabled={chatMenuControl.busy}
+                            onClick={() => {
+                              setChatMenuOpen(false)
+                              setHistoryAction({ kind: "delete", items: [chatMenuControl.sessionItem!] })
+                            }}
+                          >
+                            <Trash2 size={15} aria-hidden="true" />
+                            <span>{t("conversation.delete")}</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </header>
 
