@@ -338,6 +338,72 @@ describe("Provider onboarding and model visibility", () => {
     fireEvent.click(within(row("gemini")).getByRole("button", { name: "ซ่อน Model" }))
     expect(screen.queryByText("Ready Alpha")).not.toBeInTheDocument()
   })
+
+  it("streamlines Chat-first provider setup to Ollama/Gemini/Claude with inline API key creation and Secrets shortcut", async () => {
+    const createdSecret = { id: "sec-new", name: "Gemini API Key", secret_type: "api_key" as const, masked_value: "AIza••••", created_at: "2026-12-21T00:00:00Z", updated_at: "2026-12-21T00:00:00Z" }
+    const savedProvider = { ...provider("gem-new", "My Gemini", "gemini"), secret_id: "sec-new" }
+    const createSecret = vi.spyOn(api, "createSecret").mockResolvedValue(createdSecret)
+    const createProvider = vi.spyOn(api, "createProvider").mockResolvedValue(savedProvider)
+    vi.spyOn(api, "onboardProvider").mockResolvedValue(queued)
+    vi.spyOn(api, "getProvider").mockResolvedValue(savedProvider)
+    vi.spyOn(api, "chatHistory").mockResolvedValue({ items: [], next_offset: null })
+
+    render(
+      <MemoryRouter initialEntries={["/providers?layout=chat-first"]}>
+        <Routes>
+          <Route element={<ProductExperience loading={null} />}>
+            <Route path="/providers" element={<ProvidersPage />} />
+            <Route path="/providers/:providerId/qualification" element={<QualificationPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await screen.findByRole("heading", { name: "Providers & models" })
+
+    // Manage API Keys (Secrets) shortcut opens Settings Hub directly on Secrets tab
+    fireEvent.click(screen.getByRole("button", { name: "Manage API Keys (Secrets)" }))
+    const settingsDialog = await screen.findByRole("dialog", { name: "Settings" })
+    expect(within(settingsDialog).getByRole("tab", { name: "Secrets" })).toHaveAttribute("aria-selected", "true")
+    fireEvent.keyDown(settingsDialog, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument())
+
+    // Open Add Provider modal: shows 3 primary choices, hides others behind toggle
+    fireEvent.click(screen.getByRole("button", { name: "Add Provider" }))
+    const dialog = screen.getByRole("dialog", { name: /Add provider/i })
+    expect(within(dialog).getByRole("button", { name: /Ollama/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: /Gemini/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: /Claude/ })).toBeInTheDocument()
+    expect(dialog.querySelector("#provider-type")).not.toBeInTheDocument()
+
+    // Toggle More providers reveals full dropdown
+    fireEvent.click(within(dialog).getByRole("button", { name: "More providers" }))
+    expect(dialog.querySelector("#provider-type")).toBeInTheDocument()
+
+    // Selecting Ollama hides API key fields and sets default localhost URL
+    fireEvent.click(within(dialog).getByRole("button", { name: /Ollama/ }))
+    expect(within(dialog).queryByLabelText("Provider API key")).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText("Base URL")).toHaveValue("http://localhost:11434")
+
+    // Selecting Gemini shows inline API key mode by default & allows switching to saved secret
+    fireEvent.click(within(dialog).getByRole("button", { name: /Gemini/ }))
+    expect(within(dialog).getByRole("button", { name: "Enter new API Key" })).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Select saved Secret" }))
+    expect(dialog.querySelector("#provider-secret")).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enter new API Key" }))
+
+    // One-click submit creates secret first then binds secret_id to createProvider
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "My Gemini" } })
+    fireEvent.change(within(dialog).getByLabelText("Provider API key"), { target: { value: "AIza-test-key" } })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }))
+
+    await waitFor(() => expect(createSecret).toHaveBeenCalledWith({ name: "Gemini API Key", secret_type: "api_key", value: "AIza-test-key" }))
+    await waitFor(() => expect(createProvider).toHaveBeenCalledWith(expect.objectContaining({
+      name: "My Gemini",
+      provider_type: "gemini",
+      secret_id: "sec-new",
+    })))
+  })
 })
 
 it('Continue resumes Pending without discovery or retesting fresh results',async()=>{

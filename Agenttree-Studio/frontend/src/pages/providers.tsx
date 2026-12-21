@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  KeyRound,
   Pencil,
   Plus,
   RefreshCw,
@@ -19,6 +20,7 @@ import { useTranslation } from "react-i18next"
 
 import { Link, useNavigate } from "react-router-dom"
 import { useAuth } from "@/auth"
+import { useChatFirstBridge } from "@/components/chat-first/context"
 import { useChatFirst } from "@/components/chat-first/experience"
 import { ActivityProgress } from "@/components/activity-progress"
 import { EmptyState } from "@/components/empty-state"
@@ -123,6 +125,52 @@ const emptyForm: ProviderPayload = {
   base_url: null,
 }
 
+type PrimaryProviderPreset = "ollama" | "gemini" | "claude"
+
+const PRIMARY_PRESETS: ReadonlyArray<{
+  id: PrimaryProviderPreset
+  label: string
+  subtitleKey: string
+  providerType: ProviderType
+  baseUrl: string | null
+  defaultSecretName: string
+  namePlaceholder: string
+}> = [
+  {
+    id: "ollama",
+    label: "Ollama",
+    subtitleKey: "chatFirst.presetOllamaSub",
+    providerType: "ollama",
+    baseUrl: "http://localhost:11434",
+    defaultSecretName: "",
+    namePlaceholder: "Ollama Local",
+  },
+  {
+    id: "gemini",
+    label: "Gemini",
+    subtitleKey: "chatFirst.presetGeminiSub",
+    providerType: "gemini",
+    baseUrl: null,
+    defaultSecretName: "Gemini API Key",
+    namePlaceholder: "Gemini Main",
+  },
+  {
+    id: "claude",
+    label: "Claude",
+    subtitleKey: "chatFirst.presetClaudeSub",
+    providerType: "openai_compatible",
+    baseUrl: "https://api.anthropic.com/v1",
+    defaultSecretName: "Claude API Key",
+    namePlaceholder: "Claude Main",
+  },
+]
+
+function defaultSecretNameFor(providerType: ProviderType, preset: PrimaryProviderPreset | null): string {
+  if (preset === "claude") return "Claude API Key"
+  if (preset === "gemini") return "Gemini API Key"
+  return `${providerLabels[providerType]} API Key`
+}
+
 type ProviderWorkflowStep = "connecting" | "connected" | "discovering" | "verifying" | "ready" | "verification_paused" | "connection_failed" | "discovery_failed"
 interface ProviderWorkflow {
   step: ProviderWorkflowStep
@@ -148,6 +196,7 @@ export function ProvidersPage() {
   const navigate = useNavigate()
   const { can, user } = useAuth()
   const chatFirst = useChatFirst()
+  const { openSettings } = useChatFirstBridge()
   const canManageSecrets = can("manage_secrets")
   const { t, i18n } = useTranslation()
   const [query, setQuery] = useState("")
@@ -161,6 +210,8 @@ export function ProvidersPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ProviderConnection | null>(null)
   const [form, setForm] = useState<ProviderPayload>(emptyForm)
+  const [selectedPreset, setSelectedPreset] = useState<PrimaryProviderPreset | null>("gemini")
+  const [showMoreProviders, setShowMoreProviders] = useState(false)
   const [newKey, setNewKey] = useState<{name: string; value: string} | null>(null)
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null)
   const [deletingProvider, setDeletingProvider] = useState<ProviderConnection | null>(null)
@@ -198,14 +249,24 @@ export function ProvidersPage() {
   function openCreate() {
     editTrigger.current = null
     setEditing(null)
-    setForm(emptyForm)
-    setNewKey(null)
+    setShowMoreProviders(false)
+    if (chatFirst) {
+      setSelectedPreset("gemini")
+      setForm({ name: "", provider_type: "gemini", secret_id: null, base_url: null })
+      setNewKey(canManageSecrets ? { name: "Gemini API Key", value: "" } : null)
+    } else {
+      setSelectedPreset(null)
+      setForm(emptyForm)
+      setNewKey(null)
+    }
     setDialogOpen(true)
   }
 
   function openEdit(provider: ProviderConnection, trigger: HTMLButtonElement) {
     editTrigger.current = trigger
     setEditing(provider)
+    setSelectedPreset(null)
+    setShowMoreProviders(true)
     setNewKey(null)
     setForm({
       name: provider.name,
@@ -216,8 +277,33 @@ export function ProvidersPage() {
     setDialogOpen(true)
   }
 
+  function applyPrimaryPreset(presetId: PrimaryProviderPreset) {
+    const preset = PRIMARY_PRESETS.find(item => item.id === presetId)
+    if (!preset) return
+    setSelectedPreset(presetId)
+    setShowMoreProviders(false)
+    setForm(current => ({
+      ...current,
+      provider_type: preset.providerType,
+      secret_id: preset.providerType === "ollama" ? null : current.secret_id,
+      base_url: preset.baseUrl,
+    }))
+    if (preset.providerType === "ollama") {
+      setNewKey(null)
+    } else if (canManageSecrets && (newKey !== null || secrets.length === 0)) {
+      setNewKey(current => ({ name: preset.defaultSecretName, value: current?.value ?? "" }))
+    }
+  }
+
   function setProviderType(providerType: ProviderType) {
-    setNewKey(null)
+    setSelectedPreset(providerType === "ollama" ? "ollama" : providerType === "gemini" ? "gemini" : null)
+    if (providerType === "ollama") {
+      setNewKey(null)
+    } else if (chatFirst && canManageSecrets && (newKey !== null || secrets.length === 0)) {
+      setNewKey(current => ({ name: defaultSecretNameFor(providerType, null), value: current?.value ?? "" }))
+    } else if (!chatFirst) {
+      setNewKey(null)
+    }
     setForm((current) => ({
       ...current,
       provider_type: providerType,
@@ -233,7 +319,8 @@ export function ProvidersPage() {
       const previous = editing
       let payload = form
       if (newKey && canManageSecrets && form.provider_type !== "ollama") {
-        const secret = await api.createSecret({ name: newKey.name.trim(), secret_type: "api_key", value: newKey.value.trim() })
+        const secretName = newKey.name.trim() || defaultSecretNameFor(form.provider_type, selectedPreset)
+        const secret = await api.createSecret({ name: secretName, secret_type: "api_key", value: newKey.value.trim() })
         payload = { ...form, secret_id: secret.id }
         setSecrets(current => [...current, secret])
         setForm(payload)
@@ -476,11 +563,25 @@ export function ProvidersPage() {
     <div className={chatFirst ? "cf-page cf-provider-page space-y-4" : "orbit-model-library space-y-4"}>
       {chatFirst ? <header className="cf-provider-header">
         <div><h1>{t("chatFirst.providerManagement")}</h1><p>{t("providers.description")}</p></div>
-        <Button onClick={openCreate}><Plus className="size-4" />{t("providers.add")}</Button>
+        <div className="cf-provider-header-actions">
+          {canManageSecrets && (
+            <Button type="button" variant="outline" onClick={() => openSettings("secrets")}>
+              <KeyRound className="size-4" aria-hidden="true" />{t("chatFirst.manageSecrets")}
+            </Button>
+          )}
+          <Button onClick={openCreate}><Plus className="size-4" />{t("providers.add")}</Button>
+        </div>
       </header> : <PageHeader
         title={t("phase41.providerLibrary")}
         description={t("providers.description")}
-        action={<Button onClick={openCreate}><Plus className="size-4" />{t("providers.add")}</Button>}
+        action={<div className="cf-provider-header-actions">
+          {canManageSecrets && (
+            <Button asChild variant="outline">
+              <Link to="/secrets"><KeyRound className="size-4" aria-hidden="true" />{t("chatFirst.manageSecrets")}</Link>
+            </Button>
+          )}
+          <Button onClick={openCreate}><Plus className="size-4" />{t("providers.add")}</Button>
+        </div>}
       />}
 
       {notice ? <Notice {...notice} onDismiss={() => setNotice(null)} /> : null}
@@ -618,24 +719,88 @@ export function ProvidersPage() {
             <div className={chatFirst ? undefined : "orbit-setup-columns"}>
             {!chatFirst && <div className="orbit-setup-illustration"><ConnectionSignal key={form.provider_type} state={busy === "save" ? "active" : "idle"} /><strong key={form.provider_type} className="motion-reveal">{providerLabels[form.provider_type]}</strong></div>}
             <div className="space-y-4">
-              <div className="space-y-2"><Label htmlFor="provider-name">{t("uiCopy.name")}</Label><Input id="provider-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="OpenAI Main" required autoFocus /></div>
-              <div className="space-y-2"><Label htmlFor="provider-type">{t("uiCopy.providerType")}</Label><Select id="provider-type" value={form.provider_type} onChange={(e) => setProviderType(e.target.value as ProviderType)}><option value="openai">OpenAI</option><option value="gemini">Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="cerebras">Cerebras</option><option value="openai_compatible">Custom OpenAI-compatible</option><option value="ollama">Ollama</option></Select></div>
+              <div className="space-y-2"><Label htmlFor="provider-name">{t("uiCopy.name")}</Label><Input id="provider-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={PRIMARY_PRESETS.find(item => item.id === selectedPreset)?.namePlaceholder ?? "OpenAI Main"} required autoFocus /></div>
+
+              {chatFirst && !editing ? (
+                <div className="space-y-2">
+                  <Label>{t("uiCopy.providerType")}</Label>
+                  <div className="cf-provider-primary-grid" role="group" aria-label={t("uiCopy.providerType")}>
+                    {PRIMARY_PRESETS.map(preset => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="cf-provider-choice"
+                        aria-pressed={selectedPreset === preset.id && !showMoreProviders}
+                        onClick={() => applyPrimaryPreset(preset.id)}
+                      >
+                        <strong>{preset.label}</strong>
+                        <span>{t(preset.subtitleKey)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="cf-provider-more-toggle"
+                    aria-expanded={showMoreProviders}
+                    onClick={() => setShowMoreProviders(value => !value)}
+                  >
+                    {t(showMoreProviders ? "chatFirst.hideMoreProviders" : "chatFirst.moreProviders")}
+                  </button>
+                  {showMoreProviders && (
+                    <Select id="provider-type" aria-label={t("uiCopy.providerType")} value={form.provider_type} onChange={(e) => setProviderType(e.target.value as ProviderType)}>
+                      <option value="openai">OpenAI</option>
+                      <option value="gemini">Gemini</option>
+                      <option value="groq">Groq</option>
+                      <option value="openrouter">OpenRouter</option>
+                      <option value="cerebras">Cerebras</option>
+                      <option value="openai_compatible">Custom OpenAI-compatible</option>
+                      <option value="ollama">Ollama</option>
+                    </Select>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2"><Label htmlFor="provider-type">{t("uiCopy.providerType")}</Label><Select id="provider-type" value={form.provider_type} onChange={(e) => setProviderType(e.target.value as ProviderType)}><option value="openai">OpenAI</option><option value="gemini">Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="cerebras">Cerebras</option><option value="openai_compatible">Custom OpenAI-compatible</option><option value="ollama">Ollama</option></Select></div>
+              )}
 
               {form.provider_type !== "ollama" ? (
                 <div className="space-y-2">
-                  <Label htmlFor="provider-secret">Secret</Label>
-                  <Select id="provider-secret" value={form.secret_id ?? ""} onChange={(e) => setForm({ ...form, secret_id: e.target.value || null })} required={!newKey} disabled={Boolean(newKey)}>
-                    <option value="" disabled>{t("uiCopy.selectASavedSecret")}</option>
-                    {secrets.map((secret) => <option key={secret.id} value={secret.id}>{secret.name} · {secret.masked_value}</option>)}
-                  </Select>
-                  {chatFirst && canManageSecrets && <Button type="button" size="sm" variant="outline" onClick={() => setNewKey(newKey ? null : { name: "", value: "" })} aria-expanded={Boolean(newKey)}>{t(newKey ? "uiCopy.selectASavedSecret" : "chatFirst.addProviderKey")}</Button>}
-                  {newKey && <div className="space-y-2">
-                    <Label htmlFor="provider-key-name">{t("chatFirst.providerKeyName")}</Label>
-                    <Input id="provider-key-name" value={newKey.name} onChange={event => setNewKey({ ...newKey, name: event.target.value })} maxLength={120} required />
-                    <Label htmlFor="provider-key-value">{t("chatFirst.providerKeyValue")}</Label>
-                    <Input id="provider-key-value" type="password" autoComplete="off" value={newKey.value} onChange={event => setNewKey({ ...newKey, value: event.target.value })} required />
-                  </div>}
-                  {secrets.length === 0 && !newKey ? <p className="text-xs text-warning">{canManageSecrets ? <Link className="underline underline-offset-2" to="/secrets">{t("onboarding.saveSecret")}</Link> : t("uiCopy.askAnAdministratorToSaveProviderCredentialsInSecretsFirst")}</p> : null}
+                  <Label htmlFor={newKey ? "provider-key-value" : "provider-secret"}>
+                    {chatFirst && canManageSecrets ? "API Key" : "Secret"}
+                  </Label>
+                  {chatFirst && canManageSecrets && (
+                    <div className="cf-key-mode-tabs" role="group" aria-label="API Key">
+                      <button
+                        type="button"
+                        aria-pressed={Boolean(newKey)}
+                        onClick={() => setNewKey(current => current ?? { name: defaultSecretNameFor(form.provider_type, selectedPreset), value: "" })}
+                      >
+                        {t("chatFirst.enterNewApiKey")}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={!newKey}
+                        onClick={() => setNewKey(null)}
+                      >
+                        {t("chatFirst.selectSavedSecret")}
+                      </button>
+                    </div>
+                  )}
+                  {newKey ? (
+                    <div className="space-y-2">
+                      <Label htmlFor="provider-key-value">{t("chatFirst.providerKeyValue")}</Label>
+                      <Input id="provider-key-value" type="password" autoComplete="off" value={newKey.value} onChange={event => setNewKey({ ...newKey, value: event.target.value })} placeholder="sk-... / AIza..." required />
+                      <Label htmlFor="provider-key-name">{t("chatFirst.providerKeyName")}</Label>
+                      <Input id="provider-key-name" value={newKey.name} onChange={event => setNewKey({ ...newKey, name: event.target.value })} maxLength={120} required />
+                    </div>
+                  ) : (
+                    <>
+                      <Select id="provider-secret" value={form.secret_id ?? ""} onChange={(e) => setForm({ ...form, secret_id: e.target.value || null })} required>
+                        <option value="" disabled>{t("uiCopy.selectASavedSecret")}</option>
+                        {secrets.map((secret) => <option key={secret.id} value={secret.id}>{secret.name} · {secret.masked_value}</option>)}
+                      </Select>
+                      {secrets.length === 0 ? <p className="text-xs text-warning">{canManageSecrets ? (chatFirst ? <button type="button" className="underline underline-offset-2" onClick={() => { setDialogOpen(false); openSettings("secrets") }}>{t("onboarding.saveSecret")}</button> : <Link className="underline underline-offset-2" to="/secrets">{t("onboarding.saveSecret")}</Link>) : t("uiCopy.askAnAdministratorToSaveProviderCredentialsInSecretsFirst")}</p> : null}
+                    </>
+                  )}
                 </div>
               ) : null}
 

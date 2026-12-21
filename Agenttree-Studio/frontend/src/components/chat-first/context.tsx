@@ -1,6 +1,17 @@
 import { createContext, useContext, type ReactNode } from "react"
 import type { AssistantModels } from "@/lib/api"
 
+export type SettingsTab =
+  | "general"
+  | "account"
+  | "secrets"
+  | "tools"
+  | "learning"
+  | "runtime"
+  | "users"
+  | "systemHealth"
+  | "securityEvents"
+
 export type TopBarModelControl = {
   models: AssistantModels | null
   value: string
@@ -21,6 +32,7 @@ export type ChatFirstBridgeValue = {
   bumpHistory: () => void
   topBarAction: ReactNode | null
   setTopBarAction: (action: ReactNode | null) => void
+  openSettings: (tab?: SettingsTab) => void
 }
 
 const noop = () => {}
@@ -33,6 +45,7 @@ export const ChatFirstBridge = createContext<ChatFirstBridgeValue>({
   bumpHistory: noop,
   topBarAction: null,
   setTopBarAction: noop,
+  openSettings: noop,
 })
 
 export function useChatFirstBridge() {

@@ -1,10 +1,7 @@
 import {
   Activity,
-  AppWindow,
   ArrowLeft,
-  ArrowUpRight,
   Brain,
-  FileCode2,
   KeyRound,
   Settings2,
   ShieldAlert,
@@ -12,114 +9,176 @@ import {
   UserRound,
   Users,
   Wrench,
+  type LucideIcon,
 } from "lucide-react"
+import { lazy, Suspense } from "react"
 import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
 import { LanguageSelect } from "@/components/language-select"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import type { SettingsTab } from "./context"
+
+const AccountPage = lazy(() => import("@/pages/account-page").then(m => ({ default: m.AccountPage })))
+const SecretsPage = lazy(() => import("@/pages/secrets").then(m => ({ default: m.SecretsPage })))
+const ToolsPage = lazy(() => import("@/pages/tools").then(m => ({ default: m.ToolsPage })))
+const LearningPage = lazy(() => import("@/pages/learning").then(m => ({ default: m.LearningPage })))
+const SettingsPage = lazy(() => import("@/pages/settings").then(m => ({ default: m.SettingsPage })))
+const UsersPage = lazy(() => import("@/pages/users").then(m => ({ default: m.UsersPage })))
+const SystemHealthPage = lazy(() => import("@/pages/system-health").then(m => ({ default: m.SystemHealthPage })))
+const SecurityEventsPage = lazy(() => import("@/pages/security-events").then(m => ({ default: m.SecurityEventsPage })))
+
+type TabItem = {
+  id: SettingsTab
+  label: string
+  icon: LucideIcon
+  visible: boolean
+}
 
 export function SettingsHubDialog({
   open,
+  tab,
+  onTabChange,
   onOpenChange,
 }: {
   open: boolean
+  tab: SettingsTab
+  onTabChange: (tab: SettingsTab) => void
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
   const { user, can } = useAuth()
   const close = () => onOpenChange(false)
 
-  const workspaceLinks = [
-    { to: "/tools", label: t("chatFirst.settingsHub.toolsMcp"), icon: Wrench, visible: can("manage_tools_mcp") },
-    { to: "/secrets", label: t("nav.secrets"), icon: KeyRound, visible: can("manage_secrets") },
-    { to: "/learning", label: t("chatFirst.settingsHub.learningMemory"), icon: Brain, visible: can("manage_trees_agents") },
-    { to: "/templates", label: t("nav.templates"), icon: FileCode2, visible: can("manage_trees_agents") },
-    { to: "/apps", label: t("nav.apps"), icon: AppWindow, visible: true },
-  ].filter(item => item.visible)
+  const workspaceTabCandidates: TabItem[] = [
+    { id: "general", label: t("chatFirst.general"), icon: Settings2, visible: true },
+    { id: "account", label: t("chatFirst.account"), icon: UserRound, visible: true },
+    { id: "secrets", label: t("nav.secrets"), icon: KeyRound, visible: can("manage_secrets") },
+    { id: "tools", label: t("chatFirst.settingsHub.toolsMcp"), icon: Wrench, visible: can("manage_tools_mcp") },
+    { id: "learning", label: t("nav.learning"), icon: Brain, visible: can("manage_trees_agents") },
+  ]
+  const workspaceTabs = workspaceTabCandidates.filter(item => item.visible)
 
-  const adminLinks = user?.is_admin
+  const adminTabs: TabItem[] = user?.is_admin
     ? [
-        { to: "/system-health", label: t("nav.systemHealth"), icon: Activity },
-        { to: "/users", label: t("chatFirst.users"), icon: Users },
-        { to: "/security-events", label: t("audit.title"), icon: ShieldAlert },
-        { to: "/settings", label: t("chatFirst.settingsHub.runtimeSettings"), icon: SlidersHorizontal },
+        { id: "runtime", label: t("chatFirst.settingsHub.runtimeSettings"), icon: SlidersHorizontal, visible: true },
+        { id: "users", label: t("chatFirst.users"), icon: Users, visible: true },
+        { id: "systemHealth", label: t("nav.systemHealth"), icon: Activity, visible: true },
+        { id: "securityEvents", label: t("audit.title"), icon: ShieldAlert, visible: true },
       ]
     : []
+
+  const allAllowed = new Set([...workspaceTabs, ...adminTabs].map(item => item.id))
+  const activeTab: SettingsTab = allAllowed.has(tab) ? tab : "general"
+
+  function renderPane() {
+    if (activeTab === "general") {
+      return (
+        <div className="cf-settings-general">
+          <h2>{t("chatFirst.general")}</h2>
+          <p className="cf-settings-general-sub">{t("chatFirst.settingsHub.subtitle")}</p>
+          <div className="cf-settings-hub-controls">
+            <div className="cf-settings-hub-control">
+              <span>{t("settings.language")}</span>
+              <LanguageSelect compact />
+            </div>
+            <div className="cf-settings-hub-control">
+              <span>{t("christmas.appearance")}</span>
+              <ThemeToggle />
+            </div>
+          </div>
+          <div className="cf-settings-general-links">
+            <Link className="cf-settings-hub-link" to="/preferences" onClick={close}>
+              <Settings2 size={16} aria-hidden="true" />
+              <span>{t("chatFirst.settingsHub.preferences")}</span>
+            </Link>
+            <Link className="cf-settings-hub-link" to="/apps" onClick={close}>
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              <span>{t("nav.apps")}</span>
+            </Link>
+            {can("manage_trees_agents") && (
+              <Link className="cf-settings-hub-link" to="/templates" onClick={close}>
+                <Brain size={16} aria-hidden="true" />
+                <span>{t("nav.templates")}</span>
+              </Link>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <Suspense fallback={<p className="cf-loading" role="status">{t("common.loading")}</p>}>
+        {activeTab === "account" && <AccountPage />}
+        {activeTab === "secrets" && <SecretsPage />}
+        {activeTab === "tools" && <ToolsPage />}
+        {activeTab === "learning" && <LearningPage />}
+        {activeTab === "runtime" && <SettingsPage />}
+        {activeTab === "users" && <UsersPage />}
+        {activeTab === "systemHealth" && <SystemHealthPage />}
+        {activeTab === "securityEvents" && <SecurityEventsPage />}
+      </Suspense>
+    )
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="cf-settings-hub-dialog">
-        <DialogHeader>
+        <DialogHeader className="cf-settings-hub-header">
           <DialogTitle>{t("nav.settings")}</DialogTitle>
           <DialogDescription>{t("chatFirst.settingsHub.subtitle")}</DialogDescription>
         </DialogHeader>
 
-        <div className="cf-settings-hub-body">
-          <section className="cf-settings-hub-section" aria-labelledby="cf-hub-general">
-            <h3 id="cf-hub-general">{t("chatFirst.settingsHub.general")}</h3>
-            <div className="cf-settings-hub-controls">
-              <div className="cf-settings-hub-control">
-                <span>{t("settings.language")}</span>
-                <LanguageSelect compact />
-              </div>
-              <div className="cf-settings-hub-control">
-                <span>{t("christmas.appearance")}</span>
-                <ThemeToggle />
-              </div>
+        <div className="cf-settings-modal-shell">
+          <aside className="cf-settings-modal-nav" aria-label={t("nav.settings")}>
+            <div className="cf-settings-modal-tabs" role="tablist" aria-orientation="vertical">
+              {workspaceTabs.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === id}
+                  className="cf-settings-tab"
+                  onClick={() => onTabChange(id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              ))}
+
+              {adminTabs.length > 0 && (
+                <>
+                  <div className="cf-settings-tab-group">{t("chatFirst.settingsHub.admin")}</div>
+                  {adminTabs.map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === id}
+                      className="cf-settings-tab"
+                      onClick={() => onTabChange(id)}
+                    >
+                      <Icon size={15} aria-hidden="true" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
-            <div className="cf-settings-hub-grid">
-              <Link className="cf-settings-hub-link" to="/preferences" onClick={close}>
-                <Settings2 size={16} aria-hidden="true" />
-                <span>{t("chatFirst.settingsHub.preferences")}</span>
-                <ArrowUpRight size={14} aria-hidden="true" />
-              </Link>
-              <Link className="cf-settings-hub-link" to="/account" onClick={close}>
-                <UserRound size={16} aria-hidden="true" />
-                <span>{t("chatFirst.settingsHub.accountApiKeys")}</span>
-                <ArrowUpRight size={14} aria-hidden="true" />
+
+            <div className="cf-settings-modal-footer">
+              <Link className="cf-settings-hub-legacy" to="/workspace?layout=legacy" onClick={close}>
+                <ArrowLeft size={14} aria-hidden="true" />
+                <span>{t("chatFirst.legacy")}</span>
               </Link>
             </div>
+          </aside>
+
+          <section className="cf-settings-modal-pane" role="tabpanel" aria-label={activeTab}>
+            {open && renderPane()}
           </section>
-
-          {workspaceLinks.length > 0 && (
-            <section className="cf-settings-hub-section" aria-labelledby="cf-hub-workspace">
-              <h3 id="cf-hub-workspace">{t("chatFirst.settingsHub.workspace")}</h3>
-              <div className="cf-settings-hub-grid">
-                {workspaceLinks.map(({ to, label, icon: Icon }) => (
-                  <Link key={to} className="cf-settings-hub-link" to={to} onClick={close}>
-                    <Icon size={16} aria-hidden="true" />
-                    <span>{label}</span>
-                    <ArrowUpRight size={14} aria-hidden="true" />
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {adminLinks.length > 0 && (
-            <section className="cf-settings-hub-section" aria-labelledby="cf-hub-admin">
-              <h3 id="cf-hub-admin">{t("chatFirst.settingsHub.admin")}</h3>
-              <div className="cf-settings-hub-grid">
-                {adminLinks.map(({ to, label, icon: Icon }) => (
-                  <Link key={to} className="cf-settings-hub-link" to={to} onClick={close}>
-                    <Icon size={16} aria-hidden="true" />
-                    <span>{label}</span>
-                    <ArrowUpRight size={14} aria-hidden="true" />
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
-
-        <footer className="cf-settings-hub-footer">
-          <Link className="cf-settings-hub-legacy" to="/workspace?layout=legacy" onClick={close}>
-            <ArrowLeft size={15} aria-hidden="true" />
-            <span>{t("chatFirst.legacy")}</span>
-          </Link>
-        </footer>
       </DialogContent>
     </Dialog>
   )

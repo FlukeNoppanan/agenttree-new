@@ -18,7 +18,7 @@ import { ChatHistoryDialog, type HistoryAction } from "@/components/chat-history
 import { LanguageSelect } from "@/components/language-select"
 import { Button } from "@/components/ui/button"
 import { api, type ChatHistory } from "@/lib/api"
-import { ChatFirstBridge, type TopBarModelControl } from "./context"
+import { ChatFirstBridge, type SettingsTab, type TopBarModelControl } from "./context"
 import { TopBarModelSelector } from "./model-selector"
 import { SettingsHubDialog } from "./settings-hub-dialog"
 import "./tokens.css"
@@ -41,6 +41,7 @@ export function ChatFirstLayout() {
   const navigate = useNavigate()
   const [compact, setCompact] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general")
   const [modelControl, setModelControl] = useState<TopBarModelControl | null>(null)
   const [topBarAction, setTopBarAction] = useState<ReactNode | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
@@ -168,6 +169,12 @@ export function ChatFirstLayout() {
     [history.items],
   )
 
+  const openSettings = useCallback((tab: SettingsTab = "general") => {
+    if (drawer.current?.open) drawer.current.close()
+    setSettingsTab(tab)
+    setSettingsOpen(true)
+  }, [])
+
   const bridgeValue = useMemo(
     () => ({
       hasTopBarHost: true,
@@ -177,16 +184,12 @@ export function ChatFirstLayout() {
       bumpHistory,
       topBarAction,
       setTopBarAction,
+      openSettings,
     }),
-    [modelControl, historyVersion, bumpHistory, topBarAction],
+    [modelControl, historyVersion, bumpHistory, topBarAction, openSettings],
   )
 
   const showProviders = can("manage_providers_models")
-
-  function openSettings() {
-    if (drawer.current?.open) drawer.current.close()
-    setSettingsOpen(true)
-  }
 
   function renderSidebarContent(isDrawer: boolean) {
     return (
@@ -343,7 +346,7 @@ export function ChatFirstLayout() {
               title={t("nav.settings")}
               aria-haspopup="dialog"
               aria-expanded={settingsOpen}
-              onClick={openSettings}
+              onClick={() => openSettings("general")}
             >
               <Settings size={17} aria-hidden="true" />
             </button>
@@ -398,7 +401,7 @@ export function ChatFirstLayout() {
                   title={t("nav.settings")}
                   aria-haspopup="dialog"
                   aria-expanded={settingsOpen}
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={() => openSettings("general")}
                 >
                   <Settings size={18} aria-hidden="true" />
                 </button>
@@ -444,7 +447,12 @@ export function ChatFirstLayout() {
           <nav>{renderSidebarContent(true)}</nav>
         </dialog>
 
-        <SettingsHubDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+        <SettingsHubDialog
+          open={settingsOpen}
+          tab={settingsTab}
+          onTabChange={setSettingsTab}
+          onOpenChange={setSettingsOpen}
+        />
 
         {historyAction && (
           <ChatHistoryDialog

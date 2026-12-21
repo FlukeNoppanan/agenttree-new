@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import i18n from "@/i18n"
 import { api, type LiveEvent } from "@/lib/api"
@@ -32,6 +32,11 @@ vi.mock("@/auth", () => ({ useAuth: () => auth }))
 
 function HomeGate() {
   return useChatFirst() ? <UserChatPage /> : <div data-testid="legacy-home">Legacy Workspace</div>
+}
+
+function PathTracker() {
+  const { pathname } = useLocation()
+  return <output data-testid="current-path">{pathname}</output>
 }
 
 const todayIso = new Date().toISOString()
@@ -85,9 +90,12 @@ it("defaults / to Chat-First experience and preserves ?layout=legacy fallback", 
   expect(screen.queryByTestId("legacy-home")).not.toBeInTheDocument()
 })
 
-it("renders minimal sidebar with 3 core links and opens Settings Hub modal via the gear button", async () => {
+it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside the 2-column Settings Hub modal without navigating away", async () => {
+  vi.spyOn(api, "listSecrets").mockResolvedValue([])
+
   const { container } = render(
     <MemoryRouter initialEntries={["/"]}>
+      <PathTracker />
       <Routes>
         <Route element={<ProductExperience loading={null} />}>
           <Route index element={<UserChatPage />} />
@@ -113,27 +121,36 @@ it("renders minimal sidebar with 3 core links and opens Settings Hub modal via t
   expect(within(sidebar).queryByRole("link", { name: "Tools" })).not.toBeInTheDocument()
   expect(within(sidebar).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument()
 
-  // Single Gear button opens Settings Hub Dialog
+  // Single Gear button opens 2-column Settings Hub Dialog
   const gearButton = within(sidebar).getByRole("button", { name: "Settings" })
   fireEvent.click(gearButton)
 
   const dialog = await screen.findByRole("dialog", { name: "Settings" })
-  expect(within(dialog).getByRole("heading", { name: "General & Account" })).toBeInTheDocument()
-  expect(within(dialog).getByRole("heading", { name: "Tools & Workspace" })).toBeInTheDocument()
-  expect(within(dialog).getByRole("heading", { name: "System & Admin" })).toBeInTheDocument()
-  expect(within(dialog).getByRole("link", { name: "Preferences" })).toHaveAttribute("href", "/preferences")
-  expect(within(dialog).getByRole("link", { name: "Account & API Keys" })).toHaveAttribute("href", "/account")
-  expect(within(dialog).getByRole("link", { name: "Tools & MCP" })).toHaveAttribute("href", "/tools")
-  expect(within(dialog).getByRole("link", { name: "Secrets" })).toHaveAttribute("href", "/secrets")
-  expect(within(dialog).getByRole("link", { name: "Learning & Memory" })).toHaveAttribute("href", "/learning")
-  expect(within(dialog).getByRole("link", { name: "System Health" })).toHaveAttribute("href", "/system-health")
-  expect(within(dialog).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/users")
-  expect(within(dialog).getByRole("link", { name: "Security Events" })).toHaveAttribute("href", "/security-events")
-  expect(within(dialog).getByRole("link", { name: "Runtime Settings" })).toHaveAttribute("href", "/settings")
+  const tablist = within(dialog).getByRole("tablist")
+  expect(within(tablist).getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true")
+  expect(within(tablist).getByRole("tab", { name: "Account" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "Secrets" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "Tools & MCP" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "Learning" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "Runtime Settings" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "Users" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "System Health" })).toBeInTheDocument()
+  expect(within(tablist).getByRole("tab", { name: "Security Events" })).toBeInTheDocument()
   expect(within(dialog).getByRole("link", { name: "Classic workspace" })).toHaveAttribute("href", "/workspace?layout=legacy")
 
-  // Close modal via close button
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }))
+  // Switch to Secrets tab in-place without changing URL
+  fireEvent.click(within(tablist).getByRole("tab", { name: "Secrets" }))
+  expect(within(tablist).getByRole("tab", { name: "Secrets" })).toHaveAttribute("aria-selected", "true")
+  expect(await within(dialog).findByRole("button", { name: /Add Secret/i })).toBeInTheDocument()
+  expect(screen.getByTestId("current-path")).toHaveTextContent("/")
+
+  // Switch to Account tab in-place without changing URL
+  fireEvent.click(within(tablist).getByRole("tab", { name: "Account" }))
+  expect(within(tablist).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true")
+  expect(screen.getByTestId("current-path")).toHaveTextContent("/")
+
+  // Close modal via Escape key
+  fireEvent.keyDown(dialog, { key: "Escape" })
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument())
 
   // Sidebar collapse button toggles data-compact and exposes gear icon in top bar
