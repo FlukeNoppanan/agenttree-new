@@ -88,6 +88,14 @@ it("defaults / to Chat-First experience and preserves ?layout=legacy fallback", 
 
   expect(await screen.findByRole("heading", { name: "What would you like to work on?" })).toBeInTheDocument()
   expect(screen.queryByTestId("legacy-home")).not.toBeInTheDocument()
+
+  // Ambient dust layer renders non-interactively around the docked composer and energizes on focus
+  const dust = screen.getByTestId("cf-ambient-dust")
+  expect(dust).toHaveAttribute("aria-hidden", "true")
+  expect(dust).toHaveAttribute("data-energized", "false")
+  const textbox = screen.getByRole("textbox", { name: "Your message" })
+  fireEvent.focus(textbox)
+  expect(dust).toHaveAttribute("data-energized", "true")
 })
 
 it("renders minimal sidebar with 3 core links and embeds Secrets/Account inside the 2-column Settings Hub modal without navigating away", async () => {

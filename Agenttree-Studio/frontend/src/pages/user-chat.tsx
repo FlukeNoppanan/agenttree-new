@@ -13,6 +13,7 @@ import { describeChatActivity, isChatActivityEvent, mergeChatActivity } from "@/
 import { loadChatDraft, loadChatSubmission, saveChatDraft, type ChatSubmission } from "@/lib/chat-drafts"
 import { useChatFirst } from "@/components/chat-first/experience"
 import { useChatFirstBridge } from "@/components/chat-first/context"
+import { AmbientDust } from "@/components/chat-first/ambient-dust"
 import { TopBarModelSelector } from "@/components/chat-first/model-selector"
 import { ProviderEmptyState } from "@/components/chat-first/provider-empty-state"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
@@ -60,6 +61,7 @@ export function UserChatPage() {
  const [uploadProgress, setUploadProgress] = useState<number>()
  const [pendingFiles, setPendingFiles] = useState<File[]>([])
  const [dragging, setDragging] = useState(false)
+ const [composerFocused, setComposerFocused] = useState(false)
  const [inspector, setInspector] = useState(false)
  const [approvalPreference, setApprovalPreference] = useState<TeamLifecycleScope["mode"]>("manual")
  const [learningPreference, setLearningPreference] = useState<ArchitectKnowledge>("off")
@@ -594,7 +596,7 @@ export function UserChatPage() {
   try { await navigator.clipboard.writeText(text); setCopied(id) }
   catch { setError(t("phase42.copyError")) }
  }
- return <section className={`workspace-chat${preview ? " cf-chat" : ""}`} data-history={historyOpen} aria-label={t("nav.chat")}>
+ return <section className={`workspace-chat${preview ? " cf-chat" : ""}`} data-history={historyOpen} data-has-messages={Boolean(session?.messages.length || sending)} aria-label={t("nav.chat")}>
    {historyOpen && <section id="chat-history" className="chat-library" aria-label={t("chatUi.history")}>
      <div className="chat-library-head">
        <h2>{t(teamHistory ? "chatFirst.conversationLinks" : preview ? "chatFirst.conversations" : "chatUi.history")}</h2>
@@ -788,8 +790,11 @@ export function UserChatPage() {
          </p>}
          {assistantState?.local_only && <p className="chat-compose-note">{t("assistantChat.localOnly")}</p>}
        </div>}
-       <div className="chat-composer-shell">
+       <div className={`chat-composer-shell${preview ? " cf-composer-stage" : ""}`}>
+       {preview && <AmbientDust energized={composerFocused || busy} />}
        <form className="chat-composer" data-dragging={dragging} onSubmit={event=>{event.preventDefault();void send()}}
+         onFocus={() => setComposerFocused(true)}
+         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerFocused(false) }}
          onDragOver={event=>{if(preview&&event.dataTransfer.types.includes("Files")){event.preventDefault();if(canCompose)setDragging(true)}}}
          onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDragging(false)}}
          onDrop={event=>{if(preview&&event.dataTransfer.types.includes("Files")){event.preventDefault();setDragging(false);void uploadFiles(event.dataTransfer.files)}}}>

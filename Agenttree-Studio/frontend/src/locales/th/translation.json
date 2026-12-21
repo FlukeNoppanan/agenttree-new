@@ -39,6 +39,10 @@
       "runtimeSettings": "การตั้งค่า Runtime"
     },
     "chatMenu": "ตัวเลือกแชต",
+    "qualActiveModel": "กำลังตรวจ Model",
+    "qualScanning": "กำลังสแกน…",
+    "qualUnavailableLimited": "ใช้ไม่ได้ / จำกัด",
+    "qualBreakdown": "รายละเอียดเพิ่มเติม",
     "noModelConnected": "ยังไม่ได้เชื่อมต่อ Model",
     "defaultTag": "ค่าเริ่มต้น",
     "isDefaultModel": "เป็นค่าเริ่มต้นแล้ว",

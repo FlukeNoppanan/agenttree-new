@@ -45,10 +45,21 @@ export function FiveStepProgressList({ steps }: { steps: FiveStepProgressItem[] 
 export function ChatProgressStatus({ state, streaming = false }: { state: string; streaming?: boolean }) {
   const { t } = useTranslation()
   const preview = useChatFirst()
+  if (preview) {
+    const tone = state === "pause" || state === "reconnecting" ? "warning" : state === "stopping" ? "neutral" : "active"
+    return (
+      <div className="chat-progress-status cf-status-bubble" data-state={state} data-streaming={streaming} role="status" aria-atomic="true">
+        <span className="cf-status-bubble-indicator" aria-hidden="true">
+          {state === "stopping" ? <Square size={11} /> : <span className="cf-live-dot" data-tone={tone} />}
+        </span>
+        <span className="chat-progress-label cf-status-shimmer" key={state}>{t(`chatProgress.status.${state}`)}</span>
+      </div>
+    )
+  }
   return <div className="chat-progress-status" data-state={state} role="status" aria-atomic="true">
     <span className="chat-progress-indicator" aria-hidden="true">
       {state === "stopping" ? <Square size={12} /> : <>
-        {!preview && <WinterLoader scene={["reconnecting", "adjust"].includes(state) ? "recovery" : "chat"} />}
+        <WinterLoader scene={["reconnecting", "adjust"].includes(state) ? "recovery" : "chat"} />
         <span className="chat-agent-pulse" data-streaming={streaming}><i/><i/><i/></span>
       </>}
     </span>
@@ -138,6 +149,7 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
         </div>
 
         {(active || failed) && <FiveStepProgressList steps={fiveStep.steps} />}
+        {active && !partial && <div className="cf-progress-waiting-bar" aria-hidden="true" />}
 
         {failed && <ExecutionDiagnostic events={sourceEvents} admin={admin} configurationCode={failureCode ?? undefined}
           fallback={<p className="chat-turn-status" role="status"><CircleAlert size={16} aria-hidden="true" />{failureCode

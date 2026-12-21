@@ -39,6 +39,10 @@
       "runtimeSettings": "Runtime Settings"
     },
     "chatMenu": "Chat actions",
+    "qualActiveModel": "Checking model",
+    "qualScanning": "Scanning…",
+    "qualUnavailableLimited": "Unavailable / Limited",
+    "qualBreakdown": "Detailed breakdown",
     "noModelConnected": "No model connected",
     "defaultTag": "Default",
     "isDefaultModel": "Current default",

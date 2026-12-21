@@ -408,6 +408,44 @@ describe("Provider onboarding and model visibility", () => {
       secret_id: "sec-new",
     })))
   })
+
+  it("renders symmetric 4-card KPI grid and collapsible breakdown on Chat-first Qualification page", async () => {
+    const saved = provider("ollama-q", "Local Ollama", "ollama")
+    vi.spyOn(api, "getProvider").mockResolvedValue(saved)
+    vi.spyOn(api, "chatHistory").mockResolvedValue({ items: [], next_offset: null })
+    vi.spyOn(api, "qualificationJob").mockResolvedValue({
+      ...queued,
+      state: "running",
+      phase: "qualifying",
+      current: "qwen3-fast-32k:latest",
+      probe: "manager_review",
+      completed: 1,
+      total: 3,
+      inventory: 5,
+      eligible: 3,
+      skipped: 2,
+      deferred: 0,
+      remaining: 2,
+      outcomes: { qualified: 1, limited: 0, unavailable: 0, unresolved: 0 },
+    })
+
+    const { container } = render(
+      <MemoryRouter initialEntries={["/providers/ollama-q/qualification?layout=chat-first"]}>
+        <Routes>
+          <Route element={<ProductExperience loading={null} />}>
+            <Route path="/providers/:providerId/qualification" element={<QualificationPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/qwen3-fast-32k:latest/)).toBeInTheDocument()
+    expect(screen.getByText("33%")).toBeInTheDocument()
+    const kpiCards = container.querySelectorAll(".cf-qual-kpi-grid > .cf-qual-kpi")
+    expect(kpiCards).toHaveLength(4)
+    expect(screen.getByText("Detailed breakdown")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Continue in background" })).toBeInTheDocument()
+  })
 })
 
 it('Continue resumes Pending without discovery or retesting fresh results',async()=>{

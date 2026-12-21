@@ -22,6 +22,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from "@/lib/api"
 import type { SettingsTab } from "./context"
+import { ChatFirstSkeleton } from "./loading-skeleton"
 
 const AccountPage = lazy(() => import("@/pages/account-page").then(m => ({ default: m.AccountPage })))
 const SecretsPage = lazy(() => import("@/pages/secrets").then(m => ({ default: m.SecretsPage })))
@@ -122,7 +123,7 @@ export function SettingsHubDialog({
     }
 
     return (
-      <Suspense fallback={<p className="cf-loading" role="status">{t("common.loading")}</p>}>
+      <Suspense fallback={<ChatFirstSkeleton compact />}>
         {activeTab === "account" && <AccountPage />}
         {activeTab === "secrets" && <SecretsPage />}
         {activeTab === "tools" && <ToolsPage />}

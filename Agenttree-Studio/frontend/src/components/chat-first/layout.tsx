@@ -23,6 +23,7 @@ import { ChatHistoryDialog, type HistoryAction } from "@/components/chat-history
 import { Button } from "@/components/ui/button"
 import { api, type ChatHistory } from "@/lib/api"
 import { ChatFirstBridge, type ChatMenuControl, type SettingsTab, type TopBarModelControl } from "./context"
+import { ChatFirstSkeleton } from "./loading-skeleton"
 import { TopBarModelSelector } from "./model-selector"
 import { SettingsHubDialog } from "./settings-hub-dialog"
 import "./tokens.css"
@@ -555,7 +556,7 @@ export function ChatFirstLayout() {
           </header>
 
           <main id="studio-main" className="cf-main" tabIndex={-1}>
-            <Suspense fallback={<p className="cf-loading" role="status">{t("common.loading")}</p>}>
+            <Suspense fallback={<ChatFirstSkeleton />}>
               <Outlet />
             </Suspense>
           </main>
