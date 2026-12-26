@@ -51,6 +51,33 @@ def sync_run(database, item):
     if not item.active_run_id:
         return
     run = database.get(Run, item.active_run_id)
+    if run is not None and run.status in {"pending", "running"}:
+        # Stale-deadline guard: if a chat run's hard deadline expired by > 15s without
+        # transitioning to terminal (e.g. hung provider call), cleanly time it out so
+        # the chat room is never permanently stuck on HTTP 409.
+        deadline_raw = (run.metadata_json or {}).get("_runtime_deadline_at")
+        if isinstance(deadline_raw, str):
+            try:
+                deadline = datetime.fromisoformat(deadline_raw)
+                if deadline.tzinfo is None:
+                    deadline = deadline.replace(tzinfo=timezone.utc)
+                now_utc = datetime.now(timezone.utc)
+                if now_utc > deadline + timedelta(seconds=15):
+                    from backend.services.run_service import RunService
+                    try:
+                        RunService(database).cancel_run(run.id)
+                    except Exception:
+                        pass
+                    database.refresh(run)
+                    if run.status in {"pending", "running", "cancellation_requested", "cancelled"}:
+                        run.status = "failed"
+                        run.final_status = "failed"
+                        run.error_code = "RUN_TIMEOUT"
+                        run.error_message = "Chat turn exceeded the run deadline and was closed cleanly so you can continue chatting."
+                        run.finished_at = now_utc
+                        database.commit()
+            except ValueError:
+                pass
     if run is None or run.status in {"completed", "failed", "cancelled"}:
         from backend.services.conversation_events import add, project_run
 

@@ -1,6 +1,6 @@
 import { TechnologyArt } from "@/components/technology/technology-art"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowRight, Boxes, Eye, Pencil, Trash2 } from "lucide-react"
+import { ArrowRight, Boxes, Eye, Pencil, Search, Trash2 } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, type TemplateMetadataPayload, type TreeTemplate } from "@/lib/api"
 
@@ -31,7 +32,13 @@ function AgentBranch({ template, parentKey, depth = 0 }: { template: TreeTemplat
   </div>
 }
 
-export function TemplatesPage() {
+export function TemplatesPage({
+  embedded = false,
+  onUseTemplate,
+}: {
+  embedded?: boolean
+  onUseTemplate?: () => void
+} = {}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [templates, setTemplates] = useState<TreeTemplate[]>([])
@@ -93,23 +100,50 @@ export function TemplatesPage() {
     finally { setBusy(null) }
   }
   function useTemplate(template: TreeTemplate) {
+    onUseTemplate?.()
     navigate(creationUrl("/trees/new/visual", "templates", { template: template.id }))
   }
 
-  return <div className="space-y-4">
+  return <div
+    className={embedded ? "templates-workspace templates-workspace-embedded space-y-4" : "templates-workspace cf-page space-y-4"}
+    data-embedded={embedded ? "true" : "false"}
+  >
     <PageHeader title={t("nav.templates")} description={t("templatesV3.description")} />
     <p className="text-xs leading-5 text-muted-foreground">{t("onboarding.templatesHelp")}</p>
-    <div className="flex flex-wrap gap-2" role="search" aria-label={t("ecosystem.templateFilters")}>
-      <Input className="min-w-48 flex-1" aria-label={t("ecosystem.searchTemplates")} placeholder={t("ecosystem.searchTemplates")} value={search} onChange={event => setSearch(event.target.value)} />
-      <select className="h-10 rounded-md border border-input bg-input px-3 text-sm" aria-label={t("ecosystem.difficultyLabel")} value={difficulty} onChange={event => setDifficulty(event.target.value)}>{["all", "beginner", "intermediate", "advanced"].map(value => <option key={value} value={value}>{t(`ecosystem.difficulty.${value}`)}</option>)}</select>
-      <select className="h-10 rounded-md border border-input bg-input px-3 text-sm" aria-label={t("templatesV3.category")} value={category} onChange={event => setCategory(event.target.value)}><option value="all">{t("ecosystem.allCategories")}</option>{Array.from(new Set(templates.map(item => item.category))).sort().map(value => <option key={value} value={value}>{categoryName(value)}</option>)}</select>
+    <div className="templates-filter-bar" role="search" aria-label={t("ecosystem.templateFilters")}>
+      <div className="templates-search studio-search tech-search tech-interactive">
+        <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Input
+          aria-label={t("ecosystem.searchTemplates")}
+          placeholder={t("ecosystem.searchTemplates")}
+          value={search}
+          onChange={event => setSearch(event.target.value)}
+        />
+      </div>
+      <Select
+        className="templates-filter-select"
+        aria-label={t("ecosystem.difficultyLabel")}
+        value={difficulty}
+        onChange={event => setDifficulty(event.target.value)}
+      >
+        {["all", "beginner", "intermediate", "advanced"].map(value => <option key={value} value={value}>{t(`ecosystem.difficulty.${value}`)}</option>)}
+      </Select>
+      <Select
+        className="templates-filter-select"
+        aria-label={t("templatesV3.category")}
+        value={category}
+        onChange={event => setCategory(event.target.value)}
+      >
+        <option value="all">{t("ecosystem.allCategories")}</option>
+        {Array.from(new Set(templates.map(item => item.category))).sort().map(value => <option key={value} value={value}>{categoryName(value)}</option>)}
+      </Select>
       {(search || difficulty !== "all" || category !== "all") && <Button variant="ghost" onClick={() => { setSearch(""); setDifficulty("all"); setCategory("all") }}>{t("ecosystem.clearFilters")}</Button>}
     </div>
     {notice ? <Notice {...notice} onDismiss={() => setNotice(null)} /> : null}
-    {loading ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{[1, 2, 3].map(item => <div key={item} className="h-44 motion-skeleton rounded-md border border-border bg-muted/30" />)}</div> : grouped.length ? <div className="motion-grid grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-      {grouped.map(template => <article key={template.id} className="motion-card tech-section tech-interactive flex min-w-0 flex-col rounded-md border border-border bg-card p-3.5" aria-label={templateText(template, "name")}>
+    {loading ? <div className="templates-grid">{[1, 2, 3].map(item => <div key={item} className="h-44 motion-skeleton rounded-xl border border-border bg-muted/30" />)}</div> : grouped.length ? <div className="motion-grid templates-grid">
+      {grouped.map(template => <article key={template.id} className="templates-card motion-card tech-section tech-interactive flex h-full min-w-0 flex-col rounded-xl border border-border bg-card p-4" aria-label={templateText(template, "name")}>
         <TechnologyArt kind="layers" location="template-card" seed={template.id} className="tech-corner" />
-        <div className="flex items-center gap-2"><Boxes className="motion-card-icon size-4 shrink-0 text-primary" /><h2 className="min-w-0 flex-1 text-sm font-semibold">{templateText(template, "name")}</h2><Badge variant="secondary">{t(`templatesV3.types.${template.template_type}`)}</Badge></div>
+        <div className="flex items-center gap-2"><Boxes className="motion-card-icon size-4 shrink-0 text-primary" /><h2 className="min-w-0 flex-1 text-sm font-semibold">{templateText(template, "name")}</h2><Badge variant="secondary" className="shrink-0">{t(`templatesV3.types.${template.template_type}`)}</Badge></div>
         <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">{templateText(template, "description")}</p>
         {typeof template.definition.metadata.difficulty === "string" && <div className="mt-2"><Badge variant="secondary">{t(`ecosystem.difficulty.${template.definition.metadata.difficulty}`)}</Badge></div>}
         <p className="mt-2 text-xs text-muted-foreground">{t("templatesV3.agentsCount", { count: template.agent_count })} · {t("templatesV3.managersCount", { count: template.manager_count })} · {t("templatesV3.specialistsCount", { count: template.specialist_count })}</p>

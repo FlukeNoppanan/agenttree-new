@@ -15,7 +15,8 @@ from backend.learning.contracts import (LearningEvidence, LearningRecommendation
 from backend.learning.embeddings import OllamaEmbeddings
 from backend.learning.requirements import analyse, research_queries
 from backend.learning.research import (
-    ResearchDiagnostics, SearXNG, configured_search, research, sanitize_untrusted_text, useful_source_text,
+    ResearchDiagnostics, SearXNG, configured_search, research, sanitize_untrusted_text,
+    search_provider_display_name, useful_source_text,
 )
 from backend.learning.retrieval import PARTIAL_FACET_THRESHOLD, PARTIAL_THRESHOLD, assess_cases, embedding_input
 from backend.learning.store import policy, visible_cases
@@ -23,6 +24,13 @@ from backend.models.experience import ExperienceCase
 
 _IO = ExternalCallPool(2)
 _EMBED_SLOT = BoundedSemaphore(1)
+
+
+def _resolve_search(db):
+    try:
+        return configured_search(db)
+    except TypeError:
+        return configured_search()
 
 
 def embed(text, timeout, *, model=None, digest=None):
@@ -118,7 +126,7 @@ def prepare(db, user, brief, max_agents, budget, options, deadline, check, stage
                     od_payload = None
         return akaa.prepare(
             db, user, requirements, analysis, options, effective, deadline, check, stage,
-            embed=embed_query, call_io=_IO.call, search_config=configured_search, research=research,
+            embed=embed_query, call_io=_IO.call, search_config=lambda: _resolve_search(db), research=research,
             verifier=verify_model, restored=restored, continue_research=continue_research,
             open_domain_payload=od_payload, pause_requested=pause_requested, stop_requested=stop_requested,
             budget_extension=budget_extension, job_id=job_id, on_live_update=on_live_update,
@@ -174,7 +182,7 @@ def prepare(db, user, brief, max_agents, budget, options, deadline, check, stage
         sources = cached[:effective.fetched_documents]
         research_state = "cache_hit" if sources else "unconfigured"
         retry_with_evidence = bool(prior_sources and restored.evidence.gaps == retrieval.gaps)
-        search = configured_search() if pending and not retry_with_evidence else None
+        search = _resolve_search(db) if pending and not retry_with_evidence else None
         if search:
             stage("researching", 0, None)
             allotted = min(effective.research_seconds, max(0.0, (deadline - monotonic()) / 3))
@@ -231,7 +239,7 @@ def prepare(db, user, brief, max_agents, budget, options, deadline, check, stage
         thresholds=RetrievalThresholds(sufficient=effective.reuse_threshold, partial=PARTIAL_THRESHOLD,
                                        partial_with_facets=PARTIAL_FACET_THRESHOLD, candidate_limit=effective.candidate_limit),
         research_trace=ResearchEvidence(
-            provider="SearXNG" if isinstance(search, SearXNG) else None,
+            provider=search_provider_display_name(search),
             queries=observed_queries, pages=observed_pages, discovered=diagnostics.discovered,
             extracted=sum(item.outcome in {"extracted", "duplicate", "off_topic"} for item in observed_pages),
             limits_reached=limits, service_error="busy" if busy else diagnostics.service_error,

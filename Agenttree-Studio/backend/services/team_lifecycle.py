@@ -502,9 +502,21 @@ def _advance(db, record, room):
             _set(db, record, "SAVING" if scope.mode == "automatic" else "AWAITING_APPROVAL")
         elif job.state in architect_jobs.TERMINAL:
             status = architect_jobs.status(job)
-            _set(db, record, "BLOCKED" if job.state == "blocked" else "CANCELLED" if job.state == "cancelled" else "FAILED",
-                 error=(status["failure"] or {}).get("error_code") or
-                       ("LIFECYCLE_KNOWLEDGE_GATE" if job.state == "blocked" else f"ARCHITECT_{job.state.upper()}"))
+            next_state = "BLOCKED" if job.state == "blocked" else "CANCELLED" if job.state == "cancelled" else "FAILED"
+            code = (status["failure"] or {}).get("error_code") or (
+                "LIFECYCLE_KNOWLEDGE_GATE" if job.state == "blocked" else f"ARCHITECT_{job.state.upper()}"
+            )
+            failure_details = None
+            if next_state == "FAILED":
+                failure_details = architect_jobs.build_architect_failure_payload(
+                    code,
+                    (status.get("failure") or {}).get("message") or status.get("error"),
+                    stage=status.get("failed_stage") or (status.get("failure") or {}).get("stage"),
+                    provider=status.get("provider"),
+                    model=status.get("model"),
+                    base_failure=status.get("failure") if isinstance(status.get("failure"), dict) else None,
+                )
+            _set(db, record, next_state, error=code, details=failure_details)
     elif record.state == "SAVING":
         signed = _proposal(job, scope)
         if scope.mode == "manual" and record.approved_proposal_id != str(signed.proposal.id):
@@ -736,6 +748,16 @@ def snapshot(db, record):
         knowledge_status = "DISABLED"
     elif knowledge_status in (None, "DISABLED"):
         knowledge_status = "PENDING" if record.state not in TERMINAL else "UNAVAILABLE"
+    details = record.details
+    if record.state == "FAILED" and not details and (record.error_code or "").startswith("ARCHITECT_"):
+        details = architect_jobs.build_architect_failure_payload(
+            record.error_code,
+            (status.get("failure") or {}).get("message") or status.get("error"),
+            stage=status.get("failed_stage"),
+            provider=status.get("provider"),
+            model=status.get("model"),
+            base_failure=status.get("failure") if isinstance(status.get("failure"), dict) else None,
+        )
     return {
         "id": record.id, "requirement_version": record.requirement_version, "state": record.state, "phase": phase,
         "architect_job_id": record.architect_job_id, "architect_stage": current, "team_id": record.team_id,
@@ -745,7 +767,7 @@ def snapshot(db, record):
         "knowledge_status": knowledge_status,
         "gate_reason": status.get("gate_block_reason"),
         "missing_requirements": status.get("missing_requirements") or [],
-        "preview": preview, "error_code": record.error_code, "details": record.details,
+        "preview": preview, "error_code": record.error_code, "details": details,
         "can_retry": ((record.state in {"FAILED", "CANCELLED"} and bool(record.run_id))
                       or (record.state in {"FAILED", "BLOCKED"} and not record.run_id
                           and not record.cancel_requested and record.error_code not in {"LIFECYCLE_TEAM_CHANGED", "LIFECYCLE_BLUEPRINT_INVALID", "LIFECYCLE_MODEL_CONTEXT"})),

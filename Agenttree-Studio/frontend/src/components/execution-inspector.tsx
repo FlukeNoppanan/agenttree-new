@@ -14,8 +14,8 @@ function JsonView({ value }: { value: unknown }) {
 export function ExecutionInspector({ run, tree, showTrace = true, sectionsOnly = false }: { run: RunDetail; tree: TreeDetail | null; showTrace?: boolean; sectionsOnly?: boolean }) {
   const { t, i18n } = useTranslation()
   const trace = [...run.trace].sort((a, b) => a.sequence - b.sequence)
-  const sameVersion = tree?.version.id === run.tree_version_id
-  const agents = sameVersion ? tree.version.agents : []
+  const sameVersion = Boolean(tree && tree.version.id === run.tree_version_id)
+  const agents = sameVersion && tree ? tree.version.agents : []
   const seen = new Set(trace.map((event) => event.agent_id).filter(Boolean))
   const latest = run.status === "running" ? trace.at(-1) : null
   const observed = new Map<string, { id: string; name: string; agent_type: "root" | "manager" | "specialist" }>()

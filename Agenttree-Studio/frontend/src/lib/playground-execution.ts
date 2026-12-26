@@ -65,7 +65,7 @@ export function waitingProviderRequests(events: LiveEvent[]): LiveEvent[] {
     const meta = operationInfo(event)
     const key = typeof meta.traffic_request_id === 'string' ? meta.traffic_request_id : `${event.agent_id ?? 'system'}:${meta.model ?? ''}:${meta.strategy ?? ''}`
     if (event.type === 'provider.rate_limited') rateLimit.set(key, meta)
-    else if (event.type === 'provider.wait.started' || event.type === 'provider.retry.scheduled') {
+    else if (event.type === 'provider.wait.started' || event.type === 'provider.retry.scheduled' || event.type === 'provider.waiting_for_provider') {
       const previous = rateLimit.get(key)
       waiting.set(key, previous ? { ...event, payload: { ...event.payload, metadata: { ...previous, ...meta } } } : event)
     } else if (['provider.wait.resumed', 'provider.request.dispatched', 'provider.request.completed', 'provider.request.failed', 'provider.wait.deferred', 'provider.retry.stopped'].includes(event.type)) {

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import i18n from "@/i18n"
 import { TemplateSetupPage } from "@/pages/trees/template-setup"
 import type { TemplateSetupRead, TemplateToolRequirementStatus } from "@/lib/api"
 
@@ -215,5 +216,43 @@ describe("Template Setup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
     expect(await screen.findByText("Agent save failed")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Root: Analysis Lead", hidden: true })).toBeInTheDocument()
+  })
+
+  it("locks mutations and prevents 409 Conflict when the Tree version is Ready (not draft)", async () => {
+    const readyAgents = agents.map(agent => ({ ...agent, provider_connection_id: "local", model_id: "gemma4:e4b" }))
+    const readyFixture = fixture({
+      tree: {
+        ...fixture().tree,
+        status: "ready",
+        version_number: 2,
+        version: { ...fixture().tree.version, version_number: 2, status: "ready", agents: readyAgents },
+      },
+      agents: fixture().agents.map(item => ({ ...item, agent: { ...item.agent, provider_connection_id: "local", model_id: "gemma4:e4b" } })),
+      readiness: { ready: true, ready_agent_count: 3, total_agent_count: 3, agents_missing_models: [], agents_missing_instructions: [], required_tools_ready: 1, required_tools_total: 1, required_tools_unresolved: [], validation_issues: [] },
+    })
+    mocks.getTemplateSetup.mockResolvedValue(readyFixture)
+
+    renderPage()
+    expect(await screen.findByText("This team is Ready and version-locked (v2)")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Apply to all Agents" })).toBeDisabled()
+    expect(document.querySelector("#default-provider")).toBeDisabled()
+    expect(document.querySelector("#default-model")).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Add Manager" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Add Specialist" })).toBeDisabled()
+    expect(screen.queryByRole("button", { name: "Finish setup" })).not.toBeInTheDocument()
+
+    // Clicking Apply to all Agents does not fire any API request
+    fireEvent.click(screen.getByRole("button", { name: "Apply to all Agents" }))
+    expect(mocks.applyTemplateDefault).not.toHaveBeenCalled()
+
+    // Opening an Agent drawer keeps it inspectable but read-only (Save & Apply model to all disabled)
+    fireEvent.click(screen.getByRole("button", { name: "Specialist: Research Specialist" }))
+    expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Apply model to all agents" })).toBeDisabled()
+
+    // Thai banner renders cleanly
+    await i18n.changeLanguage("th")
+    expect(await screen.findByText("ทีมนี้พร้อมใช้งานและล็อกเวอร์ชันแล้ว (v2)")).toBeInTheDocument()
+    await i18n.changeLanguage("en")
   })
 })

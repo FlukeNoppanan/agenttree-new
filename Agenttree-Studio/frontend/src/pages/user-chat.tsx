@@ -16,7 +16,7 @@ import { ProviderEmptyState } from "@/components/chat-first/provider-empty-state
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { Plus, Copy, ArrowUp, Square, X, Paperclip, Search, Info, FileText, ListTree, Sparkles, ArrowUpRight, ArrowDown, Ellipsis, SlidersHorizontal, Bot, PanelRight, History, Users, Gauge, ShieldCheck, BookOpen } from "lucide-react"
+import { Plus, Copy, ArrowUp, Square, X, Paperclip, Search, Info, FileText, FileSpreadsheet, Image as ImageIcon, Globe, ListTree, Sparkles, ArrowUpRight, ArrowDown, Ellipsis, SlidersHorizontal, Bot, PanelRight, History, Users, Gauge, ShieldCheck, BookOpen } from "lucide-react"
 import { api, ApiError, type ExecutionMode, type ChatSession, type ChatHistory, type ChatUpload, type LiveEvent, type AssistantModels, type ClarificationAnswer, type TeamLifecycle, type TeamLifecycleScope, type AssistantTurn, type ArchitectKnowledge } from "@/lib/api"
 import { useWorkspaceCatalog } from "@/lib/workspace"
 import { ChatDictation } from "@/components/chat-dictation"
@@ -26,6 +26,24 @@ import { Button } from "@/components/ui/button"
 import { useAuth } from "@/auth"
 import "./workspace-chat.css"
 const suggestions = [{ key: "summarize", icon: FileText }, { key: "explain", icon: Sparkles }, { key: "plan", icon: ListTree }]
+
+function uploadIconFor(name: string) {
+  const lower = name.toLowerCase()
+  if (/\.(csv|tsv|xlsx?|ods)$/.test(lower)) return FileSpreadsheet
+  if (/\.(png|jpe?g|gif|webp|svg|bmp)$/.test(lower)) return ImageIcon
+  if (/\.(pdf|txt|md|docx?|rtf|json|xml|ya?ml)$/.test(lower)) return FileText
+  return Paperclip
+}
+
+function formatShortChatTime(value: string, locale: string) {
+ const date = new Date(value)
+ if (Number.isNaN(date.getTime())) return ""
+ const today = new Date()
+ if (date.toDateString() === today.toDateString()) {
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date)
+ }
+ return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date)
+}
 
 function historyGroup(value: string, today = new Date()) {
  const date = new Date(value)
@@ -63,6 +81,7 @@ export function UserChatPage() {
  const [uploads,setUploads]=useState<ChatUpload[]>([]);const [uploading,setUploading]=useState(false);const picker=useRef<HTMLInputElement>(null)
  const [sending,setSending]=useState(false); const [restoring,setRestoring]=useState(false); const [cancelling,setCancelling]=useState(false)
  const [liveEvents,setLiveEvents]=useState<LiveEvent[]>([])
+ const [runEventsCache,setRunEventsCache]=useState<Record<string,LiveEvent[]>>({})
  const [activityRunId,setActivityRunId]=useState<string|null>(null)
  const [partial,setPartial]=useState(""); const [disconnected,setDisconnected]=useState(false)
  const [history,setHistory]=useState<ChatHistory>({items:[],next_offset:null}); const [historyOpen,setHistoryOpen]=useState(() => Boolean(panel)); const [historyBusy,setHistoryBusy]=useState(false); const [historyError,setHistoryError]=useState(false)
@@ -98,11 +117,19 @@ export function UserChatPage() {
  const busy=sending||uploading||restoring||modelBusy||Boolean(runId||assistantTurnId)||lifecycleBusy(session?.lifecycle?.state)
  const ready=catalog?.trees.filter(item=>item.ready)||[]
  const tree=session ? session.tree_id ?? "" : treeChoice
- const needsAssistant=!tree||session?.lifecycle!==undefined&&session?.lifecycle!==null||session?.conversation?.bound_version_id!==undefined
+ const readOnly=Boolean(session && (session.read_only || session.available === false || (session.tree_id === null && !session.conversation)))
+ const needsAssistant=!readOnly && (!tree||session?.lifecycle!==undefined&&session?.lifecycle!==null||session?.conversation?.bound_version_id!==undefined)
   const preferredModel=session ? session.conversation?.model_id ?? "" : modelChoice ?? assistantModels?.default_model_id ?? ""
   const canConfigureProviders = Boolean(user?.is_admin || user?.permissions?.includes("manage_providers_models"))
   const noProvidersConnected = Boolean(needsAssistant && assistantModels && assistantModels.models.length === 0)
   const reportChatError=useEffectEvent((key: string)=>setError(t(key)))
+  useEffect(() => {
+   if (!catalog) return
+   const boundTreeId = session?.tree_id || (session?.lifecycle?.state === "TEAM_READY" ? session.lifecycle.team_id : null)
+   if (boundTreeId && !catalog.trees.some(item => item.id === boundTreeId)) {
+    void reload()
+   }
+  }, [catalog, session?.tree_id, session?.lifecycle?.state, session?.lifecycle?.team_id, reload])
  function setInput(value: string) {
   setInputState(value)
   saveChatDraft(draftKey, value)
@@ -198,7 +225,13 @@ export function UserChatPage() {
    function readActivity(event: Event) {
     try {
      const item: LiveEvent = JSON.parse((event as MessageEvent).data)
-     if (alive && isChatActivityEvent(item)) setLiveEvents(previous => mergeChatActivity(previous, [item]))
+     if (alive && isChatActivityEvent(item)) {
+      setLiveEvents(previous => {
+       const merged = mergeChatActivity(previous, [item])
+       setRunEventsCache(cache => ({ ...cache, [currentRunId]: merged }))
+       return merged
+      })
+     }
     } catch { /* Reconnection replays the execution journal. */ }
    }
    for (const name of ["execution.event", "run.status", "output.final.available", "output.partial.available", "run.completed", "run.failed", "run.cancelled"]) {
@@ -587,7 +620,7 @@ export function UserChatPage() {
  const groups = (["today", "yesterday", "earlier"] as const).map(group => [group,history.items.filter(item=>historyGroup(item.updated_at)===group)] as const).filter(([,items])=>items.length)
  const teamInfo = (catalog?.visible_teams ?? catalog?.trees ?? []).find(item=>item.id===tree)
  const hasCustomOptions = Boolean(tree || mode !== "fast" || (needsAssistant && (approvalPreference !== "manual" || learningPreference !== "off")))
- const canCompose = !busy && !noProvidersConnected && (needsAssistant || ready.some(item => item.id === tree)) && (!selected || Boolean(session))
+ const canCompose = !readOnly && !busy && !noProvidersConnected && (needsAssistant || ready.some(item => item.id === tree)) && (!selected || Boolean(session))
  useEffect(() => {
   const onPointerDown = (event: PointerEvent) => {
    const details = composerOptions.current
@@ -649,8 +682,9 @@ export function UserChatPage() {
            {managing && <input type="checkbox" aria-label={t("conversation.select",{title:item.title})} checked={pickedHistory.includes(item.id)}
              onChange={event=>setPickedHistory(previous=>event.target.checked?[...previous,item.id]:previous.filter(id=>id!==item.id))} />}
            <button className="chat-library-item" aria-current={item.id===(selected||session?.id)?"true":undefined}
-             disabled={!item.available||sending||uploading} title={item.title} onClick={()=>{setHistoryMenu(undefined);openConversation(item.id)}}>
-             <span>{item.title}</span>{!item.available && <small>{t("workspace.treeUnavailable")}</small>}
+             disabled={sending||uploading} title={item.title} onClick={()=>{setHistoryMenu(undefined);openConversation(item.id)}}>
+             <span>{item.title}</span>
+             <small aria-hidden="true">{!item.available ? `${t("workspace.readOnlyBadge")} · ` : ""}{formatShortChatTime(item.updated_at, i18n.language)}</small>
            </button>
            {!managing && <div className="chat-history-action">
              <button type="button" className="chat-icon-action" aria-expanded={historyMenu===item.id} aria-label={t("conversation.actions",{title:item.title})}
@@ -717,9 +751,10 @@ export function UserChatPage() {
              <span className="sr-only">{t(assistant ? "workspace.assistant" : "workspace.you")}</span>
              {assistant && <div className="chat-response-signature" aria-hidden="true"><span className="chat-core-mark"><Bot size={19}/></span><span>{t("workspace.assistant")}</span></div>}
              {assistant && message.run_id && <ChatRunActivity runId={message.run_id} active={active}
-               events={message.run_id===activityRunId?liveEvents:undefined} partial={active&&activityRunId===runId?partial:undefined}
+               events={message.run_id===activityRunId?liveEvents:runEventsCache[message.run_id]} partial={active&&activityRunId===runId?partial:undefined}
                disconnected={active&&disconnected} stopping={active&&cancelling} failed={alerts}
-               failureCode={message.failure_code} runLinks={Boolean(user?.is_admin||user?.permissions?.includes("view_executions"))}
+               failureCode={message.failure_code} retryAfterSeconds={message.retry_after_seconds}
+               runLinks={Boolean(user?.is_admin||user?.permissions?.includes("view_executions"))}
                admin={user?.is_admin}/>}
              {activePrimary && <>{partial || activeAssistant?.preview ? <ChatMarkdown text={partial || activeAssistant?.preview || ""}/>
                : <ChatProgressStatus state="sending"/>}
@@ -727,11 +762,12 @@ export function UserChatPage() {
              </>}
              {!active && <>
                {assistant && message.run_id && <p className="cf-runtime" data-status={message.status}>{t("chatFirst.runtime")}
-                 <span>{t(`chatFirst.run.${message.partial_delivery ? "partial" : message.status}`)}</span></p>}
+                 <span>{t(`chatFirst.run.${message.partial_delivery ? "partial" : message.status}`, { defaultValue: t("workspace.readOnlyBadge") })}</span></p>}
                {message.partial_delivery && <PartialDeliveryNotice delivery={message.partial_delivery} />}
+               {message.delivery_warning && <p role="status" className="chat-turn-status">{t("chatProgress.deliveryWarning")}</p>}
                {!inRequirements && (assistant && message.text ? <ChatMarkdown text={message.text}/> :
                  !alerts && (!primary || message.status==="cancelled") &&
-                 <div className={assistant?"chat-turn-status":"chat-user-text"}>{message.text || t(message.status==="cancelled"?"workspace.cancelled":"workspace.noOutput")}</div>)}
+                 <div className={assistant?"chat-turn-status":"chat-user-text"}>{message.text || t(message.status==="cancelled"?"workspace.cancelled":message.status==="unavailable"?"workspace.unavailableNoReply":"workspace.noOutput")}</div>)}
                {alerts&&message.attachments?.some(file=>file.body_available)&&<p className="chat-turn-status">{t("chatInput.failedWithFiles")}</p>}
                {!assistant && <ChatUploads sessionId={session.id} files={message.uploads||[]}/>}
                {assistant && message.run_id && <ChatFiles runId={message.run_id} files={message.attachments||[]}/>}
@@ -767,6 +803,20 @@ export function UserChatPage() {
        {showLatest && <button type="button" className="chat-jump" aria-label={t("chat612.latest")} title={t("chat612.latest")} onClick={scrollToLatest}><ArrowDown size={16}/></button>}
        <ExecutionDiagnostic configurationCode={submissionIssue} admin={user?.is_admin}/>
        {preparedRetry&&input.trim()&&<p role="status" className="chat-compose-note">{t("phase61.retryPrepared")}</p>}
+       {readOnly&&<div role="status" className="chat-compose-note flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-left text-xs">
+         <div className="min-w-0">
+           <strong className="block font-semibold text-foreground">{t("workspace.readOnlyTitle")}</strong>
+           <span className="text-muted-foreground">{t("workspace.readOnlyHint")}</span>
+         </div>
+         <div className="flex shrink-0 items-center gap-2">
+           <Button type="button" size="sm" variant="default" onClick={()=>{reset();composer.current?.focus()}}>{t("workspace.newChat")}</Button>
+           {(catalog?.visible_teams?.length || catalog?.trees?.length) ? (
+             <ChatTeamPicker teams={catalog?.visible_teams ?? catalog?.trees ?? []} teamId="" busy={busy} hasConversation={false} recentIds={[]} onSelect={id=>reset(id)} accessStatus={catalog?.access_status} retryCatalog={()=>void reload()} />
+           ) : (
+             <Button type="button" size="sm" variant="outline" asChild><Link to="/trees">{t("workspace.chooseAnotherTeam")}</Link></Button>
+           )}
+         </div>
+       </div>}
        {catalogError&&tree&&<p role="alert" className="chat-compose-note">{t("workspace.loadError")} <button onClick={()=>void reload()}>{t("workspace.retry")}</button></p>}
        {error&&<p role="alert" className="chat-compose-note">{error}</p>}
        <div className="chat-composer-shell cf-composer-stage">
@@ -777,12 +827,28 @@ export function UserChatPage() {
          onDragOver={event=>{if(event.dataTransfer.types.includes("Files")){event.preventDefault();if(canCompose)setDragging(true)}}}
          onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDragging(false)}}
          onDrop={event=>{if(event.dataTransfer.types.includes("Files")){event.preventDefault();setDragging(false);void uploadFiles(event.dataTransfer.files)}}}>
-         {uploads.length>0&&<ul className="chat-upload-selection">{uploads.map(file=><li key={file.id}><Paperclip size={15}/><span>{file.name}<small>
-           {file.extraction_status === "ready" && file.excerpt_truncated && file.excerpt_characters != null ? t("chatInput.excerptScope", {count:file.excerpt_characters}) : t(file.extraction_status!=="ready"?"chatInput.unreadable":file.excerpt_truncated?"chatInput.truncated":"chatInput.readable")}
-         </small></span><button type="button" disabled={busy} aria-label={t("chatInput.remove",{name:file.name})} onClick={()=>void removeUpload(file)}><X size={15}/></button></li>)}</ul>}
+         {uploads.length>0&&<ul className="chat-upload-selection">{uploads.map(file=>{
+           const FileIcon = uploadIconFor(file.name)
+           const statusTone = file.extraction_status === "ready" && !file.excerpt_truncated ? "ready" : "warning"
+           const statusText = file.extraction_status === "ready" && file.excerpt_truncated && file.excerpt_characters != null
+             ? t("chatInput.excerptScope", {count:file.excerpt_characters})
+             : t(file.extraction_status!=="ready"?"chatInput.unreadable":file.excerpt_truncated?"chatInput.truncated":"chatInput.readable")
+           return <li key={file.id} className="chat-upload-card">
+             <span className="chat-upload-icon" data-tone={statusTone} aria-hidden="true"><FileIcon size={16}/></span>
+             <span className="chat-upload-body">
+               <strong className="chat-upload-name" title={file.name}>{file.name}</strong>
+               <span className="chat-upload-badge" data-tone={statusTone}>{statusText}</span>
+             </span>
+             <button type="button" className="chat-upload-remove" disabled={busy} aria-label={t("chatInput.remove",{name:file.name})} onClick={()=>void removeUpload(file)}><X size={14}/></button>
+           </li>
+         })}</ul>}
          {needsAssistant && uploads.length>0 && !assistantState?.local_only &&
-           <label className="chat-attachment-consent"><input type="checkbox" checked={shareFiles} disabled={busy||Boolean(preparedRetry)}
-             onChange={event=>setShareFiles(event.target.checked)}/>{t("assistantChat.shareAttachment")}</label>}
+           <label className="chat-attachment-consent" data-checked={shareFiles ? "true" : "false"}>
+             <span className="chat-attachment-consent-icon" aria-hidden="true"><Globe size={15}/></span>
+             <span className="chat-attachment-consent-text">{t("assistantChat.shareAttachment")}</span>
+             <input type="checkbox" className="chat-attachment-consent-check" checked={shareFiles} disabled={busy||Boolean(preparedRetry)}
+               onChange={event=>setShareFiles(event.target.checked)}/>
+           </label>}
          {uploading&&<p role="status" className="chat-compose-note">{t(uploadProgress === 100 ? "chatFirst.processing" : "chatInput.uploading")}
            <progress max={100} value={uploadProgress} aria-label={t("chatInput.uploading")}/></p>}
          {!uploading && pendingFiles.length > 0 && <div className="chat-compose-note" role="status">
@@ -827,7 +893,11 @@ export function UserChatPage() {
                <div className="cf-option-section">
                  <div className="cf-option-label-row">
                    <span className="cf-option-label"><Users size={13} aria-hidden="true" />{t("chatFirst.composerOptions.teamLabel")}</span>
-                   <span className="cf-option-state-pill" data-active={Boolean(teamInfo) ? "true" : "false"}>
+                   <span
+                     className="cf-option-state-pill"
+                     data-active={Boolean(teamInfo) ? "true" : "false"}
+                     title={teamInfo ? teamInfo.name : t("chatFirst.composerOptions.teamAuto")}
+                   >
                      {teamInfo ? teamInfo.name : t("chatFirst.composerOptions.teamAuto")}
                    </span>
                  </div>

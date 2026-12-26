@@ -191,6 +191,8 @@ class OrchestrationContext:
         policy = hierarchy_policy(working)
         self._time_budget = ExecutionTimeBudget.for_team(working, len(hierarchy))
         if policy and not hierarchy:
+            if self._attempt_no_manager_direct_fallback(working, base_trace=None):
+                return
             self._event(ExecutionEventType.RUN_STARTED)
             self._event(ExecutionEventType.ROOT_PLANNING_COMPLETED,
                         requested_mode=working.execution_mode.value, effective_mode=working.execution_mode.value,
@@ -277,8 +279,88 @@ class OrchestrationContext:
         if collaboration_session is not None:
             collaboration_session.activate(plan.selected_manager_ids)
         if not plan.selected_manager_ids:
+            if self._attempt_no_manager_direct_fallback(working, base_trace=plan.trace):
+                return
             self._early_failure("No matching manager found")
             return
+
+    def _attempt_no_manager_direct_fallback(self, working, *, base_trace) -> bool:
+        if (
+            working.metadata.get("disable_manager_fallback") is True
+            or not (
+                bool(working.metadata.get("chat_session_id"))
+                or working.metadata.get("allow_root_direct_fallback") is True
+            )
+            or self._root_planner is None
+        ):
+            return False
+        from agenttree.orchestration.engine import _journal_action
+        if base_trace is None:
+            self._event(ExecutionEventType.RUN_STARTED)
+            self._enter(WorkflowPhase.PLANNING)
+        fallback_task = replace(working, context=replace(working.context, data={
+            **working.context.data,
+            "direct_fallback_reason": (
+                "No matching manager was available in this team. "
+                "Answer the user's request directly, accurately, and cleanly in the user's language."
+            ),
+        }))
+        try:
+            fallback_plan = _journal_action(
+                "root:no_manager_direct_fallback",
+                "root.direct_fallback",
+                (working.id, fallback_task.objective),
+                lambda: self._root_planner.plan(fallback_task, self._root),
+                self._root.id,
+            )
+        except RECOVERABLE_QUALITY_ERRORS:
+            fallback_plan = None
+        if fallback_plan is None or not deliverable(fallback_plan.direct_output, working):
+            return False
+        trace = (base_trace or self._last_state.trace).clone()
+        trace.append(ExecutionEvent(
+            event_type="orchestration.root_direct_fallback",
+            task_id=working.id,
+            actor_id=self._root.id,
+            message="Root answered directly because no matching manager was available",
+            metadata={"reason": "no_matching_manager"},
+        ))
+        self._event(ExecutionEventType.RUN_COMPLETED, trace)
+        direct_result = FinalResult(
+            task_id=working.id,
+            root_agent_id=self._root.id,
+            success=True,
+            content={"managers": []},
+            status=FinalStatus.COMPLETED,
+            manager_results=(),
+            final_review=ReviewResult(
+                ReviewDecision.PASS,
+                self._root.id,
+                "Delivered via Root direct fallback because no matching manager was available.",
+                {"review_performed": False, "root_direct_fallback": True},
+            ),
+            final_reviews=(),
+            revision_count=0,
+            revisions=(),
+            trace=trace,
+            final_output=fallback_plan.direct_output.strip(),
+            usage=self._usage.summary(),
+            metadata={
+                "direct_response": True,
+                "review_status": "delivered_with_warnings",
+                "delivery_warning": {
+                    "message": "No matching specialized manager was available; Root answered directly.",
+                    "reason": "no_matching_manager",
+                    "stop_reason": "no_manager_fallback",
+                },
+                "candidate_selection": {"selected_round": 0, "stop_reason": "no_manager_fallback"},
+            },
+            error=None,
+        )
+        self._remember_candidate(direct_result)
+        self._record(final_result=direct_result, trace=trace, status=FinalStatus.COMPLETED)
+        self._enter(WorkflowPhase.COMPLETED, result=direct_result)
+        return True
 
     def _direct_result(self, task, plan, trace):
         initial = plan.direct_output.strip()

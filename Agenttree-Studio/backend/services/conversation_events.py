@@ -33,6 +33,7 @@ _RUN = {
     "orchestration.manager_review_completed": "manager_review.completed",
     "dependency.ready": "dependency.ready",
     "dependency.blocked": "dependency.blocked",
+    "provider.waiting_for_provider": "waiting_for_provider",
 }
 
 
@@ -117,6 +118,13 @@ def project_run(db, room, run_id):
         data = {"run_id": run_id}
         if trace.event_type in _RUN:
             data["phase"] = trace.event_type
+        if trace.event_type == "provider.waiting_for_provider":
+            meta = (trace.payload_json.get("metadata") or {}) if isinstance(trace.payload_json, dict) else {}
+            for field in ("wait_seconds", "retry_after", "next_eligible_at", "model", "provider", "reason", "message"):
+                if meta.get(field) is not None:
+                    data[field] = meta[field]
+            if "message" not in data and isinstance(trace.payload_json, dict) and trace.payload_json.get("message"):
+                data["message"] = trace.payload_json["message"]
         add(db, room.id, _trace_kind(trace.event_type), data,
             source=run_id, source_sequence=trace.sequence)
         placed.add(trace.sequence)

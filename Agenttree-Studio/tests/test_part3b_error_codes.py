@@ -161,3 +161,17 @@ def test_rc5_required_manager_work_missing_maps_to_root_review_failed_with_reaso
     assert run.error_code == RunErrorCode.ROOT_REVIEW_FAILED.value
     assert "Required manager work" in (run.error_message or "")
     assert run.state_json["failure_reason"] == "required_manager_work_missing"
+
+
+def test_soak_v1_no_usable_result_returns_actionable_scope_guidance(studio_db):
+    res = _make_failed_result(
+        stop_reason="review_ended",
+        error={"type": "NoUsableResult", "message": "No reviewed deliverable was available"},
+    )
+    run = _run_with_synthetic_final_result(studio_db, res)
+    assert run.status == "failed"
+    assert run.error_code == RunErrorCode.EXECUTION_ERROR.value
+    assert "No coherent result was available for delivery" not in (run.error_message or "")
+    assert "general team" in (run.error_message or "").lower()
+    assert run.state_json["failure_reason"] == "review_ended"
+    assert run.state_json.get("review_feedback") == "failed"

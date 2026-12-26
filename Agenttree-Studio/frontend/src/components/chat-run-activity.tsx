@@ -1,11 +1,11 @@
-import { Activity, ArrowUpRight, CheckCircle2, ChevronDown, Circle, CircleAlert, Clock, Loader2, Square } from "lucide-react"
+import { Activity, ArrowUpRight, CheckCircle2, ChevronDown, Circle, CircleAlert, Clock, Loader2, Sparkles, Square } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Link } from "react-router-dom"
 import { ChatMarkdown } from "@/components/chat-markdown"
 import { api, type LiveEvent } from "@/lib/api"
-import { describeChatActivity, mergeChatActivity, summarizeFiveStepProgress, type FiveStepProgressItem } from "@/lib/chat-activity"
+import { describeActiveExecution, describeChatActivity, mergeChatActivity, summarizeFiveStepProgress, type FiveStepProgressItem } from "@/lib/chat-activity"
 import { ExecutionDiagnostic } from "@/components/live/execution-diagnostic"
 import { RoutingFacts } from "@/components/live/routing-facts"
 import { operationInfo } from "@/lib/playground-execution"
@@ -40,20 +40,41 @@ export function FiveStepProgressList({ steps }: { steps: FiveStepProgressItem[] 
   )
 }
 
-export function ChatProgressStatus({ state, streaming = false }: { state: string; streaming?: boolean }) {
+export function ChatProgressStatus({
+  state,
+  streaming = false,
+  agentName,
+  waitSeconds,
+  waitMessage,
+}: {
+  state: string
+  streaming?: boolean
+  agentName?: string | null
+  waitSeconds?: number | null
+  waitMessage?: string | null
+}) {
   const { t } = useTranslation()
   const tone = state === "pause" || state === "reconnecting" ? "warning" : state === "stopping" ? "neutral" : "active"
+  const baseLabel =
+    state === "pause" && typeof waitSeconds === "number" && waitSeconds > 0
+      ? t("chatProgress.waitingProviderSeconds", { seconds: waitSeconds })
+      : state === "pause" && waitMessage
+        ? waitMessage
+        : t(`chatProgress.status.${state}`)
+  const displayLabel = agentName && state !== "sending" && state !== "stopping" && state !== "reconnecting"
+    ? `${agentName} · ${baseLabel}`
+    : baseLabel
   return (
     <div className="chat-progress-status cf-status-bubble" data-state={state} data-streaming={streaming} role="status" aria-atomic="true">
       <span className="cf-status-bubble-indicator" aria-hidden="true">
-        {state === "stopping" ? <Square size={11} /> : <span className="cf-live-dot" data-tone={tone} />}
+        {state === "stopping" ? <Square size={11} /> : state === "pause" ? <Clock size={12} /> : <span className="cf-live-dot" data-tone={tone} />}
       </span>
-      <span className="chat-progress-label cf-status-shimmer" key={state}>{t(`chatProgress.status.${state}`)}</span>
+      <span className="chat-progress-label cf-status-shimmer" key={`${state}:${agentName ?? ""}:${waitSeconds ?? ""}`}>{displayLabel}</span>
     </div>
   )
 }
 
-export function ChatRunActivity({ runId, active, events = emptyEvents, partial, disconnected, stopping, failed, admin, failureCode, runLinks }: {
+export function ChatRunActivity({ runId, active, events = emptyEvents, partial, disconnected, stopping, failed, admin, failureCode, retryAfterSeconds, runLinks }: {
   runId: string
   active: boolean
   events?: LiveEvent[]
@@ -63,6 +84,7 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
   failed?: boolean
   admin?: boolean
   failureCode?: string | null
+  retryAfterSeconds?: number | null
   runLinks?: boolean
 }) {
   const { t, i18n } = useTranslation()
@@ -73,6 +95,7 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
   const [technical, setTechnical] = useState(false)
   const sourceEvents = history ?? events
   const { current, milestones } = useMemo(() => describeChatActivity(sourceEvents), [sourceEvents])
+  const activeDetail = useMemo(() => describeActiveExecution(sourceEvents), [sourceEvents])
   const fiveStep = useMemo(
     () => summarizeFiveStepProgress(sourceEvents, { active, failed }),
     [sourceEvents, active, failed],
@@ -110,11 +133,25 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
     return () => controller.abort()
   }, [open, failed, active, history, runId, attempt])
 
+  const showDirectBadge = !active && !failed && fiveStep.directAnswer
+  const progressNumerator = failed ? fiveStep.reachedCount : fiveStep.completedCount
+
   return (
-    <div className="chat-run-progress cf-progress-bubble" data-active={active} data-failed={Boolean(failed)}>
+    <div className="chat-run-progress cf-progress-bubble" data-active={active} data-failed={Boolean(failed)} data-direct={showDirectBadge ? "true" : undefined}>
       <div className="cf-progress-head">
         {active ? (
-          <ChatProgressStatus state={state} streaming={Boolean(partial)} />
+          <ChatProgressStatus
+            state={state}
+            streaming={Boolean(partial)}
+            agentName={activeDetail.agentName}
+            waitSeconds={activeDetail.waitSeconds}
+            waitMessage={activeDetail.waitMessage}
+          />
+        ) : showDirectBadge ? (
+          <div className="cf-progress-summary">
+            <Sparkles size={15} aria-hidden="true" />
+            <span>{t("chatFirst.directAnswer")}</span>
+          </div>
         ) : (
           <div className="cf-progress-summary">
             {failed ? <CircleAlert size={15} aria-hidden="true" /> : <CheckCircle2 size={15} aria-hidden="true" />}
@@ -122,7 +159,11 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
           </div>
         )}
         <div className="cf-progress-head-end">
-          <span className="cf-progress-counter">{fiveStep.completedCount}/5</span>
+          {showDirectBadge ? (
+            <span className="cf-progress-counter">{t("chatFirst.directAnswerTag")}</span>
+          ) : (
+            <span className="cf-progress-counter">{progressNumerator}/5</span>
+          )}
           {runLinks && (
             <Link className="cf-progress-run-link" to={`/executions/${encodeURIComponent(runId)}?trace=1`}>
               {t("chatFirst.viewRunDetails")} <ArrowUpRight size={13} aria-hidden="true" />
@@ -137,6 +178,11 @@ export function ChatRunActivity({ runId, active, events = emptyEvents, partial, 
       {failed && <ExecutionDiagnostic events={sourceEvents} admin={admin} configurationCode={failureCode ?? undefined}
         fallback={<p className="chat-turn-status" role="status"><CircleAlert size={16} aria-hidden="true" />{failureCode
           ? t(`chatInput.failure.${failureCode.toUpperCase()}`, { defaultValue: t("workspace.runFailed") }) : t("workspace.runFailed")}</p>} />}
+      {failed && typeof retryAfterSeconds === "number" && retryAfterSeconds > 0 && (
+        <p className="chat-turn-status" role="status">
+          <Clock size={14} aria-hidden="true" /> {t("chatProgress.retryAfterHint", { seconds: retryAfterSeconds })}
+        </p>
+      )}
 
       <details className="chat-activity" onToggle={event => setOpen(event.currentTarget.open)}>
         <summary>

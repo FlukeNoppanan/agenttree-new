@@ -2,7 +2,7 @@
 
 Status: **VERIFIED — acceptance complete; publication is independently proven by the publication receipt and remote refs.**
 
-Verification date: 2026-10-04 (Asia/Bangkok). Studio commit: `59e34e2345e06ae6160dc0534628cb98e4d72cad` in a Git archive. Application version remains 0.1.0. No new Core release.
+Verification date: 2026-10-04 (Asia/Bangkok). Studio commit: `$Format:%H$` in a Git archive. Application version remains 0.1.0. No new Core release.
 
 ## 1. Initial audit and scope
 

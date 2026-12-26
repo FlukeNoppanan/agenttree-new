@@ -402,14 +402,14 @@ it("keeps Learning header and sub-tab bar identical when switching between Overv
   expect(within(navOnOverview).getByRole("button", { name: "Overview" })).toHaveAttribute("aria-pressed", "true")
   expect(learningPane.querySelector(".memory-overview-head")).toBeNull()
 
-  fireEvent.click(within(navOnOverview).getByRole("button", { name: "Experiences" }))
+  fireEvent.click(within(navOnOverview).getByRole("button", { name: "Team Memory" }))
   await within(learningPane).findByText("No experiences yet")
 
   const navOnExperiences = within(learningPane).getByRole("navigation", { name: "AgentTree Learning Center" })
   const headerOnExperiences = learningPane.querySelector(".studio-page-header")
   expect(navOnExperiences).toBe(navOnOverview)
   expect(headerOnExperiences).toBe(headerOnOverview)
-  expect(within(navOnExperiences).getByRole("button", { name: "Experiences" })).toHaveAttribute("aria-pressed", "true")
+  expect(within(navOnExperiences).getByRole("button", { name: "Team Memory" })).toHaveAttribute("aria-pressed", "true")
   expect(within(headerOnExperiences as HTMLElement).getByRole("button", { name: /Import/i })).toBeInTheDocument()
   expect(learningPane.querySelector(".memory-overview-head")).toBeNull()
 })

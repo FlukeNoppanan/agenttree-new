@@ -74,10 +74,11 @@ export const router = createBrowserRouter([
       { path: "my-trees", element: <MyTreesRedirect /> },
       { path: "users", element: <ProtectedRoute admin />, children: [{ index: true, element: <UsersPage /> }] },
       { element: <ProtectedRoute permission="manage_trees_agents" />, children: [
-      {
-        path: "trees",
+      { path: "trees",
         element: <TreeListPage />,
       },
+      { path: "teams", element: <Navigate replace to="/trees" /> },
+      { path: "teams/*", element: <Navigate replace to="/trees" /> },
       { path: "trees/new", element: <Navigate replace to="/trees" /> },
       { path: "trees/new/architect", element: <TeamArchitectPage /> },
       { path: "trees/new/visual", element: <TreeBuilderPage /> },

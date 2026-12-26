@@ -26,6 +26,7 @@ const steps = {
   "orchestration.specialist_execution_failed": "agentFailed",
   "provider.request.failed": "requestFailed",
   "provider.wait.started": "pause",
+  "provider.waiting_for_provider": "pause",
   "provider.retry.scheduled": "pause",
   "provider.wait.resumed": "resume",
   "execution.completed": "completed",
@@ -109,11 +110,93 @@ export interface FiveStepProgressItem {
   status: ProgressStageStatus
 }
 
+export interface ActiveExecutionDetail {
+  agentName: string | null
+  step: Step
+  waitSeconds: number | null
+  waitMessage: string | null
+}
+
+export function isDirectRootAnswer(events: LiveEvent[]): boolean {
+  if (!events.length) return false
+  let sawDirect = false
+  let sawDelegation = false
+  for (const event of events) {
+    const meta = operationInfo(event)
+    if (
+      event.type === "root.direct_response"
+      || (event.type === "operation.in_flight" && meta.operation_type === "root.direct_response")
+    ) {
+      sawDirect = true
+    }
+    if (
+      event.type === "orchestration.manager_delegation_started"
+      || event.type === "orchestration.specialist_execution_started"
+      || event.type === "orchestration.execution_started"
+      || event.type === "orchestration.manager_review_started"
+    ) {
+      sawDelegation = true
+    }
+  }
+  return sawDirect && !sawDelegation
+}
+
+const AGENT_NAMED_EVENTS = new Set([
+  "root.planning.started",
+  "root.synthesis.started",
+  "orchestration.manager_delegation_started",
+  "orchestration.execution_started",
+  "orchestration.specialist_execution_started",
+  "orchestration.manager_review_started",
+  "orchestration.final_review_started",
+  "orchestration.revision_started",
+  "orchestration.final_revision_started",
+  "orchestration.tool_execution_started",
+])
+
+export function describeActiveExecution(events: LiveEvent[]): ActiveExecutionDetail {
+  const { current, milestones } = describeChatActivity(events)
+  const activeWaiting = waitingProviderRequests(events)
+  let waitSeconds: number | null = null
+  let waitMessage: string | null = null
+  if (activeWaiting.length > 0) {
+    const latestWait = activeWaiting[activeWaiting.length - 1]
+    const meta = operationInfo(latestWait)
+    const rawWait = meta.wait_seconds ?? meta.retry_after ?? meta.retry_after_seconds
+    const isExplicitCooldown =
+      latestWait.type === "provider.waiting_for_provider"
+      || latestWait.type === "provider.retry.scheduled"
+      || meta.retry_after != null
+      || meta.retry_after_seconds != null
+      || meta.reason === "rate_limit"
+      || (typeof rawWait === "number" && rawWait >= 10)
+    if (isExplicitCooldown && typeof rawWait === "number" && Number.isFinite(rawWait) && rawWait > 0) {
+      waitSeconds = Math.max(1, Math.round(rawWait))
+    }
+    if (isExplicitCooldown && typeof meta.message === "string" && meta.message.trim()) {
+      waitMessage = meta.message.trim()
+    }
+  }
+  let agentName: string | null = null
+  for (let i = milestones.length - 1; i >= 0; i--) {
+    const event = milestones[i].event
+    if (!AGENT_NAMED_EVENTS.has(event.type)) continue
+    const name = event.agent_name
+    if (typeof name === "string" && name.trim()) {
+      agentName = name.trim()
+      break
+    }
+  }
+  return { agentName, step: current, waitSeconds, waitMessage }
+}
+
 export interface FiveStepProgressSummary {
   steps: FiveStepProgressItem[]
   completedCount: number
+  reachedCount: number
   currentStep: ProgressStageId
   waiting: boolean
+  directAnswer: boolean
 }
 
 const STAGE_ORDER: readonly ProgressStageId[] = [
@@ -197,12 +280,20 @@ export function summarizeFiveStepProgress(
   })
 
   const completedCount = steps.filter(step => step.status === "completed").length
+  const reachedCount = finishedCleanly
+    ? STAGE_ORDER.length
+    : failed
+      ? Math.max(completedCount, highestIndex + 1)
+      : Math.max(completedCount, active ? highestIndex + 1 : completedCount)
   const currentStep = finishedCleanly ? "answer" : STAGE_ORDER[highestIndex]
+  const directAnswer = isDirectRootAnswer(events)
 
   return {
     steps,
     completedCount,
+    reachedCount,
     currentStep,
     waiting,
+    directAnswer,
   }
 }

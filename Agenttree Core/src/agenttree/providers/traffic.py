@@ -33,7 +33,7 @@ class TrafficPolicy:
     rpm: int = 0
     interval_seconds: float = 0
     retries: int = 2
-    queue_seconds: float = 45
+    queue_seconds: float = 90
     rpd: int = 0
     tpd: int = 0
     uncached_tpm: int = 0
@@ -309,6 +309,18 @@ class ProviderRequestGovernor:
                     waiting = reason
                     _emit("wait.started", model=model, reason=reason, wait_seconds=round(delay, 3),
                           next_eligible_at=_eligible_at(delay), **attempt_fields)
+                    if reason == "cooldown" and delay > 0:
+                        wait_secs = round(delay, 1)
+                        _emit(
+                            "waiting_for_provider",
+                            model=model,
+                            reason="rate_limit",
+                            wait_seconds=wait_secs,
+                            retry_after=wait_secs,
+                            next_eligible_at=_eligible_at(delay),
+                            message=f"Provider cooldown active on {model}; waiting {max(1, int(round(delay)))}s before retrying.",
+                            **attempt_fields,
+                        )
                 with self._condition:
                     self._condition.wait(min(.2, max(.01, bound - (self.clock() - started))))
             if waiting is not None:
@@ -619,19 +631,42 @@ class GovernedProvider(BaseProvider):
                         raise
                     failure = failure_from_exception(error)
                     signal = failure.rate_limit
+                    remaining = _remaining()
+                    if remaining is not None and remaining <= 0 and isinstance(error, ProviderTimeoutError):
+                        _emit("request.failed", model=model, **failure.diagnostic(), **fields)
+                        raise _terminal(error, model, "deadline", **fields)
                     if not failure.retryable or emitted and signal is None:
                         _emit("request.failed", model=model, **failure.diagnostic(), **fields)
                         raise _terminal(error, model, "permanent_failure", **fields)
-                    delay = error.traffic_cooldown
+                    delay = getattr(error, "traffic_cooldown", None)
+                    if delay is None:
+                        delay = self.governor.cooldown(
+                            self.scope_key, model, signal or RateLimitSignal(), attempt - 1, failure,
+                        )
+                        error.traffic_cooldown = delay
                     timing = dict(wait_seconds=delay, next_eligible_at=_eligible_at(delay))
                     _emit("rate_limited" if signal else "request.failed", model=model,
                           **failure.diagnostic(), **fields, **timing)
-                    remaining = _remaining()
                     stop = ("stream_started" if emitted else "retry_budget" if not remaining_retries
                             else "deadline" if remaining is not None and delay >= remaining
                             else "queue_budget" if delay > wait - waited_total else None)
                     if stop:
-                        raise _terminal(error, model, stop, **fields, **timing)
+                        if isinstance(error, ProviderRateLimitError) and getattr(error, "retry_after", None) is None and delay > 0:
+                            error.retry_after = delay
+                        raise _terminal(error, model, stop, retry_after_seconds=round(delay, 1) if delay > 0 else None,
+                                        **fields, **timing)
+                    if signal and delay > 0:
+                        wait_secs = round(delay, 1)
+                        _emit(
+                            "waiting_for_provider",
+                            model=model,
+                            reason="rate_limit",
+                            retry_after=wait_secs,
+                            message=f"Rate limit reached on {model}; waiting {max(1, int(round(delay)))}s before retrying.",
+                            **failure.diagnostic(),
+                            **fields,
+                            **timing,
+                        )
                     _emit("retry.scheduled", model=model, attempt=attempt + 1,
                           remaining_retries=remaining_retries, **failure.diagnostic(), **timing)
 

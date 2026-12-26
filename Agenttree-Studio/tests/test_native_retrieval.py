@@ -14,6 +14,37 @@ def test_rrf_deduplicates_per_list_and_breaks_ties_by_id():
     assert reciprocal_ranks([["b"], ["a"]], 2) == ["a", "b"]
 
 
+def test_native_knowledge_search_keeps_cosine_scores_through_cache(monkeypatch):
+    from backend.learning import native_retrieval
+    from backend.learning.contracts import LearningPolicy
+    from backend.learning.embeddings import Vector
+
+    user = SimpleNamespace(id="search-owner", is_active=True, is_admin=True, tree_access_mode="all")
+    rows = [("close", .12), ("related", .28), ("distant", .83)]
+    calls = []
+
+    class FixtureSession:
+        new, dirty, deleted = (), (), ()
+        get_bind = lambda self: self
+        get = lambda self, *_args, **_kwargs: user
+        execute = lambda self, *_: SimpleNamespace(one=lambda: ("snapshot", None))
+        scalars = lambda self, *_: iter(key for key, _ in rows)
+
+    def nearest(*_):
+        calls.append(True)
+        return rows, "exact", []
+
+    monkeypatch.setattr(native_retrieval, "_nearest", nearest)
+    db = FixtureSession()
+    policy = LearningPolicy(native_rank_mode="dense", native_ann_enabled=False)
+    vector = Vector("fixture-model", "generation", [1.] * 1024)
+    first = native_retrieval.search(db, user, "knowledge", "water quality", vector, policy, monotonic()+3, limit=3)
+    cached = native_retrieval.search(db, user, "knowledge", "water quality", vector, policy, monotonic()+3, limit=3)
+    assert first.ids == cached.ids == ["close", "related", "distant"]
+    assert first.semantic_scores == cached.semantic_scores == pytest.approx({"close": .88, "related": .72, "distant": .17})
+    assert cached.diagnostics["result_cache_hit"] and len(calls) == 2  # active and auxiliary generations
+
+
 @pytest.mark.parametrize(
     ("one", "two"),
     [

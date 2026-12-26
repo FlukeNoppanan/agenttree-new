@@ -18,7 +18,12 @@ class ExecutionTimeBudget:
     @classmethod
     def for_team(cls, task, managers):
         control = _active_execution_control.get()
-        if task.metadata.get("require_team_execution") is not True or not control or control.remaining() is None:
+        enabled = (
+            task.metadata.get("require_team_execution") is True
+            or bool(task.metadata.get("chat_session_id"))
+            or task.metadata.get("_chat_time_budget") is True
+        )
+        if not enabled or not control or control.remaining() is None:
             return None
         return cls(control, managers)
 
@@ -45,19 +50,24 @@ class ExecutionTimeBudget:
     def work_slot(self):
         started = monotonic()
         reserve = self.delivery_reserve
+        per_slot_cap = max(20.0, self.initial * 0.45)
         try:
-            with self.provider_slot(reserve):
+            with self.provider_slot(reserve, max_duration=per_slot_cap):
                 yield
         finally:
             self._observed_units.append(monotonic() - started)
 
     @contextmanager
-    def provider_slot(self, reserve):
+    def provider_slot(self, reserve, *, max_duration: float | None = None):
         """Limit admission and transport while leaving journal commits on the hard deadline."""
         parent = _traffic_context.get()
+        slot_started = monotonic()
 
         def remaining():
             allowance = max(0., self._control.remaining() - reserve)
+            if max_duration is not None:
+                slot_left = max(0., max_duration - (monotonic() - slot_started))
+                allowance = min(allowance, slot_left)
             outer = parent["remaining"]() if parent.get("remaining") else None
             return min(allowance, outer) if outer is not None else allowance
 

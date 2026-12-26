@@ -139,7 +139,7 @@ def test_framework_no_manager_failure_keeps_final_status_and_usage(database,tmp_
     runtime=StudioAgentTreeRuntime(max_workers=1,max_pending=1)
     try:
         service=RunService(database,runtime_builder=builder,core_runtime=runtime)
-        run=service.prepare(tree.id,InvocationRequest(input={'input':'Convert PDF'},execution_mode='deep'),invocation_source='user_chat')
+        run=service.prepare(tree.id,InvocationRequest(input={'input':'Convert PDF'},execution_mode='deep',metadata={'disable_manager_fallback':True}),invocation_source='user_chat')
         result=service.execute(run.id,timeout_seconds=10)
         assert result.status=='failed' and result.final_status=='failed' and result.error_code=='NO_MATCHING_AGENT'
         assert result.state['final_result']['error']['type']=='NoWork'

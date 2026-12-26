@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
+import re
 from typing import Any, Callable
 
 
@@ -243,6 +244,39 @@ class OrchestrationEngine:
             selected = {agent.id for agent in managers}
             managers = (*managers, *(agent for agent in self._registry.agents if isinstance(agent, ManagerAgent)
                                      and agent.id in required_ids - selected))
+        if (
+            not managers
+            and task.metadata.get("disable_manager_fallback") is not True
+            and (
+                task.metadata.get("reviewed_delivery_route") is True
+                or bool(task.metadata.get("chat_session_id"))
+            )
+        ):
+            candidates = (
+                [agent for agent in self._registry.agents if isinstance(agent, ManagerAgent) and agent.specialists]
+                or [agent for agent in self._registry.agents if isinstance(agent, ManagerAgent)]
+            )
+            fallback_manager = (
+                self._fuzzy_fallback_agent(
+                    candidates,
+                    triage_result.required_capabilities,
+                    task.objective,
+                )
+                or (candidates[0] if candidates else None)
+            )
+            if fallback_manager is not None:
+                managers = (fallback_manager,)
+                trace.append(ExecutionEvent(
+                    event_type="orchestration.manager_fallback",
+                    task_id=task.id,
+                    actor_id=fallback_manager.id,
+                    message="Fell back to closest registered manager for requested capabilities",
+                    metadata={
+                        "manager_id": fallback_manager.id,
+                        "requested_capabilities": triage_result.required_capabilities,
+                        "empty_triage_capabilities": not bool(triage_result.required_capabilities),
+                    },
+                ))
         if task.execution_mode.value == "deep" and routine_request(task.objective):
             eligible = [agent for agent in (managers or self._registry.agents)
                         if isinstance(agent, ManagerAgent) and agent.specialists]
@@ -365,6 +399,34 @@ class OrchestrationEngine:
                                         metadata={"preferred_specialist_id": specialist.id}),)
                 else:
                     subtasks = (replace(subtasks[0], depends_on=()),)
+            if (
+                not subtasks
+                and (
+                    task.metadata.get("reviewed_delivery_route") is True
+                    or bool(task.metadata.get("chat_session_id"))
+                )
+                and manager.specialists
+            ):
+                fallback_spec = self._fuzzy_fallback_agent(
+                    manager.specialists,
+                    triage_result.required_capabilities,
+                    task.objective,
+                ) or manager.specialists[0]
+                fallback_caps = fallback_spec.capabilities[:1] or available_specialist_capabilities[:1]
+                subtasks = (Subtask(
+                    parent_task_id=task.id,
+                    manager_id=manager.id,
+                    objective=task.objective,
+                    required_capabilities=fallback_caps,
+                    metadata={"preferred_specialist_id": fallback_spec.id, "delegation_fallback": True},
+                ),)
+                plan.trace.append(ExecutionEvent(
+                    event_type="orchestration.delegation_fallback",
+                    task_id=task.id,
+                    actor_id=manager.id,
+                    message="Synthesized fallback subtask for manager with owned specialists",
+                    metadata={"manager_id": manager.id, "specialist_id": fallback_spec.id},
+                ))
             self._validate_subtasks(task, manager, subtasks, seen_subtask_ids)
             assignments: list[SpecialistAssignment] = []
 
@@ -385,6 +447,31 @@ class OrchestrationEngine:
                 specialists = self._find_owned_specialists(
                     manager, subtask, specialist_match_all,
                 )
+                if (
+                    not specialists
+                    and (
+                        task.metadata.get("reviewed_delivery_route") is True
+                        or bool(task.metadata.get("chat_session_id"))
+                    )
+                    and manager.specialists
+                ):
+                    fallback_spec = self._fuzzy_fallback_agent(
+                        manager.specialists,
+                        subtask.required_capabilities,
+                        subtask.objective,
+                    ) or manager.specialists[0]
+                    specialists = (fallback_spec,)
+                    plan.trace.append(ExecutionEvent(
+                        event_type="orchestration.specialist_fallback",
+                        task_id=task.id,
+                        actor_id=manager.id,
+                        message="Matched closest owned specialist after exact capability lookup returned none",
+                        metadata={
+                            "subtask_id": subtask.id,
+                            "specialist_id": fallback_spec.id,
+                            "requested_capabilities": subtask.required_capabilities,
+                        },
+                    ))
                 from agenttree.core.routing import select_cover
                 target = subtask.metadata.get("preferred_specialist_id")
                 if target is not None and target not in {item.id for item in specialists}:
@@ -1692,6 +1779,52 @@ class OrchestrationEngine:
         if statuses == {DelegationStatus.NO_SPECIALIST}:
             return DelegationStatus.NO_SPECIALIST
         return DelegationStatus.PARTIAL
+
+    @staticmethod
+    def _fuzzy_fallback_agent(
+        agents: Sequence[Any],
+        requested_capabilities: Sequence[str],
+        objective: str,
+    ) -> Any | None:
+        """Select the closest registered agent by capability/name/description token overlap.
+
+        Used only on reviewed-delivery fallback paths when exact capability matching
+        returns no eligible agent, so valid teams do not abort with NO_MATCHING_AGENT
+        on minor capability phrasing mismatches.
+        """
+        candidates = list(agents)
+        if not candidates:
+            return None
+        token_re = re.compile(r"[a-z0-9\u0E00-\u0E7F]{2,}")
+
+        def _tokens(text: str) -> set[str]:
+            return set(token_re.findall((text or "").casefold()))
+
+        req_caps = [str(cap).strip().casefold() for cap in requested_capabilities if str(cap).strip()]
+        req_cap_tokens: set[str] = set()
+        for cap in req_caps:
+            req_cap_tokens.update(_tokens(cap.replace("-", " ").replace("_", " ")))
+        obj_tokens = _tokens(objective)
+
+        best_agent = candidates[0]
+        best_score = -1
+        for agent in candidates:
+            caps = [str(cap).strip().casefold() for cap in getattr(agent, "capabilities", ()) if str(cap).strip()]
+            cap_tokens: set[str] = set()
+            for cap in caps:
+                cap_tokens.update(_tokens(cap.replace("-", " ").replace("_", " ")))
+            desc_tokens = _tokens(f"{getattr(agent, 'name', '')} {getattr(agent, 'description', '')}")
+            score = 0
+            for req in req_caps:
+                if any(req in cap or cap in req for cap in caps):
+                    score += 5
+            score += 3 * len(req_cap_tokens & cap_tokens)
+            score += len(req_cap_tokens & desc_tokens)
+            score += len(obj_tokens & (cap_tokens | desc_tokens))
+            if score > best_score:
+                best_score = score
+                best_agent = agent
+        return best_agent
 
     @staticmethod
     def _validate_triage_result(task: Task, result: object) -> None:

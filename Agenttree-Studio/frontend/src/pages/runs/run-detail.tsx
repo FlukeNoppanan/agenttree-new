@@ -58,6 +58,8 @@ export function RunDetailPage() {
   const [clock, setClock] = useState(Date.now())
   const cursor = useRef(0)
   const refresh = useRef<() => Promise<void>>(async () => {})
+  const inspectorRef = useRef<HTMLDivElement | null>(null)
+  const stickyHeadRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!runId) return
     let active = true
@@ -101,8 +103,16 @@ export function RunDetailPage() {
         if (!active) return
         setLegacy(stored)
         if (stored && terminal.has(state.status)) {
-          const events = (stored.trace ?? []).map(toLiveEvent)
-          if (events.length) setModel(previous => ({ ...previous, events: events.sort((a,b) => a.sequence - b.sequence) }))
+          const events = (stored.trace ?? []).map(toLiveEvent).sort((a, b) => a.sequence - b.sequence)
+          if (events.length) {
+            const highestSequence = events.reduce((max, item) => Math.max(max, item.sequence), 0)
+            cursor.current = Math.max(cursor.current, highestSequence, events.length)
+            setModel(previous => ({
+              ...previous,
+              events,
+              cursor: Math.max(previous.cursor, highestSequence, events.length),
+            }))
+          }
           else if (state.latest_event_sequence) await loadEvents()
         }
       } catch (caught) {
@@ -180,6 +190,20 @@ export function RunDetailPage() {
 
   const ready = Boolean(run)
   useEffect(() => {
+    const head = stickyHeadRef.current
+    const root = inspectorRef.current
+    if (!ready || !head || !root) return
+    const syncOffset = () => {
+      const h = head.getBoundingClientRect().height
+      if (h > 0) root.style.setProperty("--run-sticky-offset", `${Math.ceil(h + 10)}px`)
+    }
+    syncOffset()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(syncOffset)
+    observer.observe(head)
+    return () => observer.disconnect()
+  }, [ready, run?.status, error])
+  useEffect(() => {
     if (!ready) return
     const requested = hash || (new URLSearchParams(search).get("trace") === "1" ? "#execution-trace"
       : section === "timeline" ? "#agent-execution" : "")
@@ -198,12 +222,13 @@ export function RunDetailPage() {
   const active = !terminal.has(run.status)
   const elapsed = run.started_at ? Math.max(0, Math.floor(((run.finished_at ? new Date(run.finished_at).getTime() : clock) - new Date(run.started_at).getTime()) / 1000)) : 0
   const rootText = Object.entries(model.text).filter(([key]) => key.startsWith("root:")).map(([, value]) => value).join("\n")
-  return <div className="studio-run-inspector min-w-0 space-y-4">
-    <button className="flex items-center gap-1 text-sm text-muted-foreground hover:text-primary" onClick={() => navigate("/executions")}><ArrowLeft className="size-4" />{t("consolidation.backExecutions")}</button>
-    {error ? <Notice tone="error" message={error} onDismiss={() => setError(null)} /> : null}
-    <header id="run-overview" className="studio-run-overview tech-section scroll-mt-20">
+  return <div ref={inspectorRef} className="studio-run-inspector min-w-0">
+    <div ref={stickyHeadRef} className="studio-run-sticky-head">
+      <button className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-primary" onClick={() => navigate("/executions")}><ArrowLeft className="size-4" />{t("consolidation.backExecutions")}</button>
+      {error ? <Notice tone="error" message={error} onDismiss={() => setError(null)} /> : null}
+      <header id="run-overview" className="studio-run-overview tech-section scroll-mt-20">
       <TechnologyArt kind="telemetry" location="run-inspector-summary" className="tech-corner" />
-      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase tracking-widest text-primary">{t("consolidation.detail")}</p>{tree && <Button variant="outline" onClick={() => navigate(`/trees/${run.tree_id}/playground?run=${runId}`)}>Playground</Button>}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase tracking-widest text-primary">{t("consolidation.detail")}</p>{tree && <Button variant="outline" onClick={() => navigate(`/trees/${run.tree_id}/playground?run=${runId}`)}>{t("refinement.playground")}</Button>}</div>
       <div className="mt-2 flex flex-wrap items-center gap-3"><h1 className="studio-run-title">{tree?.name ?? run.tree_id}</h1><RunStatusBadge {...run} />{run.status === "completed" && <MotionCheck />}</div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted-foreground">{t("liveV2.elapsed")}: {elapsed}s</span>
@@ -216,7 +241,8 @@ export function RunDetailPage() {
       {run.status === "failed" && run.error ? <p role="alert" className="mt-3 text-sm text-destructive">{t(`liveV2.errors.${run.error.code}`, { defaultValue: run.error.code.replaceAll("_", " ") })}: {t("chatInput.failure."+run.error.code, { defaultValue: run.error.message })}</p> : null}
       {run.status === "cancelled" ? <p className="mt-3 text-sm">{t("liveV2.cancelled")}</p> : null}
       {active && <ProviderProgress events={model.events} active />}
-    </header>
+      </header>
+    </div>
     <div className="orbit-inspector-workspace approved-run-inspector"><nav aria-label={t("runSections.navigation")} className="studio-run-links">
       {sections.map((name, index) => <a className="hover:underline" key={name} href={`#${ids[index]}`}>{t(`runSections.${name}`)}</a>)}
     </nav>

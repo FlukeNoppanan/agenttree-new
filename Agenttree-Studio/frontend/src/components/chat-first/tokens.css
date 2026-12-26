@@ -127,8 +127,9 @@
 }
 .cf-shell {
   --cf-page-gutter: clamp(1rem, 3vw, 2rem);
+  --cf-sidebar-width: 256px;
   display: grid;
-  grid-template-columns: 16rem minmax(0, 1fr);
+  grid-template-columns: clamp(220px, var(--cf-sidebar-width, 256px), min(360px, 32vw)) minmax(0, 1fr);
   block-size: var(--cf-visible-height, 100dvh);
   color: var(--cf-text);
   background: var(--cf-bg);
@@ -136,6 +137,13 @@
   z-index: 2;
   isolation: isolate;
   font-family: "Plus Jakarta Sans Variable", "Noto Sans Thai Variable", system-ui, sans-serif;
+}
+.cf-shell[data-resizing="true"] {
+  user-select: none;
+  cursor: col-resize;
+}
+.cf-shell[data-resizing="true"] .cf-rail {
+  transition: none !important;
 }
 :root[data-experience="chat-first"]:is(.dark, [data-appearance="dark"], [data-season="christmas"]),
 :root:is(.dark, [data-appearance="dark"], [data-season="christmas"]) :is(.cf-shell, .cf-provider-dialog, .cf-settings-hub-dialog) {
@@ -236,7 +244,35 @@
 .cf-shell[data-compact="true"] { grid-template-columns: minmax(0, 1fr); }
 .cf-shell[data-compact="true"] .cf-rail { display: none; }
 .cf-rail, .cf-drawer { background: var(--cf-rail); color: var(--cf-text); }
-.cf-rail { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 1rem .75rem .75rem; border-inline-end: 1px solid var(--cf-line); }
+.cf-rail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 1rem .75rem .75rem; border-inline-end: 1px solid var(--cf-line); }
+.cf-rail-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 12;
+  touch-action: none;
+  display: flex;
+  justify-content: flex-end;
+  outline: none;
+}
+.cf-rail-resizer::after {
+  content: "";
+  width: 2px;
+  height: 100%;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+.cf-rail-resizer:hover::after,
+.cf-rail-resizer:focus-visible::after,
+.cf-rail-resizer[data-resizing="true"]::after {
+  background: color-mix(in srgb, var(--cf-accent) 62%, transparent);
+}
+.cf-rail-resizer:focus-visible {
+  outline: none;
+}
 .cf-rail nav, .cf-drawer nav { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: .25rem; overflow: hidden; padding: 2px; }
 .cf-identity { display: flex; align-items: center; gap: .6rem; margin: 0 .35rem .9rem; font-size: 1rem; font-weight: 760; }
 .cf-brand, .cf-welcome-mark { display: grid; place-items: center; color: var(--cf-accent); background: var(--cf-wash); border-radius: .8rem; }
@@ -946,10 +982,57 @@
   display: flex;
   flex-direction: column;
 }
-.cf-main > :is(.cf-page, .team-list-layout, .learning-workspace, .tools-workspace, .settings-workspace, .orbit-account, .orbit-architect, .architect-workbench, .operational-page, .orbit-run-ledger, .orbit-health, .orbit-tree-live) {
+.cf-main > :is(.cf-page, .team-list-layout, .templates-workspace:not(.templates-workspace-embedded), .learning-workspace, .tools-workspace, .settings-workspace, .orbit-account, .orbit-architect, .architect-workbench, .operational-page, .orbit-run-ledger, .orbit-health, .orbit-tree-live) {
   width: min(100%, 68rem);
   margin-inline: auto;
   padding: var(--cf-page-gutter);
+}
+
+/* Templates Gallery Workspace & Embedded Modal Layout */
+.templates-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+}
+.templates-search {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex: 1 1 16rem;
+  min-width: min(100%, 14rem);
+  padding-inline-start: .7rem;
+  border-radius: .6rem;
+  border: 1px solid var(--cf-line, var(--border));
+  background: var(--cf-panel, var(--card));
+}
+.templates-search input {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding-inline-start: 0;
+  min-width: 0;
+  width: 100%;
+}
+.templates-filter-select {
+  width: auto !important;
+  min-width: 9.5rem;
+  max-width: 100%;
+}
+.templates-grid {
+  display: grid;
+  gap: .85rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  align-items: stretch;
+}
+.templates-workspace-embedded .templates-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem;
+}
+.templates-card {
+  min-width: 0;
+  background: var(--cf-panel, var(--card));
+  border-color: var(--cf-line, var(--border));
 }
 .cf-page > h1 { font-size: clamp(1.65rem, 3vw, 2.4rem); font-weight: 740; letter-spacing: -.035em; margin-block-end: 1.35rem; }
 .cf-page h2 { font-size: 1rem; font-weight: 720; }
@@ -1504,9 +1587,11 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
 .cf-chat .chat-composer[data-dragging="true"] { outline: 2px dashed var(--cf-accent); outline-offset: -3px; background: var(--cf-wash); }
 .cf-chat .chat-composer:focus-within {
   border-color: var(--cf-accent);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--cf-accent) 14%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cf-accent) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--cf-text) 7%, transparent);
 }
 .cf-chat .chat-composer textarea { font-size: max(16px, 1rem); }
+.cf-chat .chat-composer textarea:focus,
+.cf-chat .chat-composer textarea:focus-visible { outline: none; box-shadow: none; }
 .cf-chat .chat-requirement-card {
   border: 1px solid var(--cf-line);
   border-radius: .85rem;
@@ -1579,6 +1664,143 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
 :is(.cf-shell, .cf-settings-hub-dialog) .orbit-run-facts time {
   font-variant-numeric: tabular-nums;
 }
+
+/* Sticky Runs Filter Panel & Input Containment (/executions) */
+.cf-shell .orbit-run-ledger-body {
+  display: grid;
+  grid-template-columns: minmax(242px, 272px) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.cf-shell .orbit-run-filters {
+  position: sticky;
+  top: .85rem;
+  align-self: start;
+  max-height: calc(100vh - 5.25rem);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: .9rem;
+}
+.cf-shell .orbit-run-filters .execution-filters {
+  display: flex;
+  flex-direction: column;
+  gap: .72rem;
+  min-width: 0;
+  width: 100%;
+  margin-bottom: .65rem;
+}
+.cf-shell .orbit-run-filters .execution-filters label {
+  display: grid;
+  gap: .28rem;
+  min-width: 0;
+  width: 100%;
+  font-size: .8rem;
+}
+.cf-shell .orbit-run-filters .execution-filters label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  font-weight: 560;
+  color: var(--cf-muted);
+}
+.cf-shell .orbit-run-filters .execution-filters :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-size: .82rem;
+}
+.cf-shell .orbit-run-filters .execution-filters input[type="datetime-local"] {
+  padding-inline: .52rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sticky Execution Detail Header & Left Subnav (/executions/:runId) */
+.cf-shell .studio-run-inspector {
+  width: min(100%, 68rem);
+  margin-inline: auto;
+  padding: 0 var(--cf-page-gutter) var(--cf-page-gutter);
+}
+.cf-shell .studio-run-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 16;
+  display: grid;
+  gap: .5rem;
+  padding-top: .65rem;
+  padding-bottom: .65rem;
+  margin-bottom: .75rem;
+  background: color-mix(in srgb, var(--cf-bg) 94%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--cf-line);
+}
+.cf-shell .studio-run-sticky-head .studio-run-overview {
+  padding: .85rem 1.05rem;
+}
+.cf-shell .orbit-inspector-workspace {
+  display: grid;
+  grid-template-columns: minmax(175px, 215px) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.cf-shell .orbit-inspector-workspace .studio-run-links {
+  position: sticky;
+  top: var(--run-sticky-offset, 9.75rem);
+  align-self: start;
+  max-height: calc(100vh - var(--run-sticky-offset, 9.75rem) - 4.5rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .18rem;
+  padding: .55rem;
+}
+.cf-shell .orbit-inspector-workspace .studio-run-links a {
+  display: flex;
+  align-items: center;
+  min-height: 2.05rem;
+  padding: .35rem .65rem;
+  border-radius: .45rem;
+  font-size: .82rem;
+  font-weight: 560;
+  color: var(--cf-muted);
+  text-decoration: none;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+.cf-shell .orbit-inspector-workspace .studio-run-links a:hover {
+  background: var(--cf-wash);
+  color: var(--cf-accent);
+  text-decoration: none;
+}
+.cf-shell .studio-run-section {
+  scroll-margin-top: calc(var(--run-sticky-offset, 9.75rem) + .75rem);
+}
+.cf-shell .orbit-health-index {
+  position: sticky;
+  top: .85rem;
+  align-self: start;
+}
+@media (max-width: 899px) {
+  .cf-shell .orbit-run-ledger-body,
+  .cf-shell .orbit-inspector-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cf-shell .orbit-run-filters,
+  .cf-shell .orbit-inspector-workspace .studio-run-links,
+  .cf-shell .orbit-health-index {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .cf-shell .orbit-inspector-workspace .studio-run-links {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
 :is(.cf-shell, .cf-settings-hub-dialog) .product-metrics > div,
 :is(.cf-shell, .cf-settings-hub-dialog) .monitor-inline-inspector,
 :is(.cf-shell, .cf-settings-hub-dialog) .monitor-agent-inspector,
@@ -1630,6 +1852,7 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   bottom: calc(100% + .6rem);
   inset-inline-start: 0;
   width: min(21rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 1.5rem);
   padding: .8rem;
   display: grid;
   gap: .7rem;
@@ -1638,6 +1861,8 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   background: var(--cf-panel);
   color: var(--cf-text);
   box-shadow: var(--cf-elevation);
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .cf-option-head {
   display: flex;
@@ -1669,13 +1894,31 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   display: grid;
   gap: .36rem;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .cf-option-section .chat-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
   width: 100%;
   max-width: 100%;
+  overflow: hidden;
   justify-content: space-between;
   height: 2.15rem;
   font-size: .82rem;
+}
+.cf-option-section .chat-picker-trigger > span {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+.cf-option-section .chat-picker-trigger > svg {
+  flex: none;
 }
 .cf-option-label-row {
   display: flex;
@@ -1683,18 +1926,22 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
   justify-content: space-between;
   gap: .5rem;
   min-width: 0;
+  overflow: hidden;
 }
 .cf-option-label {
   display: inline-flex;
   align-items: center;
   gap: .35rem;
+  flex-shrink: 0;
   font-size: .8rem;
   font-weight: 650;
   color: var(--cf-text);
 }
 .cf-option-label svg { color: var(--cf-accent); flex: none; }
 .cf-option-state-pill {
-  max-width: 10.5rem;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: min(11rem, 56%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1994,7 +2241,7 @@ a.cf-setting-line:hover { color: var(--cf-accent); background: var(--cf-wash); }
 }
 @media (max-width: 800px) {
   .cf-shell, .cf-shell[data-compact="true"] { grid-template-columns: minmax(0, 1fr); }
-  .cf-rail { display: none; }
+  .cf-rail, .cf-rail-resizer { display: none; }
   .cf-shell[data-chat="true"] .cf-main { overflow: hidden; }
   .cf-chat .chat-quick-prompts button > svg:last-child { display: none; }
   .cf-chat :is(.chat-send, .chat-icon-action) { min-width: 2.75rem; min-height: 2.75rem; }

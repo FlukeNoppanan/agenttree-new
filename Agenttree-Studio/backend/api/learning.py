@@ -8,6 +8,7 @@ from pydantic import Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
 
 from backend.api.auth import current_user
@@ -15,16 +16,19 @@ from backend.db.session import get_db
 from backend.learning.contracts import Contract, ExperienceFeedback, LearningPolicy, Requirements
 from backend.learning.embeddings import OllamaEmbeddings
 from backend.learning.engine import embed
-from backend.learning.research import configured_search
+from backend.learning.research import FallbackSearchProvider, configured_search
 from backend.learning.semantic_index import native_available
 from backend.learning.requirements import private_text
 from backend.learning.retrieval import embedding_input, tokens
-from backend.learning.store import POLICY_SCOPE, fixture_bound, import_experiences, outcomes, policy, visible_cases, write_embedding
+from backend.learning.store import (
+    POLICY_SCOPE, brave_api_key_configured, clear_brave_api_key, fixture_bound,
+    import_experiences, outcomes, policy, set_brave_api_key, visible_cases, write_embedding,
+)
 from backend.models.common import utc_now
 from backend.models.experience import ExperienceCase, ExperienceEmbedding
 from backend.models.knowledge import KnowledgeItem
 from backend.models.runtime_policy import PolicyChange, RuntimePolicy
-from backend.services.errors import ResourceNotFoundError
+from backend.services.errors import ResourceNotFoundError, ServiceConfigurationError
 
 memory = APIRouter(prefix="/architect/experience", tags=["experience memory"])
 settings = APIRouter(prefix="/runtime-settings/learning", tags=["learning settings"])
@@ -37,6 +41,10 @@ class ImportSelection(Contract):
 class PolicyChangeRequest(Contract):
     revision: int = Field(ge=0)
     values: LearningPolicy
+
+
+class SearchCredentialsRequest(Contract):
+    brave_api_key: str = Field(min_length=1, max_length=512)
 
 
 def _case(db, user, identity):
@@ -159,16 +167,36 @@ def readiness(db: Session = Depends(get_db)):
     embeddings = OllamaEmbeddings()
     configured_model = embeddings.model if embeddings.origin and embeddings.model else None
     identity = embeddings.identity(2) if effective.memory_enabled else None
+    brave_configured = brave_api_key_configured(db)
+    search_fallback_available = False
     if not effective.research_enabled:
         search_status = "disabled"
     else:
-        search = configured_search()
-        search_status = "unconfigured" if search is None else ("ready" if search.ready() else "unavailable")
+        try:
+            search = configured_search(db)
+        except TypeError:
+            search = configured_search()
+        if search is None:
+            search_status = "unconfigured"
+        elif isinstance(search, FallbackSearchProvider):
+            primary_ready = search.primary.ready()
+            fallback_ready = search.fallback.ready() if search.fallback is not None else False
+            search_fallback_available = fallback_ready
+            if primary_ready or (effective.search_fallback_enabled and fallback_ready):
+                search_status = "ready"
+            else:
+                search_status = "unavailable"
+        else:
+            search_status = "ready" if search.ready() else "unavailable"
     dim_warning = _dimension_warning(db, configured_model) if effective.memory_enabled else None
     return {
         "memory_enabled": effective.memory_enabled,
         "research_enabled": effective.research_enabled,
         "search": search_status,
+        "search_provider": effective.search_provider,
+        "search_fallback_enabled": effective.search_fallback_enabled,
+        "search_fallback_available": search_fallback_available,
+        "brave_api_key_configured": brave_configured,
         "embedding_model": configured_model,
         "embedding_available": identity is not None,
         "native_vector": native,
@@ -333,6 +361,7 @@ def save_policy(payload: PolicyChangeRequest, request: Request, db: Session = De
             row = RuntimePolicy(scope=POLICY_SCOPE)
             db.add(row)
         row.values = values
+        flag_modified(row, "values")
         db.add(PolicyChange(scope=POLICY_SCOPE, actor=actor.id, changes=changes))
         try:
             db.commit()
@@ -340,6 +369,29 @@ def save_policy(payload: PolicyChangeRequest, request: Request, db: Session = De
             db.rollback()
             raise HTTPException(409, "Learning settings changed. Reload before saving.") from None
     return read_policy(db)
+
+
+@settings.put("/search-credentials")
+def save_search_credentials(payload: SearchCredentialsRequest, request: Request, db: Session = Depends(get_db)):
+    actor = current_user(request, db)
+    if not actor.is_admin:
+        raise HTTPException(403, "Administrator access required")
+    try:
+        set_brave_api_key(db, payload.brave_api_key, actor.id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except ServiceConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from None
+    return {"brave_api_key_configured": True}
+
+
+@settings.delete("/search-credentials")
+def remove_search_credentials(request: Request, db: Session = Depends(get_db)):
+    actor = current_user(request, db)
+    if not actor.is_admin:
+        raise HTTPException(403, "Administrator access required")
+    clear_brave_api_key(db, actor.id)
+    return {"brave_api_key_configured": False}
 
 
 knowledge_memory = APIRouter(prefix="/architect/knowledge", tags=["knowledge intelligence"])
@@ -354,6 +406,7 @@ def knowledge_workspace(
     status: Annotated[str, Query(max_length=20)] = "",
     source: Annotated[str, Query(max_length=120)] = "",
     sort: Annotated[str, Query(pattern="^(recent|reuse)$")] = "recent",
+    reused_only: bool = False,
 ):
     from sqlalchemy import or_
     from backend.learning import knowledge
@@ -376,6 +429,8 @@ def knowledge_workspace(
         statement = statement.where(KnowledgeItem.id.in_(select(KnowledgeSource.knowledge_id).where(
             KnowledgeSource.evidence["url"].as_string().icontains(source.strip(), autoescape=True),
         )))
+    if reused_only:
+        statement = statement.where(KnowledgeItem.usage_count > 0)
     order = (KnowledgeItem.usage_count.desc(),) if sort == "reuse" else ()
     items = list(db.scalars(statement.order_by(*order, KnowledgeItem.verified_at.desc(),
                                               KnowledgeItem.id).offset(offset).limit(26)))
@@ -391,7 +446,15 @@ def knowledge_workspace(
         "items": [{"id": row.id, "domain": row.domain, "topic": row.topic, "statement": row.statement,
                    "status": row.status if row.status != "active" or knowledge.timestamp(row.expires_at) >= now else "stale",
                    "conditions": row.conditions, "verified_at": row.verified_at, "expires_at": row.expires_at,
-                   "usage_count": row.usage_count, "sources": sources.get(row.id, [])} for row in items[:25]],
+                   "usage_count": row.usage_count, "fingerprint": row.fingerprint,
+                   "has_embedding": bool(row.embedding),
+                   "embedding_model": row.embedding.get("model") if isinstance(row.embedding, dict) else None,
+                   "embedding_dimensions": (
+                       len(row.embedding["values"])
+                       if isinstance(row.embedding, dict) and isinstance(row.embedding.get("values"), list)
+                       else None
+                   ),
+                   "sources": sources.get(row.id, [])} for row in items[:25]],
         "patterns": [{"id": row.id, "domain": row.domain, "version": row.version, **row.facts,
                       "experience_ids": [key for key in row.facts["experience_ids"] if key in visible],
                       "observations": sum(key in visible for key in row.facts["experience_ids"]),

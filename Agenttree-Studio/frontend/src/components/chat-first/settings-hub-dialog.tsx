@@ -1,5 +1,6 @@
 import {
   Activity,
+  Boxes,
   Brain,
   KeyRound,
   LogOut,
@@ -28,6 +29,7 @@ import { ChatFirstSkeleton } from "./loading-skeleton"
 const AccountPage = lazy(() => import("@/pages/account-page").then(m => ({ default: m.AccountPage })))
 const SecretsPage = lazy(() => import("@/pages/secrets").then(m => ({ default: m.SecretsPage })))
 const ToolsPage = lazy(() => import("@/pages/tools").then(m => ({ default: m.ToolsPage })))
+const TemplatesPage = lazy(() => import("@/pages/templates").then(m => ({ default: m.TemplatesPage })))
 const LearningPage = lazy(() => import("@/pages/learning").then(m => ({ default: m.LearningPage })))
 const SettingsPage = lazy(() => import("@/pages/settings").then(m => ({ default: m.SettingsPage })))
 const UsersPage = lazy(() => import("@/pages/users").then(m => ({ default: m.UsersPage })))
@@ -81,6 +83,7 @@ export function SettingsHubDialog({
     { id: "account", label: t("chatFirst.account"), icon: UserRound, visible: true },
     { id: "secrets", label: t("nav.secrets"), icon: KeyRound, visible: can("manage_secrets") },
     { id: "tools", label: t("chatFirst.settingsHub.toolsMcp"), icon: Wrench, visible: can("manage_tools_mcp") },
+    { id: "templates", label: t("chatFirst.settingsHub.templates"), icon: Boxes, visible: can("manage_trees_agents") },
     { id: "learning", label: t("nav.learning"), icon: Brain, visible: can("manage_trees_agents") },
   ]
   const workspaceTabs = workspaceTabCandidates.filter(item => item.visible)
@@ -137,6 +140,7 @@ export function SettingsHubDialog({
         {activeTab === "account" && <AccountPage />}
         {activeTab === "secrets" && <SecretsPage />}
         {activeTab === "tools" && <ToolsPage />}
+        {activeTab === "templates" && <TemplatesPage embedded onUseTemplate={close} />}
         {activeTab === "learning" && <LearningPage />}
         {activeTab === "runtime" && <SettingsPage />}
         {activeTab === "users" && <UsersPage />}

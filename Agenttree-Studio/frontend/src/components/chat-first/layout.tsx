@@ -15,7 +15,7 @@ import {
   UserRound,
   X,
 } from "lucide-react"
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react"
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/auth"
@@ -26,7 +26,27 @@ import { ChatFirstBridge, type ChatMenuControl, type SettingsTab, type TopBarMod
 import { ChatFirstSkeleton } from "./loading-skeleton"
 import { TopBarModelSelector } from "./model-selector"
 import { SettingsHubDialog } from "./settings-hub-dialog"
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  clampSidebarWidth,
+  effectiveSidebarMax,
+  readStoredSidebarWidth,
+  snapSidebarWidth,
+  stepSidebarSnap,
+  writeStoredSidebarWidth,
+} from "./sidebar-resize"
 import "./tokens.css"
+
+function formatShortChatTime(value: string, locale: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
+    return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date)
+  }
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date)
+}
 
 function historyGroup(value: string, today = new Date()) {
   const date = new Date(value)
@@ -40,11 +60,108 @@ function historyGroup(value: string, today = new Date()) {
 }
 
 export function ChatFirstLayout() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { user, can } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [compact, setCompact] = useState(false)
+  const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1440))
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    readStoredSidebarWidth(typeof window !== "undefined" ? window.innerWidth : undefined),
+  )
+  const [resizing, setResizing] = useState(false)
+  const sidebarWidthRef = useRef(sidebarWidth)
+  sidebarWidthRef.current = sidebarWidth
+  const dragCleanupRef = useRef<(() => void) | null>(null)
+  const maxSidebarWidth = effectiveSidebarMax(viewportWidth)
+
+  const commitSidebarWidth = useCallback((nextWidth: number) => {
+    const clamped = clampSidebarWidth(nextWidth, typeof window !== "undefined" ? window.innerWidth : undefined)
+    sidebarWidthRef.current = clamped
+    setSidebarWidth(clamped)
+    writeStoredSidebarWidth(clamped, typeof window !== "undefined" ? window.innerWidth : undefined)
+  }, [])
+
+  const resetSidebarWidth = useCallback(() => {
+    commitSidebarWidth(SIDEBAR_DEFAULT_WIDTH)
+  }, [commitSidebarWidth])
+
+  const startSidebarResize = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || compact) return
+    event.preventDefault()
+    dragCleanupRef.current?.()
+    const startX = event.clientX
+    const startWidth = sidebarWidthRef.current
+    const prevUserSelect = document.body.style.userSelect
+    const prevCursor = document.body.style.cursor
+    document.body.style.userSelect = "none"
+    document.body.style.cursor = "col-resize"
+    setResizing(true)
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const next = clampSidebarWidth(startWidth + (moveEvent.clientX - startX), window.innerWidth)
+      sidebarWidthRef.current = next
+      setSidebarWidth(next)
+    }
+
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove)
+      window.removeEventListener("mouseup", onUp)
+      document.body.style.userSelect = prevUserSelect
+      document.body.style.cursor = prevCursor
+      dragCleanupRef.current = null
+      setResizing(false)
+    }
+
+    const onUp = () => {
+      cleanup()
+      const snapped = snapSidebarWidth(sidebarWidthRef.current, window.innerWidth)
+      sidebarWidthRef.current = snapped
+      setSidebarWidth(snapped)
+      writeStoredSidebarWidth(snapped, window.innerWidth)
+    }
+
+    dragCleanupRef.current = cleanup
+    window.addEventListener("mousemove", onMove)
+    window.addEventListener("mouseup", onUp)
+  }, [compact])
+
+  const handleSidebarKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const vw = typeof window !== "undefined" ? window.innerWidth : undefined
+    if (event.key === "ArrowLeft") {
+      event.preventDefault()
+      commitSidebarWidth(stepSidebarSnap(sidebarWidthRef.current, -1, vw))
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault()
+      commitSidebarWidth(stepSidebarSnap(sidebarWidthRef.current, 1, vw))
+    } else if (event.key === "Home") {
+      event.preventDefault()
+      commitSidebarWidth(SIDEBAR_MIN_WIDTH)
+    } else if (event.key === "End") {
+      event.preventDefault()
+      commitSidebarWidth(effectiveSidebarMax(vw))
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault()
+      resetSidebarWidth()
+    }
+  }, [commitSidebarWidth, resetSidebarWidth])
+
+  useEffect(() => {
+    const onResize = () => {
+      const vw = window.innerWidth
+      setViewportWidth(vw)
+      setSidebarWidth(current => {
+        const clamped = clampSidebarWidth(current, vw)
+        sidebarWidthRef.current = clamped
+        return clamped
+      })
+    }
+    window.addEventListener("resize", onResize)
+    return () => {
+      window.removeEventListener("resize", onResize)
+      dragCleanupRef.current?.()
+    }
+  }, [])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general")
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
@@ -277,11 +394,15 @@ export function ChatFirstLayout() {
                           type="button"
                           className="cf-history-item"
                           aria-current={isCurrent ? "page" : undefined}
-                          disabled={!item.available}
-                          title={item.title}
+                          data-unavailable={!item.available ? "true" : undefined}
+                          title={!item.available ? `${item.title} (${t("workspace.readOnlyBadge")})` : item.title}
                           onClick={() => openConversation(item.id)}
                         >
                           <span>{item.title}</span>
+                          <small aria-hidden="true" className="ml-auto shrink-0 text-[10px] font-normal text-muted-foreground">
+                            {!item.available ? `${t("workspace.readOnlyBadge")} · ` : ""}
+                            {formatShortChatTime(item.updated_at, i18n.language)}
+                          </small>
                         </button>
                         <div className="cf-history-menu-wrap">
                           <button
@@ -400,7 +521,14 @@ export function ChatFirstLayout() {
 
   return (
     <ChatFirstBridge.Provider value={bridgeValue}>
-      <div ref={shell} className="cf-shell" data-compact={compact} data-chat={chat}>
+      <div
+        ref={shell}
+        className="cf-shell"
+        data-compact={compact}
+        data-chat={chat}
+        data-resizing={resizing ? "true" : "false"}
+        style={{ "--cf-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+      >
         <a className="studio-skip" href="#studio-main">{t("phase4.skip")}</a>
         <aside className="cf-rail" aria-label={t("chatFirst.navigation")}>
           <Link to="/" className="cf-identity">
@@ -408,6 +536,23 @@ export function ChatFirstLayout() {
             <span>AgentTree</span>
           </Link>
           <nav>{renderSidebarContent(false)}</nav>
+          {!compact && (
+            <div
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label={t("chatFirst.resizeSidebar")}
+              aria-valuemin={SIDEBAR_MIN_WIDTH}
+              aria-valuemax={maxSidebarWidth}
+              aria-valuenow={sidebarWidth}
+              title={t("chatFirst.resizeSidebarHint")}
+              className="cf-rail-resizer"
+              data-resizing={resizing ? "true" : "false"}
+              onMouseDown={startSidebarResize}
+              onDoubleClick={resetSidebarWidth}
+              onKeyDown={handleSidebarKeyDown}
+            />
+          )}
         </aside>
 
         <div className="cf-workspace">

@@ -360,6 +360,83 @@ def _extract_pipeline_view(job) -> dict:
     }
 
 
+def build_architect_failure_payload(
+    error_code: str | None,
+    raw_error: str | None = None,
+    *,
+    stage: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    base_failure: dict | None = None,
+) -> dict:
+    """Return a structured, user-actionable failure payload for failed Architect jobs."""
+    base = dict(base_failure or {})
+    code = str(error_code or base.get("error_code") or "ARCHITECT_FAILED")
+    raw_msg = str(raw_error or base.get("message") or "").strip()
+    effective_stage = stage or base.get("stage")
+    effective_provider = provider or base.get("provider")
+    effective_model = model or base.get("model")
+
+    reason_map = {
+        "ARCHITECT_REPAIR_EXHAUSTED": "The selected model could not produce a valid multi-agent blueprint after automatic repair attempts.",
+        "ARCHITECT_TOKEN_BUDGET": "The prompt or knowledge context exceeded the selected model's effective context or output budget.",
+        "ARCHITECT_TIMEOUT": "The Architect job exceeded its configured time limit before completing all stages.",
+        "ARCHITECT_TIMED_OUT": "The Architect job exceeded its configured time limit before completing all stages.",
+        "ARCHITECT_INTERRUPTED": "The Architect background worker stopped before completing this job.",
+        "PROVIDER_RATE_LIMIT": "The AI provider temporarily rate-limited requests during team design.",
+        "PROVIDER_AUTH_ERROR": "Authentication with the selected AI provider failed.",
+        "PROVIDER_UNAVAILABLE": "The selected AI provider was temporarily unreachable.",
+        "LIFECYCLE_KNOWLEDGE_GATE": "Knowledge sufficiency gate paused team design because required domain evidence is still incomplete.",
+    }
+    reason = str(base.get("reason") or reason_map.get(code) or (
+        f"Team Architect failed during stage '{effective_stage}'."
+        if effective_stage
+        else "Team Architect could not complete team design."
+    ))
+    message = raw_msg or reason
+
+    suggested_actions: list[dict[str, str]] = [
+        {
+            "action": "retry",
+            "label": "Retry team design",
+            "description": "Re-run the Architect job from the latest checkpoint.",
+        },
+        {
+            "action": "switch_model",
+            "label": "Switch Architect model",
+            "description": "Select a model with stronger structured-JSON output or larger context window.",
+        },
+        {
+            "action": "refine_brief",
+            "label": "Refine brief or constraints",
+            "description": "Clarify the objective, roles, or team size constraints (at least 3 agents: Root, Manager, Specialist) and try again.",
+        },
+    ]
+    if code == "PROVIDER_RATE_LIMIT":
+        suggested_actions.insert(0, {
+            "action": "wait_and_retry",
+            "label": "Wait for rate-limit cooldown and retry",
+            "description": "Wait briefly for provider quota recovery or switch to another provider.",
+        })
+    elif code == "ARCHITECT_TOKEN_BUDGET":
+        suggested_actions.insert(0, {
+            "action": "adjust_context_budget",
+            "label": "Increase context limit or shorten brief",
+            "description": "Raise the model context limit in Runtime Settings, shorten the brief, or pick a larger-context model.",
+        })
+
+    return sanitize_value({
+        **base,
+        "error_code": code,
+        "message": message,
+        "reason": reason,
+        **({"stage": effective_stage} if effective_stage else {}),
+        **({"provider": effective_provider} if effective_provider else {}),
+        **({"model": effective_model} if effective_model else {}),
+        "suggested_actions": suggested_actions,
+    })
+
+
 def status(job):
     terminal = job.state in TERMINAL
     raw_failure = next((entry.get("failure") for entry in reversed(job.history) if entry.get("failure")), None)
@@ -370,8 +447,8 @@ def status(job):
     )
     stage_err = (failed_stage_obj or {}).get("error_details") or {}
     failure = None
-    if raw_failure or stage_err:
-        failure = {
+    if raw_failure or stage_err or job.state in {"failed", "timed_out", "interrupted"}:
+        merged_failure = {
             **(raw_failure or {}),
             **({"stage": pipeline_view["failed_stage"]} if pipeline_view["failed_stage"] else {}),
             **({"provider": stage_err.get("provider") or (failed_stage_obj or {}).get("provider") or job.provider}
@@ -380,6 +457,22 @@ def status(job):
                if (stage_err.get("model") or (failed_stage_obj or {}).get("model") or job.model) else {}),
             **{k: v for k, v in stage_err.items() if v is not None},
         }
+        if job.state == "blocked":
+            failure = merged_failure
+        else:
+            inferred_code = (
+                merged_failure.get("error_code")
+                or merged_failure.get("code")
+                or (f"ARCHITECT_{job.state.upper()}" if job.state in {"failed", "timed_out", "interrupted"} else "ARCHITECT_FAILED")
+            )
+            failure = build_architect_failure_payload(
+                inferred_code,
+                job.error or merged_failure.get("message"),
+                stage=merged_failure.get("stage"),
+                provider=merged_failure.get("provider"),
+                model=merged_failure.get("model"),
+                base_failure=merged_failure,
+            )
     ks = pipeline_view["knowledge_sufficiency"]
     override = pipeline_view["learning_gate_override"]
     if ks == "BLOCKED" and isinstance(override, dict) and override.get("approved"):

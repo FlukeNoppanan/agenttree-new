@@ -186,7 +186,7 @@ def evaluate_evidence_5d(
     *,
     requirement: Any,
     item: Any,
-    supported_criteria_count: int,
+    supported_criteria_count: int | float,
     total_mandatory_criteria: int,
     corroborating_sources: int,
     lexical_overlap: float,
@@ -245,12 +245,14 @@ def evaluate_evidence_5d(
         dom_compat = 0.0
 
     # Requirement relevance combines concept overlap + genuine domain compatibility + criterion support
-    support_ratio = round(supported_criteria_count / max(1, total_mandatory_criteria), 4)
+    support_ratio = round(min(1.0, float(supported_criteria_count) / max(1, total_mandatory_criteria)), 4)
     if kind == "source":
         req_relevance = round(
             min(1.0, dom_compat * (0.40 + 0.35 * min(1.0, norm_overlap * 4.0) + 0.25 * support_ratio)),
             4,
         )
+    elif kind == "knowledge" and domain_compatibility is not None:
+        req_relevance = round(dom_compat * (0.50 + 0.30 * min(1.0, norm_overlap * 4.0) + 0.20 * support_ratio), 4)
     else:
         req_relevance = round(
             min(1.0, dom_compat * (0.45 * raw_domain_match + 0.30 * raw_topic_match + 0.25 * norm_overlap)),
@@ -269,7 +271,7 @@ def evaluate_evidence_5d(
         reliability = 0.85 if source_obj else 0.20
     elif kind == "source" and source_obj is not None:
         rel_label = getattr(source_obj, "reliability", "public")
-        reliability = 0.90 if rel_label == "primary" else 0.65 if corroborating_sources >= pol.min_corroboration_for_public else 0.40
+        reliability = 0.90 if rel_label in {"primary", "academic"} else 0.65 if corroborating_sources >= pol.min_corroboration_for_public else 0.40
     else:
         reliability = 0.30
     source_quality = reliability
@@ -290,7 +292,7 @@ def evaluate_evidence_5d(
     # 5. Corroboration
     if kind in {"pattern", "knowledge"} and corroborating_sources >= 1:
         corroboration = round(min(1.0, 0.5 + 0.25 * corroborating_sources), 4)
-    elif kind == "source" and source_obj is not None and getattr(source_obj, "reliability", "") == "primary":
+    elif kind == "source" and source_obj is not None and getattr(source_obj, "reliability", "") in {"primary", "academic"}:
         corroboration = round(min(1.0, 0.75 + 0.125 * max(0, corroborating_sources - 1)), 4)
     else:
         corroboration = round(min(1.0, corroborating_sources / max(1, pol.min_corroboration_for_public)), 4)
@@ -327,7 +329,7 @@ def evaluate_evidence_5d(
             reasons.append("low_reliability")
         if recency < pol.min_recency:
             reasons.append("low_recency")
-        if kind == "source" and source_obj is not None and getattr(source_obj, "reliability", "") != "primary":
+        if kind == "source" and source_obj is not None and getattr(source_obj, "reliability", "") not in {"primary", "academic"}:
             if corroborating_sources < pol.min_corroboration_for_public:
                 reasons.append("uncorroborated_public_source")
 
@@ -396,7 +398,7 @@ def evaluate_unmapped_evidence_item(
     if kind == "source" and source_obj is not None:
         source_url = getattr(source_obj, "url", None)
         title = title or getattr(source_obj, "title", "")
-        src_qual = 0.90 if getattr(source_obj, "reliability", "public") == "primary" else 0.45
+        src_qual = 0.90 if getattr(source_obj, "reliability", "public") in {"primary", "academic"} else 0.45
     elif kind == "knowledge" and isinstance(source_obj, list) and source_obj:
         first = source_obj[0]
         if isinstance(first, dict):
@@ -446,7 +448,15 @@ def determine_sufficiency_gate(decision: Any, spec: Any) -> tuple[SufficiencyGat
     if getattr(spec, "version", 1) >= 2:
         if not decision.sufficient:
             return SufficiencyGateStatus.BLOCKED, critical_missing, non_critical_missing
-        if non_critical_missing:
+        # When all critical requirements are met and weighted required coverage reached threshold,
+        # only optional/supplementary gaps or weak (<0.5) non-critical items downgrade READY -> READY_WITH_GAPS.
+        material_non_critical_gaps = [
+            row.requirement_id for row in decision.requirements
+            if row.score < 1
+            and by_id[row.requirement_id].priority != "critical"
+            and (by_id[row.requirement_id].priority in ("supplementary", "optional") or row.score < 0.5)
+        ]
+        if material_non_critical_gaps:
             return SufficiencyGateStatus.READY_WITH_GAPS, critical_missing, non_critical_missing
         return SufficiencyGateStatus.READY, critical_missing, non_critical_missing
     if decision.sufficient:
@@ -482,7 +492,7 @@ def build_knowledge_package(
 
     accepted_quotes: dict[tuple[str, str], list[str]] = {}
     for m in mappings:
-        if m.disposition == "supported" and m.quote:
+        if m.disposition in {"supported", "partial"} and m.quote:
             accepted_quotes.setdefault((m.requirement_id, m.evidence_id), []).append(m.quote)
 
     accepted_evidence: list[dict[str, Any]] = []

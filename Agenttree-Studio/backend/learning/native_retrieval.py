@@ -40,6 +40,7 @@ class Candidates:
     diagnostics: dict = field(default_factory=dict)
     dense_ids: tuple = ()
     sparse_ids: tuple = ()
+    semantic_scores: dict[str, float] = field(default_factory=dict)
 
 
 def available(db):
@@ -87,6 +88,8 @@ def eligible_knowledge(owner_id, excluded):
         KnowledgeItem.owner_id == owner_id,
         KnowledgeItem.status == "active",
         KnowledgeItem.expires_at > func.statement_timestamp(),
+        KnowledgeItem.scope_tree_id.is_(None),
+        KnowledgeItem.scope_room_id.is_(None),
     )
     return (
         query.where(func.lower(KnowledgeItem.domain).not_in(excluded))
@@ -272,10 +275,12 @@ def search(
                         },
                         cached.dense_ids,
                         cached.sparse_ids,
+                        dict(cached.semantic_scores),
                     ),
                     search_started,
                 )
     dense_ids, sparse_ids = [], []
+    best = {}
 
     def lexical_lookup(session):
         began = monotonic()
@@ -352,7 +357,6 @@ def search(
             else {}
         )
         params = {"embedding": encoded}
-        best = {}
         for name, query, embedding in queries:
             try:
                 pairs, route, notes = _nearest(
@@ -406,7 +410,8 @@ def search(
     )
     info["fusion_ms"] = round((monotonic() - fusion_started) * 1000, 3)
     info["fused_count"] = len(ids)
-    result = Candidates(ids, info, tuple(dense_ids), tuple(sparse_ids))
+    semantic_scores = {key: max(0.0, min(1.0, 1.0 - best[key])) for key in dense_ids if isfinite(best[key])}
+    result = Candidates(ids, info, tuple(dense_ids), tuple(sparse_ids), semantic_scores)
     if not info["degraded"]:
         _remember(cache_key, result)
     return _record(result, search_started)
@@ -628,8 +633,9 @@ def allocate_evidence(
     for rank, row in enumerate(rows):
         words = tokens(row.text)
         costs = _estimate_evidence_cost(row.text)
+        semantic = getattr(row, "semantic_by_requirement", {})
         supports = [
-            len(words & target) / max(1, len(target))
+            max(len(words & target) / max(1, len(target)), semantic.get(r.id, 0.0) * .65)
             if related(r, row) and not applicable(r, row)
             else 0.0
             for r, target in zip(requirements, concepts)

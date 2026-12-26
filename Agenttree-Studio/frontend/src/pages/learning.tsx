@@ -1,5 +1,11 @@
-import { KnowledgeIntelligence, knowledgeViews } from "@/components/knowledge-intelligence"
-import { Archive, ArrowLeft, BrainCircuit, Check, Database, Download, Search } from "lucide-react"
+import {
+  KnowledgeIntelligence,
+  LearnedTeamPatternsSection,
+  type KnowledgeView,
+  type LearningTabTarget,
+} from "@/components/knowledge-intelligence"
+import { ExperienceSettings } from "@/components/experience-settings"
+import { Archive, ArrowLeft, BrainCircuit, Check, Clock, Cpu, Database, Download, Search, Settings2, ShieldAlert } from "lucide-react"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { domainLabel as formatDomain, localizedDate } from "@/lib/learning-presentation"
@@ -78,11 +84,19 @@ export function LearningPage() {
   const navigate = useNavigate()
   const selected = params.get("experience") ?? ""
   const requested = params.get("view")
-  const activeView = selected || requested === "experience" ? undefined
-    : knowledgeViews.find(view => view === requested) ?? (params.has("audit") ? "activity" : "overview")
+  const activeTab: "overview" | "knowledge" | "experience" | "activity" =
+    selected || requested === "experience" || requested === "patterns"
+      ? "experience"
+      : requested === "knowledge"
+        ? "knowledge"
+        : requested === "activity" || params.has("audit")
+          ? "activity"
+          : "overview"
+  const activeView: KnowledgeView | undefined = activeTab === "experience" ? undefined : activeTab
   const [list, setList] = useState<ExperienceCase[]>()
   const [trees, setTrees] = useState<TreeListItem[]>()
   const [importOpen, setImportOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [tree, setTree] = useState("")
   const [input, setInput] = useState("")
   const [query, setQuery] = useState("")
@@ -185,19 +199,36 @@ export function LearningPage() {
   ]
   const domainLabel = (value: string) => formatDomain(t, value)
 
-  const views = ["overview", "experience", "knowledge", "patterns", "readiness", "activity"] as const
+  const navigateTab = (target: LearningTabTarget) => {
+    const next = new URLSearchParams()
+    if (target.view !== "overview") next.set("view", target.view)
+    if (target.domain) next.set("domain", target.domain)
+    if (target.audit) next.set("audit", target.audit)
+    if (target.reused) next.set("reused", "1")
+    setParams(next)
+  }
+
+  const views = ["overview", "knowledge", "experience", "activity"] as const
   const navigation = <nav className="product-navigation" aria-label={t("globalProduct.learningTitle")}>
-    {views.map(view => <button key={view} type="button" aria-pressed={view === (activeView ?? "experience")}
-      onClick={() => setParams(view === "overview" ? {} : { view })}>{t(`globalProduct.learningViews.${view}`)}</button>)}
+    {views.map(view => <button key={view} type="button" aria-pressed={view === activeTab}
+      onClick={() => navigateTab({ view })}>{t(`globalProduct.learningViews.${view}`)}</button>)}
   </nav>
   const header = <PageHeader
     title={t("globalProduct.learningTitle")}
     description={t("productPolish.knowledgeCenterDescription")}
-    action={!activeView && !selected ? (
-      <Button size="sm" onClick={() => { setTree(""); setImportOpen(true) }}>
-        <Download size={16} aria-hidden="true" />
-        {t("experience.import")}
-      </Button>
+    action={!selected ? (
+      <div className="flex flex-wrap items-center gap-2">
+        {!activeView && (
+          <Button size="sm" variant="outline" onClick={() => { setTree(""); setImportOpen(true) }}>
+            <Download size={15} aria-hidden="true" />
+            {t("experience.import")}
+          </Button>
+        )}
+        <Button size="sm" variant="outline" onClick={() => setSettingsOpen(true)}>
+          <Settings2 size={15} aria-hidden="true" />
+          {t("learningDash.settingsButton")}
+        </Button>
+      </div>
     ) : undefined}
   />
 
@@ -207,10 +238,22 @@ export function LearningPage() {
       {navigation}
       {activeView ? (
         <div className="cf-learning-content">
-          <KnowledgeIntelligence key={`${activeView}:${params.get("domain") ?? ""}`} view={activeView} auditId={params.get("audit")} domain={params.get("domain")} />
+          <KnowledgeIntelligence
+            key={`${activeView}:${params.get("domain") ?? ""}:${params.get("reused") ?? ""}`}
+            view={activeView}
+            auditId={params.get("audit")}
+            domain={params.get("domain")}
+            reusedOnly={params.get("reused") === "1"}
+            onNavigate={navigateTab}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         </div>
       ) : <>
         <h2 className="text-xl font-semibold">{t("experience.title")}</h2>
+        <p className="sl-gate-note flex items-start gap-2 mt-0">
+          <ShieldAlert size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{t("learningDash.teamMemory.poorFilterNotice")}</span>
+        </p>
         <dl className="memory-metrics" aria-label={t("learningUx.listCounts")}>{metrics.map(({ icon: Icon, label, value }) =>
           <div key={label}><Icon size={19} aria-hidden="true" /><div><dt>{t(`learningUx.list.${label}`)}</dt><dd>{value ?? "—"}</dd></div></div>)}</dl>
         <div className="memory-controls">
@@ -255,9 +298,12 @@ export function LearningPage() {
           <span className="memory-case-outcome">{item.outcomes.latest_run
             ? t("experience.runCounts", item.outcomes) : t("productPolish.untested")}</span>
           <span className="memory-case-meta">{item.agent_count != null && t("productPolish.agentCount", { count: item.agent_count })}
+            {item.outcomes.mean_duration_ms != null && <> · <Clock size={12} className="inline" aria-hidden="true" /> {item.outcomes.mean_duration_ms >= 1000 ? `${(item.outcomes.mean_duration_ms / 1000).toFixed(1)}s` : `${Math.round(item.outcomes.mean_duration_ms)}ms`}</>}
+            {item.outcomes.usage?.total_tokens != null && <> · <Cpu size={12} className="inline" aria-hidden="true" /> {item.outcomes.usage.total_tokens.toLocaleString(i18n.language)} tok</>}
             {item.outcomes.last_run_at && <> · {localizedDate(item.outcomes.last_run_at, i18n.language)}</>}</span>
         </button></li>)}
       </ul>}
+      <LearnedTeamPatternsSection experiences={list} />
     </>}
 
     {!activeView && selected && <section className="memory-detail" aria-label={t("experience.caseDetails")}>
@@ -342,6 +388,16 @@ export function LearningPage() {
           <DialogFooter><Button type="button" variant="outline" onClick={() => setImportOpen(false)}>{t("architect.cancel")}</Button>
             <Button type="submit" disabled={!tree || pending}>{t("experience.import")}</Button></DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <DialogContent className="sl-settings-dialog">
+        <DialogHeader>
+          <DialogTitle>{t("learningDash.settingsButton")}</DialogTitle>
+          <DialogDescription>{t("learningDash.settingsDescription")}</DialogDescription>
+        </DialogHeader>
+        {settingsOpen && <ExperienceSettings />}
       </DialogContent>
     </Dialog>
   </div>

@@ -12,7 +12,7 @@ The earlier login pause was resolved by the user through normal sign-in. No brow
 | --- | --- |
 | Initial Studio | Clean `main`, `3ff7af00d0bbcd6da1f624964d020bc16661b825` |
 | Previous baseline | Annotated `thesis-baseline-v0.1.2`, same commit |
-| Candidate commit | `59e34e2345e06ae6160dc0534628cb98e4d72cad` (expanded by archive; exact tag/remote identity in publication receipt) |
+| Candidate commit | `$Format:%H$` (expanded by archive; exact tag/remote identity in publication receipt) |
 | Core checkout | Clean `a1315a4f3d9498005522fd233c4e4cd6f849b0d7` |
 | Frozen Core runtime | `f01856b99a079c01e00c60988d3657819c95a188` |
 | Core modifications/publication | None; no Core v0.1.3 tag |

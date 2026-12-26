@@ -135,14 +135,14 @@ class Mapping(Frozen):
     requirement_id: str
     criterion_id: str
     evidence_id: str
-    disposition: Literal["supported", "contradiction", "rejected"]
+    disposition: Literal["supported", "partial", "contradiction", "rejected"]
     reason: str
     quote: str = ""
 
 
 class RequirementResult(Frozen):
     requirement_id: str
-    score: Literal[0, .5, 1]
+    score: float = Field(ge=0.0, le=1.0)
     supported: tuple[str, ...]
     unsupported: tuple[str, ...]
     evidence_ids: tuple[str, ...]
@@ -196,27 +196,47 @@ def evaluate(spec: Specification, mappings: list[Mapping], threshold: float = 90
     groups = {"required": [], "supplementary": [], "optional": []}
     for requirement in spec.requirements:
         required = {c.id for c in requirement.criteria if c.mandatory}
-        supported, conflicts, evidence_ids = set(), set(), set()
+        supported, partial_supported, conflicts, evidence_ids = set(), set(), set(), set()
         for criterion in requirement.criteria:
             linked = index.get((requirement.id, criterion.id), ())
             support = {item.evidence_id for item in linked if item.disposition == "supported"}
+            partial = {item.evidence_id for item in linked if item.disposition == "partial"}
             contradiction = {item.evidence_id for item in linked if item.disposition == "contradiction"}
             if support and not contradiction:
                 supported.add(criterion.id)
                 evidence_ids.update(support)
+            elif partial and not contradiction:
+                partial_supported.add(criterion.id)
+                evidence_ids.update(partial)
             if contradiction and criterion.id in required:
                 conflicts.update(contradiction)
         if conflicts and (spec.version < 2 or requirement.is_required):
             contradiction_gate = False
-        score = 0 if conflicts else 1 if required <= supported else .5 if supported else 0
+        if conflicts:
+            score_dec = Decimal(0)
+        elif required <= supported:
+            score_dec = Decimal(1)
+        elif spec.version >= 2:
+            mandatory_points = (
+                Decimal(len(required & supported))
+                + Decimal("0.5") * Decimal(len(required & partial_supported))
+            )
+            if mandatory_points > 0:
+                score_dec = (mandatory_points / Decimal(len(required))).quantize(Decimal("0.0001"))
+            elif supported or partial_supported:
+                score_dec = Decimal("0.5")
+            else:
+                score_dec = Decimal(0)
+        else:
+            score_dec = Decimal("0.5") if (supported or partial_supported) else Decimal(0)
         weight = Decimal(str(requirement.weight))
-        groups["required" if requirement.is_required else requirement.priority].append((score, weight))
+        groups["required" if requirement.is_required else requirement.priority].append((score_dec, weight))
         total += weight
-        weighted += weight * Decimal(str(score))
+        weighted += weight * score_dec
         if requirement.priority == "critical":
             critical_total += 1
-            critical_met += score == 1
-        rows.append(RequirementResult(requirement_id=requirement.id, score=score, supported=tuple(sorted(supported)),
+            critical_met += score_dec == 1
+        rows.append(RequirementResult(requirement_id=requirement.id, score=float(score_dec), supported=tuple(sorted(supported)),
             unsupported=tuple(c.id for c in requirement.criteria if c.id not in supported),
             evidence_ids=tuple(sorted(evidence_ids)) if not conflicts or spec.version < 2 else (),
             contradictions=tuple(sorted(conflicts))))
@@ -228,12 +248,16 @@ def evaluate(spec: Specification, mappings: list[Mapping], threshold: float = 90
         dimensions = {}
         for name, items in groups.items():
             group_weight = sum(weight for _, weight in items)
-            group_score = sum(Decimal(str(score)) * weight for score, weight in items)
+            group_score = sum(score * weight for score, weight in items)
             dimensions[name] = Coverage(passed=sum(score == 1 for score, _ in items), total=len(items),
                                         weighted_pct=float(group_score * 100 / group_weight) if group_weight else None)
         required = dimensions["required"]
-        required_gap = required.passed < required.total
         gate_coverage = Decimal(str(required.weighted_pct)) if required.weighted_pct is not None else Decimal(100)
+        any_required_zero = any(score <= 0 for score, _ in groups["required"])
+        any_required_weak = any(score < Decimal("0.5") for score, _ in groups["required"])
+        required_gap = any_required_zero or any_required_weak or (
+            required.passed < required.total and gate_coverage < Decimal(str(threshold))
+        )
     reasons = tuple(reason for condition, reason in (
         (gate_coverage < Decimal(str(threshold)), "below_threshold"),
         (required_gap, "required_requirement_gap"),
@@ -439,9 +463,9 @@ def _merge_requirements(records: list[Requirement]) -> tuple[list[Requirement], 
         key = identity(canonical(combined_desc), dom, top)[:20]
         criteria = tuple(Criterion(id=f"{key}:{kind}", kind=kind, description=description)
             for kind, description in (
-                ("applicability", "Applicable domain responsibility or design practice for this requirement."),
-                ("capability", "Concrete specialist capability, role, dependency, or workflow."),
-                ("verification", "A concrete review, validation, or test responsibility."),
+                ("applicability", "Authoritative domain standard, framework, or reference applicable to this requirement."),
+                ("capability", "Concrete technical methodology, measurable indicators, quantitative thresholds, or parameters for this requirement."),
+                ("verification", "Objective measurement, calibration, or technical validation methodology for this requirement."),
             ))
         merged.append(Requirement(
             id=key, description=combined_desc, domain=dom, topic=top,
@@ -512,12 +536,19 @@ def freeze(
     domain_records: list[Requirement] = []
     non_domain_records: list[Requirement] = []
 
-    def _make_criteria(key: str, custom_acceptance: tuple[str, ...] = ()) -> tuple[Criterion, ...]:
-        defaults = (
-            ("applicability", custom_acceptance[0] if len(custom_acceptance) > 0 else "Applicable domain responsibility or design practice for this requirement."),
-            ("capability", custom_acceptance[1] if len(custom_acceptance) > 1 else "Concrete specialist capability, role, dependency, or workflow."),
-            ("verification", custom_acceptance[2] if len(custom_acceptance) > 2 else "A concrete review, validation, or test responsibility."),
-        )
+    def _make_criteria(key: str, custom_acceptance: tuple[str, ...] = (), *, domain_knowledge: bool = False) -> tuple[Criterion, ...]:
+        if domain_knowledge:
+            defaults = (
+                ("applicability", custom_acceptance[0] if len(custom_acceptance) > 0 else "Authoritative domain standard, framework, or reference applicable to this requirement."),
+                ("capability", custom_acceptance[1] if len(custom_acceptance) > 1 else "Concrete technical methodology, measurable indicators, quantitative thresholds, or parameters for this requirement."),
+                ("verification", custom_acceptance[2] if len(custom_acceptance) > 2 else "Objective measurement, calibration, or technical validation methodology for this requirement."),
+            )
+        else:
+            defaults = (
+                ("applicability", custom_acceptance[0] if len(custom_acceptance) > 0 else "Applicable domain responsibility or design practice for this requirement."),
+                ("capability", custom_acceptance[1] if len(custom_acceptance) > 1 else "Concrete specialist capability, role, dependency, or workflow."),
+                ("verification", custom_acceptance[2] if len(custom_acceptance) > 2 else "A concrete review, validation, or test responsibility."),
+            )
         return tuple(Criterion(id=f"{key}:{kind}", kind=kind, description=description) for kind, description in defaults)
 
     # Resolve open-domain analysis: use supplied Learning Model / user-overridden payload if given,
@@ -571,7 +602,7 @@ def freeze(
                     importance=draft.importance,
                     priority=prio,
                     weight=wt,
-                    criteria=_make_criteria(key, acc_tuple),
+                    criteria=_make_criteria(key, acc_tuple, domain_knowledge=True),
                     constraints=constraints,
                     freshness_days=freshness_days if fresh else None,
                     evidence_type="current_reference" if fresh else "design",

@@ -690,9 +690,9 @@ def deterministic_open_domain_analyse(brief: str, *, max_agents: int = 6) -> Ope
                 ),
                 required_knowledge=s_concepts[:5],
                 acceptance_criteria=[
-                    f"Applicable domain methodology or ecological/technical standard for {disc_info[1]}",
-                    f"Concrete specialist roles, analytical capabilities, or workflow responsibilities for {disc_info[1]}",
-                    f"Verification, calibration, or quality validation criteria for {disc_info[1]}",
+                    f"Authoritative scientific/technical standard or framework applicable to {disc_info[1]}",
+                    f"Quantitative indicators, thresholds, or analytical methodology for {disc_info[1]}",
+                    f"Measurement, calibration, or empirical validation criteria for {disc_info[1]}",
                 ],
                 search_concepts=s_concepts,
             ))
@@ -724,9 +724,9 @@ def deterministic_open_domain_analyse(brief: str, *, max_agents: int = 6) -> Ope
                 ),
                 required_knowledge=primary_desc.search_concepts[:4],
                 acceptance_criteria=[
-                    f"Applicable design guidelines for {dom_name}",
-                    f"Specialist capability and workflow design for {dom_name}",
-                    f"Verification and validation criteria for {dom_name}",
+                    f"Authoritative technical standards and guidelines for {dom_name}",
+                    f"Measurable parameters, thresholds, or methodology for {dom_name}",
+                    f"Objective verification, measurement, and validation criteria for {dom_name}",
                 ],
                 search_concepts=list(dict.fromkeys([*_extract_ascii_concepts(c_clean), *primary_desc.search_concepts]))[:8],
             ))
@@ -904,6 +904,115 @@ def validate_domain_alignment(
     )
 
 
+_NON_DOMAIN_CRITERION_RE = re.compile(
+    r"\b(?:"
+    r"team(?:\s+(?:design|roles?|structure|members?|responsibilit\w*))?\s+(?:includes?|contains?|has|must|should|can|proposes?|assigns?)"
+    r"|(?:the\s+)?system\s+(?:correctly\s+|accurately\s+|explicitly\s+)?(?:implements?|identif(?:y|ies)|lists?|specif(?:y|ies)|appl(?:y|ies)|recogniz\w*|tracks?|uses?|calculates?|provides?|defines?|ensures?|validates?|checks?|monitors?|differentiates?)"
+    r"|(?:the\s+)?ai(?:\s+team|\s+agent|\s+system)?\s+(?:implements?|identif(?:y|ies)|uses?|provides?|tracks?)"
+    r"|workflow\s+(?:includes?|contains?|has|must|should|integrat\w*|validat\w*|checks?|enforc\w*|steps?)"
+    r"|(?:specialist|expert|agent|reviewer|manager)\s+roles?"
+    r"|role\s+(?:for|responsible|in|to)\b"
+    r"|data\s+validation\s+pipeline"
+    r"|software\s+(?:pipeline|workflow|integration|architecture)"
+    r"|included\s+in\s+the\s+(?:team|workflow|pipeline)"
+    r"|assigned\s+to\s+(?:an?\s+)?(?:agent|specialist|role|team)"
+    r"|concrete\s+specialist\s+(?:roles?|capability)"
+    r"|concrete\s+review,\s+validation,\s+or\s+test\s+responsibility"
+    r")\b|"
+    r"^\s*(?:the\s+system|team|workflow)\b|"
+    r"บทบาท(?:ของ)?(?:ทีม|เอเจนต์|ผู้เชี่ยวชาญ)|ขั้นตอนการทำงานของทีม|เวิร์กโฟลว์ของทีม|โครงสร้างทีม",
+    re.I,
+)
+
+_STANDARD_HINT_RE = re.compile(
+    r"\b(?:ISO\s*\d[\w.-]*|ASHRAE(?:\s+(?:Standard\s+)?\d[\w.-]*)?|ASTM(?:\s+[A-Z]?\d[\w.-]*)?|"
+    r"NFPA(?:\s+\d[\w.-]*)?|WMO|WHO(?:\s+\d{4})?|EPA|OSHA|NIOSH|NWS|FAO|FDA|USDA|CDC|NIH|"
+    r"OECD|UNEP|UNESCO|ILO|APHA|AWWA|ACGIH|ANSI|USP|HACCP|AQI|PM2\.5|PM10|WBGT|SOC|DWR|DPC|"
+    r"NIST|NEMI|IEEE\s*\d[\w.-]*|IEC\s*\d[\w.-]*|RFC\s*\d+)\b",
+    re.I,
+)
+
+# Matches quantitative thresholds/ranges/units/counts/formulas that an LLM may fabricate when not stated in the user brief.
+# Standard numbers (ISO 14235, ASHRAE 62.1, WHO 2021) and chemical/pollutant names (PM2.5, PM10, NO3, CO2) are stripped before checking.
+_EXEMPT_NUMERIC_TOKENS_RE = re.compile(
+    r"\b(?:ISO|IEC|IEEE|RFC|ASTM|EN|BS|DIN|ASHRAE(?:\s+Standard)?|NFPA|WHO|EPA|NIOSH|OSHA|FAO|USDA|B\.E\.)\s*[-:]?\s*\d+(?:[.-]\d+)*\b"
+    r"|\b(?:PM|NO|CO|SO|O|H|CH|NH|BOD)\d+(?:\.\d+)?[+-]?\b"
+    r"|\b(?:19|20)\d{2}\b",
+    re.I,
+)
+
+_NUMERIC_THRESHOLD_RE = re.compile(
+    r"(?:[<>≤≥]\s*\d+(?:\.\d+)?)"
+    r"|(?:\b(?:at\s+least|minimum\s+of|maximum\s+of|less\s+than|greater\s+than|up\s+to|below|above|under|over)\s+\d+(?:\.\d+)?\b)"
+    r"|(?:\b\d+(?:\.\d+)?\s*(?:[-–]\s*\d+(?:\.\d+)?\s*)?(?:%|°\s?[cf]|mg/l|ug/m3|µg/m3|ntu|cfu(?:/\d+\s*ml)?|ml|cm|mm|km|days?|hours?|hrs?|minutes?|ppm|ppb|db[ac]?(?:\([ac]\))?|hz|khz|kg|g/l|l/s|cfm|ach|lux)\b)"
+    r"|(?:\b\d+(?:\.\d+)?\s*[-–]\s*hour\s+twa\b)"
+    r"|(?:\b\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\b)"
+    r"|(?:\bday\s+\d+\b)"
+    r"|(?:\b\d+\s+(?:core\s+|key\s+|main\s+|primary\s+|essential\s+)?(?:elements?|components?|steps?|pillars?|categories|levels?|stages?|criteria|indicators?|factors?|types?|phases?|principles?|controls?)\b)",
+    re.I,
+)
+
+_FORMULA_OR_COUNT_WORD_RE = re.compile(
+    r"(?:\b(?:log10|log|ln|sum|sqrt|exp)\s*\()"
+    r"|(?:\b[A-Za-z][A-Za-z0-9_]{0,12}\s*=\s*[^.\n;]*\d+(?:\.\d+)?[^.\n;]*[\*\/+-])"
+    r"|(?:\b(?:two|three|four|five|six|seven|eight|nine|ten)\s+(?:core\s+|key\s+|main\s+|primary\s+|essential\s+)?(?:elements?|components?|steps?|pillars?|categories|levels?|stages?|criteria|indicators?|factors?|types?|phases?|principles?|controls?)\b)",
+    re.I,
+)
+
+
+def _has_ungrounded_guessed_numbers(criterion: str, brief: str) -> bool:
+    """Return True if criterion specifies numeric thresholds, formulas, or invented counts absent from the user brief."""
+    stripped = _EXEMPT_NUMERIC_TOKENS_RE.sub(" ", criterion)
+    brief_stripped = _EXEMPT_NUMERIC_TOKENS_RE.sub(" ", brief or "")
+    brief_numbers = set(re.findall(r"\d+(?:\.\d+)?", brief_stripped))
+    for match in _NUMERIC_THRESHOLD_RE.finditer(stripped):
+        nums = re.findall(r"\d+(?:\.\d+)?", match.group(0))
+        if nums and any(num not in brief_numbers for num in nums):
+            return True
+    brief_lower = (brief or "").casefold()
+    for match in _FORMULA_OR_COUNT_WORD_RE.finditer(stripped):
+        phrase = " ".join(match.group(0).casefold().split())
+        if phrase and phrase not in brief_lower:
+            return True
+    return False
+
+
+def _sanitize_domain_acceptance_criteria(req: OpenDomainRequirementDraft, brief: str = "") -> tuple[list[str], bool]:
+    """Ensure DOMAIN_KNOWLEDGE acceptance criteria ask strictly for subject-matter standards/methods,
+    never team roles, system/workflow behaviors, or LLM-invented numeric thresholds not in the user brief."""
+    subject = req.title.strip() or req.domain.replace("_", " ")
+    templates = (
+        f"Authoritative standards, reference frameworks, or regulatory guidelines defining {subject}",
+        f"Key domain indicators, parameters, or classification frameworks for {subject}",
+        f"Objective measurement, sampling, calibration, or technical assessment methodology for {subject}",
+    )
+    existing = [item.strip() for item in req.acceptance_criteria if item and item.strip()]
+    if not existing:
+        return list(templates), True
+
+    sanitized: list[str] = []
+    changed = False
+    for idx, criterion in enumerate(existing):
+        if _NON_DOMAIN_CRITERION_RE.search(criterion) or _has_ungrounded_guessed_numbers(criterion, brief):
+            changed = True
+            standards = list(dict.fromkeys(_STANDARD_HINT_RE.findall(criterion)))
+            std_suffix = f" (e.g., {', '.join(standards[:3])})" if standards else ""
+            base = templates[min(idx, len(templates) - 1)]
+            candidate = f"{base}{std_suffix}"
+            if candidate not in sanitized:
+                sanitized.append(candidate)
+        else:
+            if criterion not in sanitized:
+                sanitized.append(criterion)
+    while len(sanitized) < 2:
+        changed = True
+        for fallback in templates:
+            if fallback not in sanitized:
+                sanitized.append(fallback)
+                break
+    return sanitized[:6], changed
+
+
 def validate_and_repair_requirements(
     brief: str,
     payload: OpenDomainAnalysisPayload,
@@ -947,14 +1056,16 @@ def validate_and_repair_requirements(
                 f"Critical design-domain knowledge in {req.domain} required for sound specialist architecture and verification."
             )
             repaired += 1
-        # Ensure acceptance criteria are non-empty and verifiable for DOMAIN_KNOWLEDGE
-        if req.category == "DOMAIN_KNOWLEDGE" and not req.acceptance_criteria:
-            updates["acceptance_criteria"] = [
-                f"Verified domain methodology applicable to {req.title}",
-                f"Concrete specialist roles and capabilities for {req.title}",
-                f"Verification and quality assurance criteria for {req.title}",
-            ]
-            repaired += 1
+        # Ensure acceptance criteria for DOMAIN_KNOWLEDGE are non-empty and strictly subject-matter verifiable
+        # (never asking for AI team roles, system/workflow behaviors, or LLM-invented numeric thresholds).
+        if req.category == "DOMAIN_KNOWLEDGE":
+            sanitized_criteria, criteria_changed = _sanitize_domain_acceptance_criteria(req, brief)
+            if criteria_changed:
+                updates["acceptance_criteria"] = sanitized_criteria
+                repaired += 1
+                issues.append(
+                    f"Normalized DOMAIN_KNOWLEDGE acceptance criteria for '{req.title}' to subject-matter standards/methodology."
+                )
         # Ensure search_concepts are populated for DOMAIN_KNOWLEDGE
         if req.category == "DOMAIN_KNOWLEDGE" and not req.search_concepts:
             fallback_concepts = list(dict.fromkeys([
@@ -988,6 +1099,18 @@ def validate_and_repair_requirements(
                 cleaned.insert(0, draft)
                 repaired += 1
 
+    # Keep critical DOMAIN_KNOWLEDGE requirements concise for LLM-extracted briefs:
+    # cap redundant critical flags at 2 (demoting excess items to non-critical 'high') so budgets stay focused.
+    if payload.intent.classification_source == "learning_model":
+        crit_dk_seen = 0
+        for idx, row in enumerate(cleaned):
+            if row.category == "DOMAIN_KNOWLEDGE" and (row.critical or row.importance == "critical"):
+                crit_dk_seen += 1
+                if crit_dk_seen > 2:
+                    cleaned[idx] = row.model_copy(update={"critical": False, "importance": "high", "critical_reason": ""})
+                    repaired += 1
+                    issues.append(f"Demoted redundant critical DOMAIN_KNOWLEDGE '{row.title}' to required (max 2 critical per brief).")
+
     dk_count = sum(1 for r in cleaned if r.category == "DOMAIN_KNOWLEDGE")
     nd_count = len(cleaned) - dk_count
     updated_intent = payload.intent.model_copy(update={"domain_knowledge_required": dk_count > 0})
@@ -1018,13 +1141,34 @@ def open_domain_prompt_instructions() -> str:
         "remote_sensing, smart_agriculture, astronomy, archaeology, food_fermentation, industrial_reliability, "
         "enterprise_networking, etc.). NEVER force an unseen domain into an unrelated bucket. If truly unclear, "
         "set domain_name='needs_classification' and status='needs_classification'.\n"
-        "3. Populate excluded_contexts with unrelated homonym domains (e.g. for ecology monitoring, exclude "
-        "['network_infrastructure', 'cloud_observability', 'server_monitoring']).\n"
+        "3. Populate excluded_contexts ONLY with genuinely unrelated disciplines or homonym domains "
+        "(e.g., IT/network/cloud/finance such as ['network_infrastructure', 'cloud_observability', 'server_monitoring', 'enterprise_finance']). "
+        "NEVER place closely related sibling topics that are routinely cited alongside the target domain in "
+        "regulatory or standards documents into excluded_contexts (e.g., NEVER exclude 'sewage_treatment', "
+        "'drinking_water_treatment', 'outdoor_air_pollution', 'industrial_process_safety', or 'solid_waste_management' "
+        "when researching environmental or occupational safety standards).\n"
         "4. Populate search_concepts with concise, authoritative ENGLISH technical/scientific search phrases "
-        "even when the user brief is written in Thai.\n"
+        "even when the user brief is written in Thai. For each domain-knowledge requirement provide "
+        "two or three distinct phrases using concrete subject terminology, each targeting a different "
+        "method, indicator, or standard. Avoid generic phrases and rewordings of the same search.\n"
         "5. Decompose the brief into atomic requirements across the 7 canonical categories: "
-        "DOMAIN_KNOWLEDGE (ONLY specialized subject-matter knowledge genuinely needed to design accurate specialist roles & reviews), "
+        "DOMAIN_KNOWLEDGE (ONLY specialized subject-matter knowledge genuinely needed to ground domain methods, standards, & thresholds), "
         "TEAM_STRUCTURE, WORKFLOW, CAPABILITY, QUALITY_CONSTRAINT, RUNTIME_REQUIREMENT, OUTPUT_CONTRACT.\n"
+        "CRITICAL rule for DOMAIN_KNOWLEDGE acceptance_criteria: EVERY acceptance criterion MUST specify ONLY "
+        "externally verifiable authoritative standards/guidelines, key domain indicators/parameters, or objective "
+        "measurement/sampling/assessment methodologies that an external technical document can directly substantiate "
+        "(provide 2-3 criteria per DOMAIN_KNOWLEDGE requirement). "
+        "NEVER fabricate or guess specific numeric thresholds, ranges, counts, or schedules (e.g., NEVER invent "
+        "'pH 6.5-8.5', '0-20 cm', '50% on Day 1', '< 15%', or 'at least 3 indicators') unless the user explicitly "
+        "wrote that exact number in the brief. "
+        "NEVER start criteria with 'The system...', 'Team...', 'Workflow...', or 'The AI...', and NEVER mention "
+        "AI agent roles, team composition, workflow steps, or software pipelines (e.g., NEVER write "
+        "'Team includes a ... role', 'Workflow includes validation...', or 'Data validation pipeline checks...') "
+        "inside DOMAIN_KNOWLEDGE acceptance_criteria. Put software or runtime requirements such as automated "
+        "compliance checks, integrations, and AI workflow behavior, as well as agent roles, strictly in "
+        "TEAM_STRUCTURE, WORKFLOW, CAPABILITY, or RUNTIME_REQUIREMENT.\n"
+        "Consolidate closely related domain topics into 1-2 concise core DOMAIN_KNOWLEDGE requirements per brief "
+        "(at most 1-2 critical items) rather than splitting overlapping sub-topics into redundant requirements.\n"
         "6. NEVER merge the entire brief into a single requirement. Separate Team Design Knowledge from Runtime Task Execution.\n"
         "7. For general Q&A, simple retail CSV reporting, or generic workflows with no specialized design-domain knowledge, "
         "set domain_knowledge_required=false and emit zero DOMAIN_KNOWLEDGE requirements."

@@ -51,8 +51,10 @@ export function RunTimeline({ model, tree, versionId, active = false }: { model:
     }
     return [...grouped.entries()]
   }, [model.events])
+  const shownCount = model.events.length
+  const totalCount = Math.max(shownCount, model.cursor)
   return <section className="min-w-0" aria-label={t("liveV2.timeline")}>
-    <div className="flex items-end justify-between gap-3 border-b border-border pb-3"><h2 className="text-xl font-semibold">{t("liveV2.timeline")}</h2><span className="text-xs text-muted-foreground">{model.events.length} / {model.cursor}</span></div>
+    <div className="flex items-end justify-between gap-3 border-b border-border pb-3"><h2 className="text-xl font-semibold">{t("liveV2.timeline")}</h2><span className="text-xs text-muted-foreground">{shownCount} / {totalCount}</span></div>
     {groups.length ? <div className="divide-y divide-border">{groups.map(group => {
       const agent = agents.find(item => item.id === group.id)
       const parent = agents.find(item => item.id === agent?.parent_agent_id)

@@ -29,9 +29,12 @@ export function ChatTeamPicker({ teams, teamId, busy, hasConversation, recentIds
   }
 
   return <>
-    <Button type="button" variant="outline" className="chat-picker-trigger" disabled={busy} aria-label={t("workspace.chooseTree")}
+    <Button type="button" variant="outline" className="chat-picker-trigger min-w-0 max-w-full overflow-hidden" disabled={busy} aria-label={t("workspace.chooseTree")}
+      title={selected?.name ?? t("workspace.chooseTree")}
       onClick={() => { setQuery(""); setPending(undefined); setOpen(true) }}>
-      <Network size={16} aria-hidden="true" /> <span className="truncate">{selected?.name ?? t("workspace.chooseTree")}</span><ChevronDown size={15} aria-hidden="true" />
+      <Network size={16} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate text-start">{selected?.name ?? t("workspace.chooseTree")}</span>
+      <ChevronDown size={15} className="shrink-0" aria-hidden="true" />
     </Button>
     <Dialog open={open} onOpenChange={setOpen}><DialogContent className="chat-picker-dialog">
       <DialogHeader><DialogTitle>{t("workspace.chooseTree")}</DialogTitle><DialogDescription>{t("globalProduct.pickerHelp")}</DialogDescription></DialogHeader>

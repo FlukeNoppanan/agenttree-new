@@ -90,17 +90,24 @@ class OllamaProvider(BaseProvider):
             kwargs["options"] = options
         try:
             raw = self._client.chat(**kwargs)
-            if field(raw, "error"):
+            if raw is None or field(raw, "error"):
                 raise ProviderRuntimeError("Ollama returned an unsuccessful response")
             input_tokens = field(raw, "prompt_eval_count")
             output_tokens = field(raw, "eval_count")
-            usage = ProviderUsage(input_tokens=input_tokens, output_tokens=output_tokens)
+            usage = ProviderUsage(
+                input_tokens=input_tokens if isinstance(input_tokens, int) else None,
+                output_tokens=output_tokens if isinstance(output_tokens, int) else None,
+            )
             reason = field(raw, "done_reason")
             finish = reason if isinstance(reason, str) and reason in {"stop", "length"} else None
             message = field(raw, "message")
-            raw_calls = field(message, "tool_calls") or ()
+            raw_calls = (field(message, "tool_calls") if message is not None else None) or ()
+            if not isinstance(raw_calls, (list, tuple)):
+                raw_calls = ()
             calls = []
             for index, item in enumerate(raw_calls):
+                if item is None:
+                    continue
                 fn = field(item, "function")
                 fn_name = field(fn, "name") if fn is not None else field(item, "name")
                 fn_args = field(fn, "arguments") if fn is not None else field(item, "arguments")
@@ -119,7 +126,7 @@ class OllamaProvider(BaseProvider):
                     "type": "function",
                     "function": {"name": fn_name, "arguments": fn_args if fn_args is not None else {}},
                 })
-            text = field(message, "content")
+            text = field(message, "content") if message is not None else None
             if calls:
                 return ProviderResponse(
                     content=(text or "").strip() if isinstance(text, str) else "",
@@ -175,11 +182,14 @@ class OllamaProvider(BaseProvider):
             kwargs["options"] = options
         try:
             raw = self._client.generate(**kwargs)
-            if field(raw, "error"):
+            if raw is None or field(raw, "error"):
                 raise ProviderRuntimeError("Ollama returned an unsuccessful response")
             input_tokens = field(raw, "prompt_eval_count")
             output_tokens = field(raw, "eval_count")
-            usage = ProviderUsage(input_tokens=input_tokens, output_tokens=output_tokens)
+            usage = ProviderUsage(
+                input_tokens=input_tokens if isinstance(input_tokens, int) else None,
+                output_tokens=output_tokens if isinstance(output_tokens, int) else None,
+            )
             reason = field(raw, "done_reason")
             normalized = response(field(raw, "response"), field(raw, "model") or model,
                                   self.name, usage, request, raw, self._keep_raw,

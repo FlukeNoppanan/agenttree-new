@@ -77,7 +77,7 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
       const result = await api.architectCatalog()
       setCatalog(result)
       const choices = result.models.filter(item=>item.architect_eligible)
-      if (choices.length===1) setModel(choices[0].id)
+      if (choices.length >= 1) setModel(current => current || choices[0].id)
     })
   }
 

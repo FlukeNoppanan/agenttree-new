@@ -1,8 +1,8 @@
 """AKAA inside the existing Studio Architect job and research budget."""
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import inspect
 import re
@@ -18,7 +18,9 @@ from sqlalchemy import func, select
 from backend.learning import knowledge, local_reranker, native_retrieval
 from backend.learning.contracts import LearningEvidence, LearningRecommendation, ResearchEvidence, RetrievalThresholds, WORKSPACE_EVIDENCE_LIMIT
 from backend.learning.requirements import FACETS, TOPICS, facets, private_text
-from backend.learning.research import ResearchDiagnostics, SearXNG, public_url, useful_source_text
+from backend.learning.research import (
+    ResearchDiagnostics, SearXNG, public_url, search_provider_display_name, useful_source_text,
+)
 from backend.learning.adaptive_research import _QUERY_STOPWORDS
 from backend.learning.retrieval import PARTIAL_FACET_THRESHOLD, PARTIAL_THRESHOLD, assess_cases, embedding_input, tokens
 from backend.learning.store import policy as learning_policy, visible_cases
@@ -40,6 +42,20 @@ _REQUIRES_ONLINE = re.compile(r"(?:requires?|must use|depends on) (?:an? )?(?:th
 _VERSION = re.compile(r"\b(?:version\s+|v)(\d+(?:\.\d+){0,3})\b", re.I)
 _CAPACITY = re.compile(r"\b([0-9]{2,7})\s*(?:users|employees|students|devices)\b|([0-9]{2,7})\s*(?:คน|เครื่อง)", re.I)
 _EVIDENCE_LIMIT = 24
+_MAX_VERIFIER_CALLS = 16
+_VERIFIER_GENERIC_TERMS = frozenset({
+    "standard", "standards", "criteria", "criterion", "method", "methods", "methodology",
+    "level", "levels", "risk", "risks", "validation", "measurement", "measurements",
+    "assessment", "context", "definition", "compliance", "integration", "calculation",
+    "threshold", "thresholds", "guideline", "guidelines", "indicator", "indicators",
+    "specific", "historical", "based", "model", "models", "algorithm", "algorithms",
+    "sensor", "sensors", "network", "safety", "quality", "health", "impact", "impacts",
+    "report", "check", "monitor", "control", "warning", "alert", "urban", "area", "areas",
+    "general", "public", "national", "international", "global", "local", "regional",
+    "practice", "practices", "procedure", "procedures", "parameter", "parameters",
+    "requirement", "requirements", "index", "indices", "category", "categories",
+    "limit", "limits", "range", "ranges", "factor", "factors", "value", "values",
+})
 
 
 @dataclass(frozen=True)
@@ -54,6 +70,8 @@ class Evidence:
     reason: str | None = None
     statement: str = ""
     version: str | None = None
+    semantic_by_requirement: dict[str, float] = field(default_factory=dict)
+    compatible_domains: frozenset[str] = frozenset()
 
 
 _CONCEPT_STOPWORDS = frozenset({
@@ -122,15 +140,23 @@ def _off_domain_reason(req, item) -> str | None:
     excluded = [str(e).casefold() for e in (getattr(req, "excluded_contexts", ()) or ())]
     if item_dom and item_dom in excluded:
         return f"excluded_domain:{item_dom}"
+    if item.kind == "knowledge":
+        labels = tokens(f"{item_dom} {item.topic}")
+        for context in excluded:
+            if (terms := tokens(context)) and terms <= labels:
+                return f"excluded_context_match:{context}"
 
     text = str(getattr(item, "text", "") or "")
+    title = ""
     url = ""
     src = getattr(item, "source", None)
     if item.kind == "source" and src is not None:
+        title = str(getattr(src, "title", "") or "")
         url = str(getattr(src, "url", "") or "")
     elif item.kind == "knowledge" and isinstance(src, list) and src and isinstance(src[0], dict):
+        title = str(src[0].get("title") or "")
         url = str(src[0].get("url") or "")
-    combined = f"{url} {text}"
+    combined = f"{title} {url} {text}"
 
     if item.kind in {"source", "knowledge"} and _requires_rpg_design(req) and not _RPG_DESIGN_SIGNAL.search(text):
         return "off_domain_missing_rpg_context"
@@ -139,21 +165,90 @@ def _off_domain_reason(req, item) -> str | None:
     if not is_it_req and _IT_INFRA_CONTAMINATION_RE.search(combined):
         return "off_domain_it_network_source"
 
-    # Check explicit excluded_context phrase hits in text
-    text_toks = tokens(combined)
+    # Check explicit excluded_context phrase hits ONLY when the document's primary title/URL
+    # clearly targets the excluded context AND it lacks positive alignment with the target domain
+    # (or when body hits the excluded context with zero positive domain overlap). Never reject
+    # authoritative target-domain standards (e.g. EPA Effluent Guidelines or ASHRAE 62.1) merely
+    # because a sibling topic appears in body prose, navigation, or footer text.
+    req_specific = _requirement_concept_tokens(req) - _VERIFIER_GENERIC_TERMS
+    if not req_specific:
+        req_specific = _requirement_concept_tokens(req)
+    title_url_toks = tokens(f"{title} {url}")
+    body_toks = tokens(text)
+    title_url_domain_hits = len(req_specific & title_url_toks)
+    body_domain_hits = len(req_specific & body_toks)
+    has_positive_domain_alignment = (title_url_domain_hits >= 1) or (body_domain_hits >= 2)
+    all_toks = title_url_toks | body_toks
     for ex in excluded:
         ex_toks = {t for t in tokens(ex.replace("_", " ")) if len(t) >= 4 and t not in _CONCEPT_STOPWORDS}
-        if len(ex_toks) >= 2 and ex_toks <= text_toks:
+        if len(ex_toks) < 2:
+            continue
+        if (ex_toks <= title_url_toks and title_url_domain_hits == 0) or (
+            not has_positive_domain_alignment and ex_toks <= all_toks
+        ):
             return f"excluded_context_match:{ex}"
     return None
 
 
+def _knowledge_compatibility(req, item):
+    if _off_domain_reason(req, item):
+        return 0.0
+    content_hits = len(_requirement_concept_tokens(req) & tokens(item.text))
+    cosine = item.semantic_by_requirement.get(req.id, 0.0)
+    if req.domain == item.domain and content_hits:
+        return 1.0
+    req_labels = tokens(f"{req.domain} {req.topic} {req.subdomain}") - _CONCEPT_STOPWORDS - _QUERY_STOPWORDS
+    stored_labels = tokens(f"{item.domain} {item.topic}") - _CONCEPT_STOPWORDS - _QUERY_STOPWORDS
+    labels_overlap = len(req_labels & stored_labels)
+    close_labels = labels_overlap >= 2 and labels_overlap / max(1, min(len(req_labels), len(stored_labels))) >= .66
+    if (close_labels or req.id in item.compatible_domains) and (content_hits or cosine >= .70):
+        return .90
+    if content_hits >= 3 or cosine >= .86 or (content_hits >= 2 and cosine >= .70):
+        return .82
+    return 0.0
+
+
+def _knowledge_verifier_relevant(req, item) -> bool:
+    """Pre-filter internal knowledge:* items before consuming LLM Verifier budget."""
+    if _off_domain_reason(req, item) is not None:
+        return False
+    req_toks = _requirement_concept_tokens(req)
+    item_toks = tokens(item.text)
+    shared = req_toks & item_toks
+    specific_req = req_toks - _VERIFIER_GENERIC_TERMS
+    specific_hits = len(specific_req & item_toks) if specific_req else len(shared)
+    cosine = float(item.semantic_by_requirement.get(req.id, 0.0) or 0.0)
+
+    req_labels = tokens(f"{req.domain} {req.topic} {req.subdomain}") - _CONCEPT_STOPWORDS - _QUERY_STOPWORDS
+    stored_labels = tokens(f"{item.domain} {item.topic}") - _CONCEPT_STOPWORDS - _QUERY_STOPWORDS
+    labels_overlap = len(req_labels & stored_labels)
+    close_labels = labels_overlap >= 2 and labels_overlap / max(1, min(len(req_labels), len(stored_labels))) >= .66
+    same_or_compatible = (req.domain == item.domain) or close_labels or (req.id in item.compatible_domains)
+
+    if same_or_compatible:
+        if cosine > 0.0:
+            return cosine >= 0.55 or specific_hits >= 1
+        return specific_hits >= 1 or len(shared) >= 2
+
+    # Cross-domain stored knowledge must clear a strict semantic or domain-specific lexical bar
+    if cosine > 0.0:
+        return (cosine >= 0.72 and specific_hits >= 2) or (cosine >= 0.84 and specific_hits >= 1)
+    if specific_req:
+        min_hits = min(3, max(2, len(specific_req)))
+        return specific_hits >= min_hits and (specific_hits / len(specific_req)) >= 0.15
+    return len(shared) >= 3
+
+
 def _is_related(req, item):
+    if item.kind == "knowledge":
+        if req.domain == item.domain and req.topic != req.domain and req.topic in FACETS.get(req.domain, {}):
+            if req.topic != item.topic and req.topic not in facets(item.text, req.domain):
+                return False
+        return _knowledge_compatibility(req, item) > 0
     if _off_domain_reason(req, item) is not None:
         return False
     if req.domain != item.domain:
-        # Allow cross-domain knowledge ONLY when item is verified knowledge/pattern with strong concept overlap (>=3 shared concepts)
-        if item.kind in {"knowledge", "pattern"}:
+        if item.kind == "pattern":
             shared = _requirement_concept_tokens(req) & tokens(item.text)
             if len(shared) >= 3:
                 return True
@@ -179,7 +274,7 @@ def _applicable(req, item):
     off_reason = _off_domain_reason(req, item)
     if off_reason:
         return off_reason
-    text, notes = item.text, " ".join((req.description, *req.constraints))
+    text, notes = item.statement or item.text, " ".join((req.description, *req.constraints))
     version = set(_VERSION.findall(notes))
     supported = set(_VERSION.findall(text))
     if _OFFLINE.search(notes) and _REQUIRES_ONLINE.search(text):
@@ -256,7 +351,7 @@ def _is_primary_reference(item) -> bool:
 def _matching_quote(req, item, criterion):
     sentences = [
         " ".join(seg.split()).strip()[:280]
-        for seg in re.split(r"(?<=[.!?])\s+|\n", item.text)
+        for seg in re.split(r"(?<=[.!?])\s+|\n", item.statement or item.text)
         if seg.strip()
     ]
     for text in sentences:
@@ -298,6 +393,80 @@ def _matching_quote(req, item, criterion):
     return None
 
 
+def _evidence_origin_key(item) -> str:
+    if item.kind == "source" and item.source is not None:
+        return urlsplit(getattr(item.source, "url", "") or "").hostname or item.id
+    if item.kind == "knowledge" and isinstance(item.source, list) and item.source and isinstance(item.source[0], dict):
+        return urlsplit(str(item.source[0].get("url") or "")).hostname or item.id
+    return item.id
+
+
+_NON_DIRECT_CONFLICT_RE = re.compile(
+    r"\b(?:does\s+not\s+(?:mention|cover|address|specify|include|discuss|provide|cite|define)|"
+    r"not\s+(?:mentioned|covered|addressed|specified|included|discussed|cited|defined)|"
+    r"omits?|lacks?|no\s+(?:mention|information|guidance|reference)|"
+    r"different\s+(?:topic|subject|pollutants?|scope|substances?|chemicals?)|"
+    r"this\s+book\s+presents|for\s+each\s+substance,\s+the\s+chapter\s+covers|"
+    r"selected\s+pollutants|outside\s+the\s+scope)\b",
+    re.I,
+)
+_EXPLICIT_CONFLICT_CLAIM_RE = re.compile(
+    r"\b(?:instead\s+of|rather\s+than|contrary\s+to|prohibits?|forbids?|cannot|must\s+not|"
+    r"conflicts?\s+with|contradicts?|not\s+\d|specifies?\s+\d|requires?\s+\d|permits?\s+\d|"
+    r"sets?\s+.*\d|limit\s+is\s+\d)\b",
+    re.I,
+)
+
+
+def _is_direct_criterion_contradiction(req, criterion, quote: str, reason_text: str) -> bool:
+    """Verify a CONTRADICTS verdict is a direct factual conflict on the SAME criterion
+    rather than an off-topic overview or a document covering a different pollutant/subject."""
+    q = (quote or "").strip()
+    r = (reason_text or "").strip()
+    if not q or not r:
+        return False
+    # Reject absence-of-coverage or generic book-overview quotes unless an explicit opposing factual claim exists
+    if (_NON_DIRECT_CONFLICT_RE.search(r) or _NON_DIRECT_CONFLICT_RE.search(q)) and not _EXPLICIT_CONFLICT_CLAIM_RE.search(r):
+        return False
+    # Require direct lexical alignment with the specific criterion being tested (not just broad domain words)
+    crit_specific = (
+        tokens(criterion.description)
+        - _CONCEPT_STOPWORDS
+        - _QUERY_STOPWORDS
+        - _VERIFIER_GENERIC_TERMS
+    )
+    if crit_specific:
+        quote_toks = tokens(q)
+        quote_stems = {t[:5] for t in quote_toks if len(t) >= 4}
+        crit_stems = {t[:5] for t in crit_specific if len(t) >= 4}
+        if not ((crit_specific & quote_toks) or (crit_stems & quote_stems)):
+            return False
+    return True
+
+
+def _contradiction_grounded_in_brief(spec, req, criterion) -> bool:
+    """Return True if the criterion reflects an explicit user-brief constraint/value rather than an LLM guess."""
+    from backend.learning.open_domain import _has_ungrounded_guessed_numbers
+
+    brief = getattr(spec, "objective", "") or ""
+    if _has_ungrounded_guessed_numbers(criterion.description, brief):
+        return False
+    if getattr(spec, "version", 1) < 2:
+        return True
+    # Explicit user-stated numbers, versions, or strict prohibition/offline constraints in brief
+    brief_nums = set(re.findall(r"\d+(?:\.\d+)?", brief))
+    crit_nums = set(re.findall(r"\d+(?:\.\d+)?", criterion.description))
+    if crit_nums and (crit_nums <= brief_nums):
+        return True
+    if _OFFLINE.search(brief) or _STRICT_ISOLATION_RE.search(brief):
+        return True
+    if _VERSION.search(brief) and _VERSION.search(criterion.description):
+        return True
+    if any(canonical(c) in canonical(criterion.description) for c in getattr(req, "constraints", ()) if len(c.strip()) >= 12):
+        return True
+    return False
+
+
 def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) -> list[Mapping]:
     """Validate claims against authorized rows, exact quotes and applicable conditions."""
     index = {item.id: item for item in evidence}
@@ -320,8 +489,8 @@ def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) 
         for item in index.values():
             if not _is_related(req, item):
                 continue
-            reason = _applicable(req, item)
-            if reason and not (reason == "incompatible_offline" and item.kind in {"source", "knowledge"}):
+            base_reason = _applicable(req, item)
+            if base_reason and not (base_reason == "incompatible_offline" and item.kind in {"source", "knowledge"}):
                 for criterion in req.criteria:
                     for candidate in claims.get((req.id, criterion.id, item.id), ()):
                         if not _normalized_quote(item.text, candidate.quote):
@@ -331,9 +500,10 @@ def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) 
                 # applies once per (requirement, evidence) rather than repeating across all 3 criteria.
                 first_criterion = req.criteria[0]
                 mappings.append(Mapping(requirement_id=req.id, criterion_id=first_criterion.id,
-                    evidence_id=item.id, disposition="rejected", reason=reason, quote=""))
+                    evidence_id=item.id, disposition="rejected", reason=base_reason, quote=""))
                 continue
             for criterion in req.criteria:
+                reason = base_reason
                 disposition = None
                 quote = ""
                 proposed = claims.get((req.id, criterion.id, item.id), ())
@@ -356,7 +526,54 @@ def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) 
                     ),
                     None,
                 ):
-                    disposition, quote, reason = "contradiction", contradiction.quote, "verified_source_conflict"
+                    # First confirm this is a direct factual conflict on the same criterion
+                    # (not a book overview or a document about a different pollutant/topic).
+                    if not _is_direct_criterion_contradiction(req, criterion, contradiction.quote, contradiction.reason):
+                        disposition, quote, reason = "rejected", contradiction.quote, "non_direct_topic_conflict"
+                    else:
+                        this_origin = _evidence_origin_key(item)
+                        other_verified_origins = set()
+                        primary_support_origins = set()
+                        for (other_rid, other_cid, other_eid), other_rows in claims.items():
+                            if other_rid != req.id or other_cid != criterion.id or other_eid == item.id or other_eid not in index:
+                                continue
+                            other_item = index[other_eid]
+                            other_origin = _evidence_origin_key(other_item)
+                            if other_origin == this_origin:
+                                continue
+                            has_valid_support = any(
+                                r.disposition == "supported"
+                                and not r.missing_information
+                                and r.reason.strip()
+                                and _normalized_quote(other_item.text, r.quote)
+                                and _quote_relevant(req, r.quote)
+                                for r in other_rows
+                            )
+                            has_valid_conflict = any(
+                                r.disposition == "contradiction"
+                                and r.reason.strip()
+                                and _normalized_quote(other_item.text, r.quote)
+                                and _quote_relevant(req, r.quote)
+                                and _is_direct_criterion_contradiction(req, criterion, r.quote, r.reason)
+                                for r in other_rows
+                            )
+                            if has_valid_support or has_valid_conflict:
+                                other_verified_origins.add(other_origin)
+                            if has_valid_support and _is_primary_reference(other_item):
+                                primary_support_origins.add(other_origin)
+                        brief_grounded = _contradiction_grounded_in_brief(spec, req, criterion)
+                        if primary_support_origins:
+                            # When a primary source already supports this criterion, a single contradicting
+                            # source must NOT zero out the requirement or block retention — only escalate
+                            # when 2+ independent primary sources directly conflict on a user-brief constraint.
+                            if brief_grounded and _is_primary_reference(item):
+                                disposition, quote, reason = "contradiction", contradiction.quote, "verified_source_conflict"
+                            else:
+                                disposition, quote, reason = "rejected", contradiction.quote, "conflict_note_primary_supported"
+                        elif brief_grounded or bool(other_verified_origins):
+                            disposition, quote, reason = "contradiction", contradiction.quote, "verified_source_conflict"
+                        else:
+                            disposition, quote, reason = "rejected", contradiction.quote, "ungrounded_single_source_conflict"
                 else:
                     # Evidence from validated Experience, prior Knowledge, or primary authoritative docs
                     # with an exact anchored quote can pass verification; unverified non-primary public
@@ -364,22 +581,30 @@ def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) 
                     support = next((row for row in proposed if row.disposition == "supported"
                                     and not row.missing_information and row.reason.strip()
                                     and _quote_relevant(req, row.quote)), None)
-                    if require_semantic and not support:
+                    partial = next((row for row in proposed if row.disposition == "partial"
+                                    and row.quote.strip() and row.reason.strip()
+                                    and _quote_relevant(req, row.quote)), None)
+                    if require_semantic and not support and not partial:
                         reason = "semantic_support_absent" if (req.id, item.id) in reviewed else "semantic_review_pending"
                         if proposed and proposed[0].disposition == "rejected":
                             reason = f"semantic_{proposed[0].verdict.lower()}"
                         mappings.append(Mapping(requirement_id=req.id, criterion_id=criterion.id, evidence_id=item.id,
                                                 disposition="rejected", reason=reason))
                         continue
-                    allow_deterministic = item.kind != "source" or getattr(item.source, "reliability", None) == "primary"
-                    quote = support.quote if support else (_matching_quote(req, item, criterion) if allow_deterministic else "")
-                    if quote:
-                        disposition = "supported"
-                        reason = (
-                            "anchored_semantic" if support
-                            else "anchored_verified_source" if item.kind == "source"
-                            else "anchored_fact"
-                        )
+                    if not support and partial:
+                        disposition = "partial"
+                        quote = partial.quote
+                        reason = "anchored_semantic_partial"
+                    else:
+                        allow_deterministic = item.kind != "source" or getattr(item.source, "reliability", None) in {"primary", "academic"}
+                        quote = support.quote if support else (_matching_quote(req, item, criterion) if allow_deterministic else "")
+                        if quote:
+                            disposition = "supported"
+                            reason = (
+                                "anchored_semantic" if support
+                                else "anchored_verified_source" if item.kind == "source"
+                                else "anchored_fact"
+                            )
                 if disposition:
                     mappings.append(Mapping(requirement_id=req.id, criterion_id=criterion.id, evidence_id=item.id,
                         disposition=disposition, reason=reason or "no_support", quote=quote or ""))
@@ -390,8 +615,8 @@ def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) 
             item for item in index.values()
             if _is_related(req, item) and not _applicable(req, item) and item.kind in {"source", "knowledge", "experience"}
         ]
-        strict_items = [item for item in related_applicable if _STRICT_ISOLATION_RE.search(item.text)]
-        open_items = [item for item in related_applicable if _PERMISSIVE_OPEN_RE.search(item.text)]
+        strict_items = [item for item in related_applicable if _STRICT_ISOLATION_RE.search(item.statement or item.text)]
+        open_items = [item for item in related_applicable if _PERMISSIVE_OPEN_RE.search(item.statement or item.text)]
         if strict_items and open_items:
             first_mandatory = next((c for c in req.criteria if c.mandatory), req.criteria[0])
             for conflicting in open_items:
@@ -401,21 +626,21 @@ def verify(spec, evidence, semantic=(), *, reviewed=(), require_semantic=False) 
                     evidence_id=conflicting.id,
                     disposition="contradiction",
                     reason="conflicting_evidence_polarity",
-                    quote=" ".join(conflicting.text.split())[:220],
+                    quote=" ".join((conflicting.statement or conflicting.text).split())[:220],
                 ))
 
     public_origins = {}
     material = {(row.requirement_id, row.criterion_id) for row in mappings if row.disposition == "contradiction"}
     for row in mappings:
         item = index.get(row.evidence_id)
-        if item and item.kind == "source" and row.disposition == "supported":
+        if item and item.kind == "source" and row.disposition in {"supported", "partial"}:
             key = row.requirement_id, row.criterion_id
             public_origins.setdefault(key, {})[urlsplit(item.source.url).hostname] = item.source.content_hash
     return list(dict.fromkeys(
         Mapping(requirement_id=row.requirement_id, criterion_id=row.criterion_id, evidence_id=row.evidence_id,
                 disposition="rejected", reason="uncorroborated_public_source")
-        if row.disposition == "supported" and row.evidence_id in index and index[row.evidence_id].kind == "source"
-        and index[row.evidence_id].source.reliability != "primary"
+        if row.disposition in {"supported", "partial"} and row.evidence_id in index and index[row.evidence_id].kind == "source"
+        and index[row.evidence_id].source.reliability not in {"primary", "academic"}
         and len(set(public_origins[(row.requirement_id, row.criterion_id)].values())) < 2
         and (row.requirement_id, row.criterion_id) not in material else row
         for row in mappings))
@@ -445,18 +670,65 @@ def _pattern_evidence(patterns):
         for row in patterns]
 
 
-def _knowledge_evidence(rows, sources):
+def _knowledge_evidence(rows, sources, *, aliases=None, similarities=None):
     now = utc_now()
-    return [Evidence("knowledge:"+row.id, "knowledge", row.domain, row.topic, row.statement, row.verified_at,
-        source=sources.get(row.id, []), statement=row.statement, version=row.fingerprint,
-        reason="archived" if row.status != "active" else "stale" if knowledge.timestamp(row.expires_at) < now else
-               "provenance_missing" if not sources.get(row.id) else None) for row in rows]
+    result = []
+    for row in rows:
+        attributions = sources.get(row.id, [])
+        # The text visible to the verifier comes from one source, never a
+        # concatenation that could manufacture quotes across documents.
+        passages = [(knowledge.retained_passage(source), index) for index, source in enumerate(attributions)]
+        passage, index = max(passages, key=lambda value: len(value[0]), default=("", 0))
+        if passage and index:
+            attributions = [attributions[index], *attributions[:index], *attributions[index + 1:]]
+        labels = {frozenset(tokens(value)) for value in (row.domain, row.topic)}
+        compatible = frozenset(req_id for req_id, names in (aliases or {}).items() if names & labels)
+        result.append(Evidence("knowledge:" + row.id, "knowledge", row.domain, row.topic, passage or row.statement,
+            row.verified_at, source=attributions, statement=row.statement, version=row.fingerprint,
+            reason="archived" if row.status != "active" else
+                   "stale" if row.expires_at is not None and knowledge.timestamp(row.expires_at) < now else
+                   "provenance_missing" if not attributions else None,
+            semantic_by_requirement=dict((similarities or {}).get(row.id, {})), compatible_domains=compatible))
+    return result
+
+
+def _knowledge_aliases(spec):
+    intent = spec.intent_analysis or {}
+    descriptors = (*spec.domain_descriptors, intent.get("primary_domain"), *(intent.get("secondary_domains") or ()))
+    result = {}
+    for req in spec.requirements:
+        labels = {frozenset(tokens(value)) for value in (req.domain, req.topic, req.subdomain) if value}
+        aliases = set()
+        for desc in descriptors:
+            if not isinstance(desc, dict):
+                continue
+            names = [desc.get("domain_name"), desc.get("display_name"), *(desc.get("subdomains") or ())]
+            if labels.intersection(frozenset(tokens(name)) for name in names if isinstance(name, str) and name):
+                aliases.update(frozenset(tokens(name)) for name in (*names, *(desc.get("related_disciplines") or ()))
+                               if isinstance(name, str) and name)
+        result[req.id] = aliases
+    return result
+
+
+def _criterion_scope(spec, req, criterion):
+    # Ignore generated labels and IDs. Keep the original brief and exact
+    # criterion, requirement wording and material constraints in scope.
+    def normalized(text):
+        return " ".join(text.split())
+
+    return identity("criterion-scope/1", normalized(spec.objective), sorted(map(normalized, spec.constraints)),
+                    sorted(map(normalized, spec.assumptions)), normalized(req.description), req.category,
+                    req.evidence_type, req.freshness_days, sorted(map(normalized, req.constraints)),
+                    criterion.kind, normalized(criterion.description), criterion.mandatory)
 
 
 def _retained_claims(spec, evidence, owner_id, model_generation):
     if not model_generation:
         return []
-    criteria = {criterion.id: req for req in spec.requirements for criterion in req.criteria}
+    criteria = {criterion.id: (req, criterion) for req in spec.requirements for criterion in req.criteria}
+    by_scope = defaultdict(list)
+    for req, criterion in criteria.values():
+        by_scope[_criterion_scope(spec, req, criterion)].append((req, criterion))
     spec_digest = spec.fingerprint
     claims = []
     for item in evidence:
@@ -472,17 +744,26 @@ def _retained_claims(spec, evidence, owner_id, model_generation):
             for record in records if isinstance(records, list) else ():
                 if not isinstance(record, dict):
                     continue
-                req = criteria.get(record.get("criterion_id"))
-                if (req is None or not _is_related(req, item) or _applicable(req, item)
+                passage = knowledge.retained_passage(source)
+                if "passage_digest" in record and (not passage or record["passage_digest"] != identity(passage)):
+                    continue
+                pair = criteria.get(record.get("criterion_id")) if record.get("specification") == spec_digest else None
+                if record.get("criterion_scope"):
+                    matches = by_scope.get(record["criterion_scope"], ())
+                    pair = pair if pair in matches else matches[0] if len(matches) == 1 and record.get("passage_digest") else None
+                if pair is None:
+                    continue
+                req, criterion = pair
+                if (not _is_related(req, item) or _applicable(req, item)
                         or record.get("policy") != POLICY_VERSION or record.get("model") != model_generation
-                        or record.get("specification") != spec_digest or record.get("owner_id") != owner_id
+                        or record.get("owner_id") != owner_id
                         or record.get("knowledge_version") != item.version or record.get("source_digest") != source.get("content_hash")
                         or record.get("quote_digest") != identity(canonical(quote))
                         or record.get("evidence_digest") != identity(source.get("content_hash"), source.get("url"), canonical(quote))
                         or record.get("status") != "accepted" or record.get("verdict") != "SUPPORTS"
                         or record.get("contradiction") is not False):
                     continue
-                claims.append(SemanticClaim(requirement_id=req.id, criterion_id=record["criterion_id"],
+                claims.append(SemanticClaim(requirement_id=req.id, criterion_id=criterion.id,
                                             evidence_id=item.id, verdict="SUPPORTS", quote=quote,
                                             reason="Previously verified for this exact requirement and model generation"))
     return claims
@@ -512,9 +793,8 @@ def _targeted_queries(
     targets = sorted(
         decision.requirements,
         key=lambda row: (
-            req_counts.get(row.requirement_id, 0) // per_req_budget if continuous else 0,
+            req_counts.get(row.requirement_id, 0),
             by_id[row.requirement_id].priority != "critical",
-            req_counts.get(row.requirement_id, 0) if continuous else 0,
             -by_id[row.requirement_id].weight,
             row.requirement_id,
         ),
@@ -585,18 +865,36 @@ def _semantic(verifier, spec, evidence, check, diagnostics_out: dict | None = No
     for req in requirements:
         for item in by_id.values():
             if _is_related(req, item) and not _applicable(req, item):
+                if item.kind == "knowledge" and not _knowledge_verifier_relevant(req, item):
+                    if diagnostics_out is not None:
+                        diagnostics_out["knowledge_prefiltered"] = diagnostics_out.get("knowledge_prefiltered", 0) + 1
+                    continue
                 eligibility.setdefault(item.id, set()).add(req.id)
-    # Give each outstanding requirement a slot before filling the batch by source priority.
+    # Give each outstanding requirement a slot before filling the batch by source priority and semantic relevance.
     # The retrieval order supplies the final tie-break for already-ranked internal material.
-    order = sorted(eligibility, key=lambda key: not _is_primary_reference(by_id[key]))
-    from backend.learning.semantic_verification import select_passage
+    def _verifier_priority(key: str):
+        item = by_id[key]
+        best_sim = max((float(item.semantic_by_requirement.get(rid, 0.0) or 0.0) for rid in eligibility[key]), default=0.0)
+        return (not _is_primary_reference(item), -round(best_sim, 3))
+
+    order = sorted(eligibility, key=_verifier_priority)
+    from backend.learning.semantic_verification import VERIFIER_PASSAGE_CHARS, select_passage
 
     def visible_passage(item):
-        if not claim_level:
-            return item.text[:650]
         relevant = [req for req in requirements if req.id in eligibility[item.id]]
-        context = " ".join(c.description for req in relevant for c in req.criteria)
-        return select_passage(item.text, context)
+        context = " ".join(
+            str(part)
+            for req in relevant
+            for part in (
+                getattr(req, "title", ""),
+                req.description,
+                *(getattr(req, "required_knowledge", ()) or ()),
+                *(getattr(req, "search_concepts", ()) or ()),
+                *(c.description for c in req.criteria),
+            )
+            if part
+        )
+        return select_passage(item.text, context, limit=VERIFIER_PASSAGE_CHARS)
 
     batch = []
     selected = set()
@@ -622,7 +920,7 @@ def _semantic(verifier, spec, evidence, check, diagnostics_out: dict | None = No
     applicable = [req for req in requirements if any((req.id, key) in eligible_pairs for key in selected)]
     payload = {
         **({"claim_level": True} if claim_level else {}),
-        "requirements": [{"id": req.id, "context": req.description[:480], "topic": req.topic,
+        "requirements": [{"id": req.id, "context": req.description[:480], "topic": req.topic, "category": req.category,
                           "criteria": [{"id": c.id, "kind": c.kind, "test": c.description[:200]} for c in req.criteria]}
                          for req in applicable],
         "evidence": [{"id": row.id, "kind": row.kind, "excerpt": excerpts[row.id],
@@ -636,7 +934,7 @@ def _semantic(verifier, spec, evidence, check, diagnostics_out: dict | None = No
     try:
         if result is None:
             if diagnostics_out is not None:
-                if diagnostics_out.get("invoked", 0) >= 4:
+                if diagnostics_out.get("invoked", 0) >= _MAX_VERIFIER_CALLS:
                     diagnostics_out["call_budget_exhausted"] = True
                     return []
                 diagnostics_out["invoked"] = diagnostics_out.get("invoked", 0) + 1
@@ -700,8 +998,11 @@ def _selected_evidence(decision):
 
 
 def _progress_marker(decision):
-    return ({key for row in decision.requirements for key in row.supported},
-            {key for row in decision.requirements for key in row.contradictions})
+    return (
+        {key for row in decision.requirements for key in row.supported},
+        {key for row in decision.requirements for key in row.contradictions},
+        {row.requirement_id: row.score for row in decision.requirements},
+    )
 
 
 def _operation(stage, name, outcome, **metrics):
@@ -727,7 +1028,7 @@ def _requirement_diagnostics(spec, evidence, mappings):
         elif not eligible:
             reasons[req.id] = sorted({_applicable(req, item) for item in candidates})
         else:
-            rejected = {row.reason for row in rows if row.disposition != "supported"}
+            rejected = {row.reason for row in rows if row.disposition not in {"supported", "partial"}}
             reasons[req.id] = sorted(rejected) or ["no_verified_mapping"]
     return reasons
 
@@ -1228,6 +1529,20 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
     postgres = native_requested and db.get_bind().dialect.name == "postgresql"
     native = native_requested and native_retrieval.available(db)
     use_internal = options.use_memory and (bool(spec.requirements) or not native_requested)
+    if native and use_internal and effective.native_model and effective.native_digest and callable(embed):
+        try:
+            knowledge.drain_pending_index_jobs(
+                db,
+                owner_id=owner_id,
+                generation=(effective.native_model, effective.native_digest),
+                embed=embed,
+                call_io=call_io,
+                limit=12,
+                timeout_per_item=5.0,
+                deadline=min(deadline - 5.0, monotonic() + 8.0),
+            )
+        except Exception:
+            pass
     route_diagnostics = []
     if native_requested and not native:
         route_diagnostics.append({"degraded": ["schema_pending" if postgres else "postgresql_unavailable"], "route": "legacy"})
@@ -1250,6 +1565,8 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
     blocked_domains = {str(name).casefold() for desc in (spec.domain_descriptors or ())
                        if isinstance(desc, dict) for name in (desc.get("excluded_contexts") or ())}
     native_ids = {"knowledge": [], "experience": []}
+    knowledge_aliases = _knowledge_aliases(spec)
+    knowledge_similarities = defaultdict(dict)
     query_vectors = {}
     def query_memory(req, kind, *, expand=False):
         check()
@@ -1280,6 +1597,10 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                     priority=req.priority, expanded=expand)
         result.diagnostics.update(requirement_id=req.id, expanded=expand, embedding_cache_hit=cache_hit, embedding_ms=embed_ms)
         route_diagnostics.append(result.diagnostics)
+        if kind == "knowledge":
+            for identity, score in result.semantic_scores.items():
+                scores = knowledge_similarities[identity]
+                scores[req.id] = max(score, scores.get(req.id, 0.0))
         return result.ids
 
     if native and use_internal:
@@ -1322,7 +1643,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
         brief_tokens = tokens(spec.objective)
         memories.sort(key=lambda row: (row.status != "active", -len(brief_tokens & tokens(row.statement)),
                                        -_semantic_similarity(vector, row.embedding), row.id))
-    sources_by_id = knowledge.sources_for(db, [row.id for row in memories]) if memories else {}
+    sources_by_id = knowledge.sources_for(db, [row.id for row in memories], include_passage=True) if memories else {}
     patterns = knowledge.refresh_patterns(db, user, spec.domains) if use_internal else []
     from backend.learning.evidence_integrity import deduplicate_evidence_items as _dedup_ev
     prior_source_evidence = []
@@ -1333,7 +1654,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                 if entry and _off_domain_reason(req, entry) is None:
                     prior_source_evidence.append(entry)
     evidence, _early_dups = _dedup_ev([
-        *_knowledge_evidence(memories, sources_by_id),
+        *_knowledge_evidence(memories, sources_by_id, aliases=knowledge_aliases, similarities=knowledge_similarities),
         *_pattern_evidence(patterns),
         *prior_source_evidence,
         *evidence,
@@ -1421,6 +1742,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                          batch_size=batch_size, **verification_options)
 
     semantic = _retained_claims(spec, evidence, owner_id, verification_generation) if verifier else []
+    retained_keys = {(row.criterion_id, row.evidence_id, row.quote) for row in semantic}
     verifier_diag["retained_claims_reused"] = len(semantic)
     reviewed_items = {row.evidence_id for row in semantic}
     mappings = verify(spec, evidence, semantic, reviewed=reviewed, require_semantic=bool(verifier))
@@ -1448,15 +1770,26 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                 route_diagnostics.append({"kind":"reranker","requirement_id":req.id,"route":rerank_state})
             ranked_extra.append([row.id for row in rows])
         extra = native_memories(native_retrieval.reciprocal_ranks(ranked_extra,effective.candidate_limit))
-        extra_sources = knowledge.sources_for(db,[row.id for row in extra]) if extra else {}
+        extra_sources = knowledge.sources_for(db,[row.id for row in extra], include_passage=True) if extra else {}
         if extra:
-            combined,_ = _dedup_ev([*evidence,*_knowledge_evidence(extra,extra_sources)])
-            protected = {m.evidence_id for m in mappings if m.disposition in {"supported","contradiction"}}
+            refreshed = [replace(item, semantic_by_requirement=dict(knowledge_similarities.get(item.id.removeprefix("knowledge:"), {})))
+                         if item.kind == "knowledge" else item for item in evidence]
+            combined,_ = _dedup_ev([*refreshed, *_knowledge_evidence(extra, extra_sources, aliases=knowledge_aliases,
+                                                                  similarities=knowledge_similarities)])
+            protected = {m.evidence_id for m in mappings if m.disposition in {"supported", "partial", "contradiction"}}
             evidence = native_retrieval.allocate_evidence(combined,spec.requirements,_is_related,_applicable,
                         tokens,effective.evidence_items,min(effective.max_token_budget,16000),verified_ids=protected)
             reviewed_ids = {evidence_id for _, evidence_id in reviewed}
-            semantic.extend(run_verifier([item for item in evidence if item.id not in reviewed_ids],
-                                         min(deadline - 3, monotonic() + 20), incomplete))
+            reused = [row for row in _retained_claims(spec, evidence, owner_id, verification_generation)
+                      if (row.criterion_id, row.evidence_id, row.quote) not in retained_keys] if verifier else []
+            semantic.extend(reused)
+            verifier_diag["retained_claims_reused"] += len(reused)
+            mappings = verify(spec, evidence, semantic, reviewed=reviewed, require_semantic=bool(verifier))
+            incomplete = {row.requirement_id for row in evaluate(spec, mappings, effective.sufficiency_threshold).requirements
+                          if row.score < 1}
+            if incomplete:
+                semantic.extend(run_verifier([item for item in evidence if item.id not in reviewed_ids],
+                                             min(deadline - 3, monotonic() + 20), incomplete))
             mappings = verify(spec, evidence, semantic, reviewed=reviewed, require_semantic=bool(verifier))
             decision = evaluate(spec,mappings,effective.sufficiency_threshold)
     _emit_learning(
@@ -1543,6 +1876,9 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
         detail(0, {"akaa_audit_id": audit_id, **_decision_metrics(decision)})
 
     iterations = list(prior_iterations) if continue_research else []
+    completed_query_counts = Counter(req_id for iteration in iterations for req_id in iteration.get("requirement_ids", ()))
+    for req_id, count in completed_query_counts.items():
+        budget_state.per_requirement_queries[req_id] = max(count, budget_state.per_requirement_queries.get(req_id, 0))
     retained: list[str] = []
     found = list(prior_found) if continue_research else []
     indexed_new_items = 0
@@ -1650,6 +1986,10 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
         if diagnostics.documents_attempted >= max_docs:
             termination = "research_budget"
             break
+        remaining_req_count = sum(
+            1 for row in decision.requirements
+            if row.score < 1 and (spec.version < 2 or clauses[row.requirement_id].is_required)
+        )
         stagnation_info = evaluate_stagnation(
             stagnant_rounds=stagnant,
             stagnation_threshold=budget_state.stagnation_threshold,
@@ -1658,16 +1998,8 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
             duplicate_sources=duplicate_sources_seen,
             contradictions_count=sum(len(r.contradictions) for r in decision.requirements),
             verifier_errors=len(verifier_diag.get("errors") or ()),
+            remaining_requirements=remaining_req_count,
         )
-        if stagnation_info["stagnant"] and (not continuous or not budget_state.auto_query_reformulation):
-            termination = "no_progress"
-            _emit_learning(
-                "learning.research.stagnation_detected",
-                f"Stagnation detected after {stagnant} zero-progress round(s): {', '.join(stagnation_info['causes'])}.",
-                **stagnation_info,
-            )
-            break
-
         round_rejected: list[dict] = []
         round_plans: list[dict] = []
         planning_started = monotonic()
@@ -1691,6 +2023,16 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                 **rq,
             )
         pending = next((query for query in queries if query not in queried), None)
+        uncovered_targets = any(not budget_state.per_requirement_queries.get(req_id)
+                                for targets, _ in queries.values() for req_id in targets)
+        if stagnation_info["stagnant"] and not uncovered_targets and (not continuous or not budget_state.auto_query_reformulation):
+            termination = "no_progress"
+            _emit_learning(
+                "learning.research.stagnation_detected",
+                f"Stagnation detected after {stagnant} zero-progress round(s): {', '.join(stagnation_info['causes'])}.",
+                **stagnation_info,
+            )
+            break
         if not pending:
             termination = "no_safe_topic" if not queried else ("strategy_exhausted" if continuous else "no_more_topics")
             if termination == "strategy_exhausted":
@@ -1908,7 +2250,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                 new_records_by_id[entry.id] = entry
         seen_evidence.update(new_records_by_id)
         new_records = list(new_records_by_id.values())
-        before_supported, before_conflicts = _progress_marker(decision)
+        before_supported, before_conflicts, before_scores = _progress_marker(decision)
         if new_records:
             _emit_live_snapshot(
                 spec_obj=spec,
@@ -1977,32 +2319,39 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                         indexed = None
                         emb_status = "skipped_unlicensed"
                         if item.source.license in knowledge.LICENSES:
-                            if generation:
-                                emb_status = "queued"
-                            elif row.quote in embed_cache:
+                            if row.quote in embed_cache:
                                 indexed, emb_status = embed_cache[row.quote]
-                            elif verifier and not decision.sufficient:
-                                emb_status = "skipped_verification_budget"
                             elif not callable(embed):
-                                emb_status = "skipped_unavailable"
+                                emb_status = "queued" if generation else "skipped_unavailable"
                             elif indexed_new_items >= 12:
-                                emb_status = "skipped_quota"
+                                emb_status = "queued" if generation else "skipped_quota"
                             else:
-                                allowance = min(12.0, (round_deadline if continuous else deadline) - monotonic())
+                                allowance = min(10.0, (round_deadline if continuous else deadline) - monotonic())
                                 if allowance <= 0:
-                                    emb_status = "skipped_deadline"
+                                    emb_status = "queued" if generation else "skipped_deadline"
                                 else:
                                     indexed_new_items += 1
                                     try:
                                         indexed = call_io(lambda value=row.quote: embed(value, allowance), timeout=allowance)
-                                        emb_status = "generated" if indexed is not None else "skipped_unavailable"
+                                        if indexed is not None and generation and (
+                                            getattr(indexed, "model", None) != generation[0]
+                                            or getattr(indexed, "digest", None) != generation[1]
+                                        ):
+                                            indexed = None
+                                            emb_status = "queued"
+                                        elif indexed is not None:
+                                            emb_status = "generated"
+                                        else:
+                                            emb_status = "queued" if generation else "skipped_unavailable"
                                     except TimeoutError:
-                                        emb_status = "failed_timeout"
+                                        emb_status = "queued" if generation else "failed_timeout"
                                     except ExternalCallCapacityError:
-                                        emb_status = "failed_capacity"
+                                        emb_status = "queued" if generation else "failed_capacity"
                                     except Exception:
-                                        emb_status = "failed_error"
+                                        emb_status = "queued" if generation else "failed_error"
                                     embed_cache[row.quote] = (indexed, emb_status)
+                        target = clauses[row.requirement_id]
+                        criterion = next(criterion for criterion in target.criteria if criterion.id == row.criterion_id)
                         result = knowledge.persist(
                             db, owner_id, clauses[row.requirement_id], item.source, row.quote,
                             effective.freshness_days, count=count, vector=indexed,
@@ -2011,6 +2360,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                             embedding_status=emb_status, quota=effective.active_knowledge_quota, generation=generation,
                             verification={"policy": POLICY_VERSION if verifier else "akaa-deterministic/2",
                                           "model": verification_generation, "specification": spec.fingerprint,
+                                          "criterion_scope": _criterion_scope(spec, target, criterion),
                                           "criterion_id": row.criterion_id, "verdict": "SUPPORTS",
                                           "status": "accepted", "contradiction": False},
                         )
@@ -2029,8 +2379,9 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
                 _operation(stage, "retaining", "completed" if len(set(retained)) > previous_retained else "skipped",
                            learning_retained=len(set(retained)), embedding_stats=dict(embedding_stats))
 
-        after_supported, after_conflicts = _progress_marker(decision)
-        progress = bool(after_supported - before_supported or before_conflicts - after_conflicts)
+        after_supported, after_conflicts, after_scores = _progress_marker(decision)
+        score_gained = any(after_scores.get(rid, 0) > before_scores.get(rid, 0) for rid in after_scores)
+        progress = bool(after_supported - before_supported or before_conflicts - after_conflicts or score_gained)
         stagnant = 0 if progress else stagnant + 1
         if not progress and budget_state.auto_query_reformulation:
             for rid in target_req_ids:
@@ -2137,6 +2488,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
         evaluate_unmapped_evidence_item,
     )
     verifier_diag["claims_accepted"] = sum(1 for m in mappings if m.disposition == "supported" and m.reason == "anchored_semantic")
+    verifier_diag["claims_partial"] = sum(1 for m in mappings if m.disposition == "partial" and m.reason == "anchored_semantic_partial")
     verifier_diag["claims_rejected_invalid_quote"] = verifier_diag.get("claims_outside_excerpt", 0) + sum(
         1 for m in mappings if m.disposition == "rejected" and m.reason == "invalid_quote"
     )
@@ -2144,16 +2496,20 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
     eval_policy = EvidenceEvaluationPolicy(sufficiency_threshold=effective.sufficiency_threshold)
     evaluations_5d = []
     supported_by_req_ev: dict[tuple[str, str], set[str]] = {}
+    partial_by_req_ev: dict[tuple[str, str], set[str]] = {}
     contradiction_by_req_ev: set[tuple[str, str]] = set()
     for m in mappings:
         if m.disposition == "supported":
             supported_by_req_ev.setdefault((m.requirement_id, m.evidence_id), set()).add(m.criterion_id)
+        elif m.disposition == "partial":
+            partial_by_req_ev.setdefault((m.requirement_id, m.evidence_id), set()).add(m.criterion_id)
         elif m.disposition == "contradiction":
             contradiction_by_req_ev.add((m.requirement_id, m.evidence_id))
     families_by_requirement = {}
     evidence_index = {item.id:item for item in evidence}
     corroborating_per_req: dict[str, int] = {}
-    for (rid, eid), crits in supported_by_req_ev.items():
+    for (rid, eid) in set(supported_by_req_ev) | set(partial_by_req_ev):
+        crits = supported_by_req_ev.get((rid, eid), set()) | partial_by_req_ev.get((rid, eid), set())
         if crits:
             item = evidence_index[eid]
             origins = []
@@ -2198,7 +2554,9 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
             item_toks = tokens(item.text)
             shared_toks = req_toks & item_toks
             overlap = len(shared_toks) / max(1, len(req_toks | item_toks))
-            supp_count = len(supported_by_req_ev.get((req.id, item.id), set()))
+            supp_set = supported_by_req_ev.get((req.id, item.id), set())
+            part_set = partial_by_req_ev.get((req.id, item.id), set()) - supp_set
+            supp_count = len(supp_set) + 0.5 * len(part_set)
             ev_title = ""
             if item.kind == "experience" and item.id.startswith("experience:"):
                 cid = item.id.split(":")[1] if len(item.id.split(":")) >= 2 else ""
@@ -2210,6 +2568,8 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
             dom_compat = 1.0 if (item.domain == req.domain and (len(shared_toks) >= 2 or item.kind == "experience" or supp_count > 0)) else (
                 0.75 if len(shared_toks) >= 3 else 0.5 if len(shared_toks) >= 1 else 0.0
             )
+            if item.kind == "knowledge":
+                dom_compat = _knowledge_compatibility(req, item)
             evaluations_5d.append(evaluate_evidence_5d(
                 requirement=req,
                 item=item,
@@ -2293,6 +2653,10 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
         {"step": 9, "id": "deliver_knowledge_package", "status": "completed",
          "detail": f"Delivered KnowledgePackage with {len(knowledge_package.accepted_evidence)} accepted item(s) and {len(knowledge_package.missing_requirements)} gap(s)"},
     ]
+    final_remaining_req_count = sum(
+        1 for row in decision.requirements
+        if row.score < 1 and (spec.version < 2 or clauses[row.requirement_id].is_required)
+    )
     final_stagnation = evaluate_stagnation(
         stagnant_rounds=stagnant,
         stagnation_threshold=budget_state.stagnation_threshold,
@@ -2301,6 +2665,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
         duplicate_sources=duplicate_sources_seen,
         contradictions_count=sum(len(r.contradictions) for r in decision.requirements),
         verifier_errors=len(verifier_diag.get("errors") or ()),
+        remaining_requirements=final_remaining_req_count,
     )
     audit = {
         **audit_base,
@@ -2397,7 +2762,7 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
             candidate_limit=effective.candidate_limit,
         ),
         research_trace=ResearchEvidence(
-            provider="SearXNG" if isinstance(search, SearXNG) else None,
+            provider=search_provider_display_name(search),
             queries=diagnostics.queries[:40],
             pages=diagnostics.pages[:60],
             discovered=diagnostics.discovered,

@@ -65,18 +65,18 @@ def test_exhausted_improvement_delivers_through_chat_playground_and_public_v2(cl
     with factory() as database:
         from backend.models.run import Run
         run = database.get(Run, chat["messages"][-1]["run_id"])
-        assert run.status == "failed" and run.final_status == "partial", (run.status, run.error_code, run.error_message,
+        assert run.status == "completed" and run.final_status == "completed", (run.status, run.error_code, run.error_message,
                                             [(item.event_type, item.payload_json.get("metadata")) for item in run.trace_events[-5:]])
     assert chat["messages"][-1]["text"] == ANSWER
-    assert chat["messages"][-1]["status"] == "failed"
-    assert chat["messages"][-1]["partial_delivery"]["stop_reason"] == "revision_budget"
+    assert chat["messages"][-1]["status"] == "completed"
+    assert chat["messages"][-1]["review_status"] == "delivered_with_warnings"
+    assert chat["messages"][-1]["delivery_warning"]["reason"] == "promoted_from_partial"
     events = studio.get(f"/api/workspace/studio/runs/{run.id}/events?limit=500").json()["events"]
     routing = next(event["payload"]["metadata"] for event in events if event["type"] == "root.planning.completed")
     assert (routing["requested_mode"], routing["selected_path"], routing["decision_source"]) == ("deep", "delegate", "deep_policy")
     assert any(event["type"] == "orchestration.specialist_execution_started" for event in events)
     assert not any(event["type"] == "root.direct_response" for event in events)
-    assert any(event["type"] == "output.partial.available" for event in events)
-    assert not any(event["type"] == "output.final.available" for event in events)
+    assert any(event["type"] == "output.final.available" for event in events)
 
     inputs = {"input": "Summarize the evidence", "execution_mode": "deep", "tree_id": tree_id}
     started = studio.post("/api/studio/runs", json=inputs)

@@ -296,10 +296,24 @@ export interface ArchitectCatalog {
   can_view_tools: boolean
 }
 
+export type SearchProviderKind = "searxng" | "brave"
 export type LearningSource = { title: string; url: string; query: string; reliability: "primary" | "public"; excerpt: string; retrieved_at: string; content_hash: string }
 export type LearningReadiness = {
   memory_enabled: boolean; research_enabled: boolean; native_vector: boolean
-  search: "unconfigured" | "ready" | "unavailable"; embedding_model: string | null; embedding_available: boolean
+  search: "disabled" | "unconfigured" | "ready" | "unavailable"; embedding_model: string | null; embedding_available: boolean
+  search_provider?: SearchProviderKind
+  search_fallback_enabled?: boolean
+  search_fallback_available?: boolean
+  brave_api_key_configured?: boolean
+  expected_native_dimensions?: number; dimension_warning?: string | null
+}
+export type RetrievalIndexing = {
+  profile: string
+  projections: Record<string, Record<string, number>>
+  queue: Record<string, number>
+  traffic: { queries: number; cache_ratio: number | null; latency_ms: Record<string, number | null> }
+  expected_native_dimensions?: number
+  dimension_warning?: string | null
 }
 export type LearningCaseMatch = { id: string; title: string; score: number; evidence: string; reasons: string[]
   score_kind?: "hybrid_relevance" | "preliminary_relevance" | "semantic_similarity" | "lexical_overlap" | null
@@ -311,9 +325,15 @@ export type LearningResearchTrace = {
     results?: { title: string; domain: string }[] }[]
   pages: { title: string; domain: string; query: string; outcome: string; source_hash: string | null }[]
 }
-type KnowledgeSource = {
+export type KnowledgeVerificationRecord = {
+  policy?: string; verdict?: string; status?: string; model?: string
+  source_digest?: string; evidence_digest?: string; contradiction?: boolean
+}
+export type KnowledgeSource = {
   url?: string; title?: string; license?: string; reliability?: string; content_hash?: string
   supporting_quote?: string; requirement_title?: string; verified_license?: string
+  has_embedding?: boolean; embedding_status?: string; embedding_model?: string
+  verification?: KnowledgeVerificationRecord[]
   audit_history?: {reason: string; action: string; at: string}[]
 }
 export type KnowledgeAudit = {
@@ -381,12 +401,16 @@ export type KnowledgeAudit = {
 }
 export type KnowledgeWorkspace = {
   items: { id: string; domain: string; topic: string; statement: string; status: string; conditions: string[];
-    verified_at: string; expires_at: string; usage_count: number; sources: KnowledgeSource[] }[]
+    verified_at: string; expires_at: string; usage_count: number; fingerprint?: string;
+    has_embedding?: boolean; embedding_model?: string | null; embedding_dimensions?: number | null;
+    sources: KnowledgeSource[] }[]
   patterns: { id: string; domain: string; status: string; version: number; observations: number;
     roles: [string, string[]][]; experience_ids: string[] }[]
   readiness: KnowledgeDomain[]
   activity: { id: string; created_at: string; domains: string[]; title?: string | null
+    origin?: "internal" | "mixed" | "external" | "none"
     coverage: number | null; outcome: "ready" | "blocked" | "not_required" | "not_evaluated" | "review"
+    sufficient?: boolean | null; termination?: string | null
     queries: number; supported: number; retained: number; duration_ms: number | null; internal_reused?: number; external_used?: number }[]
   overview: {experiences: number; verified: number; sources: number; domains: number; reused: number;
     external_sessions: number; pending: number; sample_limited: boolean; sessions: {date: string; count: number}[];
@@ -448,6 +472,8 @@ export type ExperiencePolicy = {
   retrieval_profile?: "legacy" | "native"; native_candidates?: number; native_exact_limit?: number
   native_ef_search?: number; evidence_items?: number; active_knowledge_quota?: number
   memory_enabled: boolean; research_enabled: boolean; reuse_threshold: number; candidate_limit: number
+  search_provider?: SearchProviderKind
+  search_fallback_enabled?: boolean
   search_queries: number; fetched_documents: number; research_seconds: number; request_seconds: number
   response_bytes: number; freshness_days: number
   sufficiency_threshold?: number; research_iterations?: number; knowledge_retention?: boolean
@@ -625,7 +651,7 @@ export interface ConversationState {
   state:string; model_id?:string|null; bound_version_id?:string|null; active_turn?:AssistantTurn|null; requirements?:ConversationRequirements|null;
   questions?:ClarificationQuestion[]; rounds_remaining?:number; local_only?:boolean;
 }
-export interface ChatMessage { id:string; role:"user"|"assistant"; text:string; status:string; run_id:string|null; mode?:ExecutionMode; share?:boolean; in_reply_to?:string; model_id?:string|null; input_coverage?:Array<ChatUpload & {coverage:string; provided_characters:number}>; attachments?:ChatAttachment[];uploads?:ChatUpload[];failure_code?:string|null;partial_delivery?:PartialDelivery }
+export interface ChatMessage { id:string; role:"user"|"assistant"; text:string; status:string; run_id:string|null; mode?:ExecutionMode; share?:boolean; in_reply_to?:string; model_id?:string|null; input_coverage?:Array<ChatUpload & {coverage:string; provided_characters:number}>; attachments?:ChatAttachment[];uploads?:ChatUpload[];failure_code?:string|null;retry_after_seconds?:number|null;review_status?:string|null;delivery_warning?:{message?:string;review_feedback?:string;reason?:string}|null;partial_delivery?:PartialDelivery }
 export interface TeamLifecycle {
   id:string; requirement_version:number; state:string; phase:string; architect_job_id:string|null; architect_stage:string|null;
   team_id:string|null; team_version_id:string|null; run_id:string|null; knowledge_status:string|null; gate_reason:string|null;
@@ -641,8 +667,8 @@ export interface TeamLifecycleScope {
   allow_external_models:boolean; allow_external_files:boolean; execution_mode:ExecutionMode;
   approved_tool_ids:string[];
 }
-export interface ChatSession { id:string; tree_id:string|null; conversation?:ConversationState; conversation_version?:number; lifecycle?:TeamLifecycle|null; title:string; messages:ChatMessage[]; pending_uploads?:ChatUpload[]; active_run_id:string|null; created_at:string; updated_at:string }
-export interface ChatHistoryItem { id:string; tree_id:string|null; title:string; updated_at:string; available:boolean; has_active_run?:boolean }
+export interface ChatSession { id:string; tree_id:string|null; available?:boolean; read_only?:boolean; conversation?:ConversationState; conversation_version?:number; lifecycle?:TeamLifecycle|null; title:string; messages:ChatMessage[]; pending_uploads?:ChatUpload[]; active_run_id:string|null; created_at:string; updated_at:string }
+export interface ChatHistoryItem { id:string; tree_id:string|null; title:string; updated_at:string; available:boolean; read_only?:boolean; has_active_run?:boolean }
 export interface ChatHistory { items:ChatHistoryItem[]; next_offset:number|null }
 export interface ToolPackage {
   id: string; name: string; description: string; category: string; version: string; icon: string
@@ -1183,11 +1209,18 @@ export const api = {
     request<KnowledgeWorkspace>(`/api/architect/knowledge?${new URLSearchParams({ ...filters, query, offset: String(offset) })}`),
   knowledgeAudit: (id: string) => request<KnowledgeAudit>(`/api/architect/knowledge/audit/${encodeURIComponent(id)}`),
   archiveKnowledge: (id: string) => request<{ id: string; status: string }>(`/api/architect/knowledge/${encodeURIComponent(id)}`, { method: "PATCH" }),
-  retrievalIndexing: () => request<{profile: string; projections: Record<string,Record<string,number>>;
-    queue: Record<string,number>; traffic: {queries: number; cache_ratio: number | null; latency_ms: Record<string,number | null>}}>("/api/runtime-settings/learning/indexing"),
+  retrievalIndexing: () => request<RetrievalIndexing>("/api/runtime-settings/learning/indexing"),
   getExperiencePolicy: () => request<VersionedExperiencePolicy>("/api/runtime-settings/learning"),
   saveExperiencePolicy: (value: VersionedExperiencePolicy) => request<VersionedExperiencePolicy>("/api/runtime-settings/learning",
     { method: "PUT", body: JSON.stringify(value) }),
+  saveLearningSearchKey: (braveApiKey: string) => request<{ brave_api_key_configured: boolean }>(
+    "/api/runtime-settings/learning/search-credentials",
+    { method: "PUT", body: JSON.stringify({ brave_api_key: braveApiKey }) },
+  ),
+  clearLearningSearchKey: () => request<{ brave_api_key_configured: boolean }>(
+    "/api/runtime-settings/learning/search-credentials",
+    { method: "DELETE" },
+  ),
   architectJob: (id: string) => request<ArchitectJob>(`/api/architect/jobs/${encodeURIComponent(id)}`),
   architectJobStages: (id: string) => request<{ job_id: string; state: string; current_stage: string; failed_stage: string | null; backend_confirmed: boolean; knowledge_sufficiency?: string; missing_requirements?: MissingRequirementItem[]; critical_missing_ids?: string[]; stages: PipelineStageCheckpoint[] }>(`/api/architect/jobs/${encodeURIComponent(id)}/stages`),
   architectStageDetail: (id: string, stageId: string) => request<{ job_id: string; job_state: string; stage: PipelineStageCheckpoint; provider_failovers: ProviderFailoverRecord[] }>(`/api/architect/jobs/${encodeURIComponent(id)}/stages/${encodeURIComponent(stageId)}`),

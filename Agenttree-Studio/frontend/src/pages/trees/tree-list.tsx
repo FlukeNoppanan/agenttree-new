@@ -104,6 +104,7 @@ function TeamCardFooter({ tree, onDelete, onDuplicate }: { tree: TreeListItem; o
 
 export function TreeListPage() {
   const { t, i18n } = useTranslation()
+  const { user } = useAuth()
   const [view, setView] = useState<"grid" | "list">("grid")
   const [sort, setSort] = useState("recent")
   const [trees, setTrees] = useState<TreeListItem[]>([])
@@ -115,7 +116,7 @@ export function TreeListPage() {
   const visibleTrees = useMemo(() => {
     const query = search.trim().toLocaleLowerCase(i18n.language)
     const visible = trees.filter(tree => (!status || tree.status === status)
-      && `${tree.name} ${tree.description}`.toLocaleLowerCase(i18n.language).includes(query))
+      && `${tree.name} ${tree.description ?? ""}`.toLocaleLowerCase(i18n.language).includes(query))
     const names = new Intl.Collator(i18n.language)
     return visible.sort((a, b) => sort === "name"
       ? names.compare(a.name, b.name)
@@ -138,7 +139,7 @@ export function TreeListPage() {
     catch (error) { setNotice({ tone: "error", message: error instanceof Error ? error.message : "Unable to load Trees" }) }
     finally { setLoading(false) }
   }, [])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, user?.id])
 
   async function remove(tree: TreeListItem) {
     try {

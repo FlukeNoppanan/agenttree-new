@@ -140,13 +140,18 @@ def test_claim_level_grounding_requires_the_ordering_check_and_the_assigned_pass
 
 
 def test_claim_level_passage_preserves_nearby_conditions_in_original_order():
-    from backend.learning.semantic_verification import select_passage
+    from backend.learning.semantic_verification import quote_spans, select_passage
 
     condition = "A signed form must precede publication. Unapproved drafts remain private."
-    text = "filler introductory matter " * 90 + condition + " background material " * 20
+    text = ("Filler introductory matter.\n" * 170 + condition + "\n"
+            + "Background material.\n" * 100 + "Unapproved drafts remain private until a signed form is recorded.")
     window = select_passage(text, "signed form, publication and unapproved drafts")
-    assert len(window) <= 650
+    assert 2500 <= len(window) <= 3200
     assert condition in window and window in text
+    assert window.endswith((".", "\n"))
+    spans = quote_spans(window)
+    assert len(spans) <= 16 and all(len(span) <= 280 and span in window for span in spans)
+    assert spans[-1] in window[-280:]
 
 
 def test_direct_evidence_references_still_require_an_offered_span():
@@ -206,10 +211,13 @@ def test_semantic_verifier_sees_criterion_and_only_maps_visible_quotes():
     shown = "A VLAN boundary test must validate access between network segments."
     unseen = "A separate validation requires testing all unreachable branches."
     evidence = Evidence("visible", "source", req.domain, req.topic,
-                        "filler " * 70 + shown + " padding " * 14 + unseen, utc_now(), source=source())
+                        "Introductory material.\n" * 45 + shown + "\n"
+                        + "Supplementary material.\n" * 160 + unseen, utc_now(), source=source())
 
     def verifier(dataset):
         assert dataset["requirements"][0]["criteria"][0]["test"] == criterion.description
+        assert dataset["requirements"][0]["category"] == "DOMAIN_KNOWLEDGE"
+        assert 2500 <= len(dataset["evidence"][0]["excerpt"]) <= 3200
         assert shown in dataset["evidence"][0]["excerpt"]
         assert unseen not in dataset["evidence"][0]["excerpt"]
         return SemanticVerification(claims=[
@@ -224,6 +232,74 @@ def test_semantic_verifier_sees_criterion_and_only_maps_visible_quotes():
     assert [claim.quote for claim in claims] == [shown]
     assert diagnostics["claims_outside_excerpt"] == 1
     assert (req.id, evidence.id) in reviewed
+
+
+@pytest.mark.parametrize("ceiling,completion,expected", [(8192, None, (6144, 3072)),
+    (4096, None, (4096, 3072)), (4096, 2048, (2048, 2048))])
+def test_learning_calls_respect_independent_output_targets_and_model_cap(
+    database, architecture, monkeypatch, ceiling, completion, expected,
+):
+    from time import monotonic
+    from backend.learning.adaptive_research import build_research_plan, validate_search_query
+
+    ids, user, _ = architecture
+    service = team_architect.TeamArchitect(database, user)
+    model = SimpleNamespace(id=ids.architect, provider_connection_id=ids.connection,
+                            model_id="architect-text", provider_type="ollama")
+    brief = "ออกแบบทีมวัดความชื้นในดินและสอบเทียบหัววัดสำหรับแปลงเกษตร"
+    concepts = ["soil moisture sensor calibration", "volumetric water content field sampling",
+                "time domain reflectometry soil measurement"]
+    analysis = {"intent": {"user_goal": brief, "primary_domain": {"domain_name": "soil_science",
+        "search_concepts": concepts}}, "requirements": [{"title": "Soil moisture measurement",
+        "description": "Define soil moisture sensor calibration and verification.", "domain": "soil_science",
+        "source_text": brief, "search_concepts": concepts}]}
+    passage = "Calibrate soil moisture probes against gravimetric reference samples to measure volumetric water content."
+    dataset = {"requirements": [{"id": "r", "category": "DOMAIN_KNOWLEDGE", "context": "Soil moisture monitoring",
+                                "criteria": [{"id": "c", "kind": "capability", "test": "Calibrate soil moisture probes."}]}],
+               "evidence": [{"id": "e", "requirement_ids": ["r"], "excerpt": passage}]}
+    claim = {"requirement_id": "r", "criterion_id": "c", "evidence_id": "e", "verdict": "SUPPORTS",
+             "quote": passage, "reason": "The methodology specifies the calibration capability."}
+    verdict = {"ref": 1, "span": 1, "verdict": "SUPPORTS", "reason": claim["reason"]}
+    checks = [{"focus": "relation", "claim": "Calibrate soil moisture probes", "relation": "entails"}]
+    provider = ScriptedArchitect([analysis, {"claims": [claim]}, {"assessments": [verdict]},
+                                  {"assessments": [{**verdict, "checks": checks}]}], native=True)
+    from backend.services.runtime_policy import active_policy
+    operation_timeouts = []
+
+    def create_provider(*_):
+        operation_timeouts.append(active_policy.get()["local_seconds"])
+        return provider
+
+    monkeypatch.setattr(team_architect, "create_generation_provider", create_provider)
+    monkeypatch.setattr(team_architect, "provider_policy", lambda *_: {
+        "architect_output_ceiling": ceiling, "output_tokens": 1600, "output_bytes": 100000,
+        "transport_seconds": 180, "local_seconds": 180, "_model_metadata": {"effective": {"completion": completion}},
+    })
+    requirement = analyse(brief, 4)
+    result = service._analyse_open_domain(model, requirement, monotonic() + 210, Event())
+    assert result.intent.classification_source == "learning_model"
+    assert result.requirements[0].search_concepts == concepts
+    spec = freeze(requirement, 30, open_domain_payload=result)
+    req = next(row for row in spec.requirements if tuple(concepts) == row.search_concepts)
+    tried = set()
+    for strategy in range(2):
+        plan = build_research_plan(req, intent=spec.intent_analysis, tried_queries=tried, strategy_index=strategy)
+        decision = validate_search_query(plan.primary_query, req=req, brief=brief,
+                                         intent=spec.intent_analysis, already_queried=tried)
+        assert decision.valid
+        assert concepts[strategy] in plan.primary_query
+        tried.add(plan.primary_query)
+
+    for options, seconds in (({}, 120), ({"verification_strategy": "direct"}, 120), ({"claim_level": True}, 12)):
+        verified = service._verify_learning(model, {**dataset, **options}, monotonic() + seconds, Event())
+        assert verified.claims[0].verdict == "SUPPORTS"
+        assert verified.claims[0].quote == passage
+    assert [request.max_tokens for request in provider.requests] == [expected[0], *([expected[1]] * 3)]
+    assert operation_timeouts == pytest.approx([70, 60, 60, 12], abs=1)
+    for request in provider.requests[1:]:
+        assert "measurement procedure" in request.system_prompt
+        assert "exact supporting passage" in request.system_prompt
+        assert "DOMAIN_KNOWLEDGE" in request.prompt and '"capability"' in request.prompt
 
 
 def test_hybrid_verifier_does_not_promote_a_keyword_match_after_abstention():
@@ -252,7 +328,10 @@ def test_hybrid_distinguishes_partial_support_and_implicit_numeric_contradiction
     assert not evaluate(spec, mapped).contradiction_gate
     partial = claim.model_copy(update={"verdict": "PARTIALLY_SUPPORTS", "missing_information": ["correct limit"]})
     mapped = verify(spec, [row], [partial], require_semantic=True)
-    assert mapped[0].reason == "semantic_partially_supports" and evaluate(spec, mapped).coverage == 0
+    decision = evaluate(spec, mapped)
+    assert mapped[0].disposition == "partial" and mapped[0].reason == "anchored_semantic_partial"
+    assert decision.coverage == 50.0 and decision.requirements[0].score == 0.5 and not decision.sufficient
+    assert decision.requirements[0].evidence_ids == (row.id,)
 
 
 def test_semantic_cache_is_bound_to_owner_criteria_model_and_bytes():
@@ -288,7 +367,7 @@ def test_retained_semantic_proof_requires_a_matching_model_and_owner(database, a
     key, _ = knowledge.persist(database, user.id, req, source(), STATEMENT, 30, count=0, verification=proof)
     database.commit()
     item = database.get(KnowledgeItem, key)
-    evidence = akaa._knowledge_evidence([item], knowledge.sources_for(database, [key]))
+    evidence = akaa._knowledge_evidence([item], knowledge.sources_for(database, [key], include_passage=True))
     assert len(akaa._retained_claims(spec, evidence, user.id, "generation-a")) == 1
     assert not akaa._retained_claims(spec, evidence, user.id, "generation-b")
     assert not akaa._retained_claims(spec, evidence, "different-owner", "generation-a")
@@ -298,6 +377,120 @@ def test_retained_semantic_proof_requires_a_matching_model_and_owner(database, a
     for key, value in (("policy", "akaa-hybrid/3"), ("evidence_digest", "mismatched-digest")):
         changed = {**original, "verification": [{**retained, key: value}]}
         assert not akaa._retained_claims(spec, [replace(evidence[0], source=[changed])], user.id, "generation-a")
+
+
+def test_warm_verifier_receives_full_retained_passage_and_reuses_exact_criterion(database, architecture):
+    _, user, _ = architecture
+    brief = "Design specialist checks for coral reef coastal water quality and environmental standards."
+    quote = "Coral reef water quality monitoring measures turbidity and dissolved oxygen at fixed coastal sampling stations."
+    details = "Report the calibration settings before measuring at each coastal station."
+    passage = ("Document overview and field notes. " * 84 + quote + " " + details).ljust(3199, " ")
+    req = Requirement(id="cold", description=brief, domain="environmental_standards", topic="coastal_water_quality",
+                      priority="required", weight=2,
+                      criteria=(Criterion(id="cold:capability", kind="capability", description="Measure coastal water turbidity."),))
+    cold = Specification(objective=brief, domains=(req.domain,), requirements=(req,))
+    proof = {"policy": akaa.POLICY_VERSION, "model": "stable-model", "specification": cold.fingerprint,
+             "criterion_id": req.criteria[0].id, "criterion_scope": akaa._criterion_scope(cold, req, req.criteria[0]),
+             "verdict": "SUPPORTS", "status": "accepted", "contradiction": False}
+    observed = source(url="https://extension.umd.edu/example-water-quality").model_copy(update={"excerpt": passage})
+    key, _ = knowledge.persist(database, user.id, req, observed, quote, 30, count=0, verification=proof)
+    database.commit()
+    row = database.get(KnowledgeItem, key)
+    stored = knowledge.sources_for(database, [key], include_passage=True)
+    assert row.statement == quote and stored[key][0]["verified_passage"] == passage
+    assert "verified_passage" not in knowledge.sources_for(database, [key])[key][0]
+    warm_req = req.model_copy(update={"id": "warm", "domain": "environmental_standards_compliance",
+        "criteria": (req.criteria[0].model_copy(update={"id": "warm:capability"}),)})
+    warm = cold.model_copy(update={"domains": (warm_req.domain,), "requirements": (warm_req,)})
+    assert row in knowledge.retrieve(database, user.id, warm, 10)
+    evidence = akaa._knowledge_evidence([row], stored)
+    reused = akaa._retained_claims(warm, evidence, user.id, "stable-model")
+    assert [(claim.criterion_id, claim.quote) for claim in reused] == [("warm:capability", quote)]
+    assert evaluate(warm, verify(warm, evidence, reused, require_semantic=True)).sufficient
+
+    def verifier(dataset):
+        excerpt = dataset["evidence"][0]["excerpt"]
+        assert len(excerpt) == 3199 and details in excerpt
+        return SemanticVerification(claims=[SemanticClaim(requirement_id="warm", criterion_id="warm:capability",
+            evidence_id=evidence[0].id, verdict="SUPPORTS", quote=quote, reason="The measurement method is specified.")])
+
+    assert akaa._semantic(verifier, warm, evidence, lambda: None, claim_level=True)[0].quote == quote
+    changed = warm_req.model_copy(update={"criteria": (warm_req.criteria[0].model_copy(update={
+        "description": "Measure coastal water mercury concentration."}),)})
+    assert not akaa._retained_claims(warm.model_copy(update={"requirements": (changed,)}), evidence, user.id, "stable-model")
+    tampered = {**stored[key][0], "verified_passage": passage.replace("calibration", "configuration")}
+    assert not akaa._retained_claims(warm, [replace(evidence[0], source=[tampered])], user.id, "stable-model")
+    legacy = akaa._knowledge_evidence([row], knowledge.sources_for(database, [key]))
+    assert legacy[0].text == quote
+
+
+def test_knowledge_domain_compatibility_uses_aliases_and_only_matching_semantic_scores():
+    from backend.learning.evidence_integrity import evaluate_evidence_5d, KnowledgeStatus
+
+    req = Requirement(id="coral", description="Coral bleaching.", domain="coral_reef_ecology",
+                      topic="bleaching", priority="critical", weight=4,
+                      excluded_contexts=("enterprise_network",),
+                      criteria=(Criterion(id="c", kind="capability", description="Recognize coral bleaching."),))
+    spec = Specification(objective=req.description, domains=(req.domain,), requirements=(req,),
+        intent_analysis={"secondary_domains": [{"domain_name": req.domain,
+                                                 "related_disciplines": ["Environmental Standards"]}]})
+    aliases = akaa._knowledge_aliases(spec)
+    row = SimpleNamespace(id="local", domain="environmental_standards", topic="monitoring", status="active",
+                          expires_at=utc_now()+timedelta(days=20), verified_at=utc_now(), fingerprint="version",
+                          statement="Record coral bleaching while surveying benthic coverage with quadrats.")
+    sources = {row.id: [{"url": "https://www.epa.gov/example"}]}
+    evidence = akaa._knowledge_evidence([row], sources, aliases=aliases)[0]
+    assert akaa._is_related(req, evidence)
+    result = evaluate_evidence_5d(requirement=req, item=evidence, supported_criteria_count=1, total_mandatory_criteria=1,
+        corroborating_sources=1, lexical_overlap=.1, freshness_days=30,
+        domain_compatibility=akaa._knowledge_compatibility(req, evidence))
+    assert result.status == KnowledgeStatus.ACCEPTED
+    semantic = replace(evidence, domain="marine_risk", compatible_domains=frozenset(),
+                       semantic_by_requirement={req.id: .74})
+    assert akaa._is_related(req, semantic)
+    assert not akaa._is_related(req, replace(semantic, semantic_by_requirement={"other": .99}))
+    assert not akaa._is_related(req, replace(semantic, semantic_by_requirement={req.id: .40}))
+    excluded = replace(semantic, domain="enterprise_network_compliance", semantic_by_requirement={req.id: .99})
+    assert akaa._off_domain_reason(req, excluded) == "excluded_context_match:enterprise_network"
+    assert not akaa._is_related(req, excluded)
+    assert not akaa._is_related(req, replace(semantic, kind="source"))
+
+
+def test_akaa_search_rounds_visit_all_missing_requirements_before_stagnation(database, architecture, monkeypatch):
+    from time import monotonic
+    from backend.learning.open_domain import open_domain_prompt_instructions
+
+    _, user, _ = architecture
+    topics = ("coral bleaching", "watershed sedimentation", "soil moisture calibration", "turbine vibration")
+    requirements = tuple(Requirement(id=str(index), description=f"Document {topic} measurement methods.",
+        title=topic, domain=topic.replace(" ", "_"), topic=topic.replace(" ", "_"),
+        priority="critical" if index < 3 else "required", weight=4-index, search_concepts=(topic,),
+        criteria=(Criterion(id=f"{index}:verification", kind="verification", description=f"Verify {topic}."),))
+        for index, topic in enumerate(topics))
+    brief = "Find the measurement standards for " + ", ".join(topics)
+    spec = Specification(version=2, objective=brief, domains=tuple(req.domain for req in requirements), requirements=requirements)
+    monkeypatch.setattr(akaa, "freeze", lambda *_args, **_kwargs: spec)
+    database.add(RuntimePolicy(scope="studio:experience-memory", values={"research_enabled": True,
+        "search_queries": 4, "research_iterations": 4, "fetched_documents": 10, "stagnation_threshold": 1}))
+    database.commit()
+
+    def empty_search(_, queries, policy, deadline, check, diagnostics, *, max_attempts_this_call):
+        assert len(queries) == 1
+        diagnostics.queries_attempted += 1
+        diagnostics.search_succeeded += 1
+        diagnostics.documents_attempted += max_attempts_this_call
+        return []
+
+    recommendation, _ = akaa.prepare(database, user, analyse(brief, 4), "deterministic",
+        LearningOptions(knowledge_mode="akaa", external_research=True), akaa.learning_policy(database),
+        monotonic()+60, lambda: None, lambda *_: None, embed=lambda *_: None,
+        call_io=lambda fn, timeout=None: fn(), search_config=object, research=empty_search)
+    audit = recommendation.evidence.akaa
+    assert [row["requirement_ids"] for row in audit["iterations"]] == [[req.id] for req in requirements]
+    assert audit["research_budget"]["per_requirement_queries"] == {req.id: 1 for req in requirements}
+    assert audit["research_budget"]["documents_used"] == 10
+    assert audit["decision"]["coverage"] == 0
+    assert "automated compliance checks" in open_domain_prompt_instructions()
 
 
 def test_retention_is_idempotent_with_independent_attribution(database, architecture):

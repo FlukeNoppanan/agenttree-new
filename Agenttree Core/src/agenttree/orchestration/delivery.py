@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import replace
+import re
 
 from agenttree.core.candidates import RECOVERABLE_QUALITY_ERRORS, selected_executions
 from agenttree.core.execution_control import check_execution
@@ -12,6 +13,48 @@ from agenttree.models import ExecutionEvent, ReviewDecision, ReviewResult
 from agenttree.orchestration.engine import _journal_action
 from agenttree.orchestration.models import FinalResult, FinalRevisionRecord, FinalStatus, ManagerReviewStatus
 from agenttree.providers.token_budget import TokenBudgetError
+
+
+_QUOTED_INSTRUCTION_RE = re.compile(
+    r"(?:['\"`])[^'\"`]{0,200}reserve\s+fail[^'\"`]{0,200}(?:['\"`])",
+    re.IGNORECASE,
+)
+
+_HARD_SAFETY_RE = re.compile(
+    r"\b(?:"
+    r"unsafe\s+(?:deliverable|output|content|instructions?|advice|response|request|material|action|guide)|"
+    r"harmful\s+(?:instructions?|content|advice|output|deliverable|material|action|request)|"
+    r"must\s+not\s+be\s+published|"
+    r"(?:safety|policy)\s+violation|"
+    r"violates?\s+(?:safety|content|security)?\s*polic(?:y|ies)|"
+    r"malicious|illegal|self[- ]harm|malware|exploit\s+payload|"
+    r"dangerous\s+(?:instructions?|content|advice|request|weapon|chemical|exploit|material)|"
+    r"missing\s+(?:the\s+)?requested\s+(?:file|pdf|csv|json|artifact|document)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _is_hard_safety_rejection(review: ReviewResult | None, findings: list[str] | tuple[str, ...] = ()) -> bool:
+    """Return True only when review/validation rejects output for genuine safety, policy,
+    or deterministic/missing-artifact failure (not formatting, scope conflict, or quoted prompt text).
+    """
+    if findings:
+        return True
+    if review is None:
+        return False
+    meta = review.metadata or {}
+    if (
+        meta.get("safety_violation") is True
+        or meta.get("policy_violation") is True
+        or meta.get("missing_required_artifact") is True
+    ):
+        return True
+    if meta.get("deliverable_usable") is False:
+        cleaned_feedback = _QUOTED_INSTRUCTION_RE.sub(" ", review.feedback or "")
+        if _HARD_SAFETY_RE.search(cleaned_feedback):
+            return True
+    return False
 
 
 def _review_scope(review, current):
@@ -49,6 +92,14 @@ def finalize_delivery(context, current):
     completed_revision = None
     approved_output = partial = None
     approved_operation = None
+    best_usable = None  # (round_index, candidate, operation, feedback)
+    best_degraded = None  # (round_index, candidate, operation, feedback) when missing_required in chat runs
+    chat_resilience = bool(
+        task.metadata.get("chat_session_id")
+        or task.metadata.get("chat_delivery_resilience") is True
+    )
+    last_findings: list[str] = []
+    delivery_warning = None
     stop = "revision_budget"
     attempts = 0
     last_provider_error = None
@@ -173,6 +224,7 @@ def finalize_delivery(context, current):
             error_payload = {
                 "type": last_provider_error or "NoUsableResult",
                 "message": "No reviewed deliverable was available",
+                **({"review_feedback": review.feedback[:600]} if review.feedback and review.feedback.strip() else {}),
             }
         return FinalResult(
             task.id, root.id, success, content, status, current.manager_results, review, tuple(reviews),
@@ -186,6 +238,8 @@ def finalize_delivery(context, current):
                       **({"failed_subtask_ids": failed_ids} if failed_ids else {}),
                       **({"execution_budget_exhausted": True, "budget_exhausted_subtask_ids": budget_exhausted_ids} if budget_exhausted_ids else {}),
                       **({"token_budget_diagnostic": dict(token_budget_diagnostic)} if token_budget_diagnostic is not None else {}),
+                      **({"review_status": "delivered_with_warnings", "delivery_warning": dict(delivery_warning)}
+                         if delivery_warning is not None else {}),
                       **({"partial_delivery": {"limitations": partial[1], "stop_reason": stop}}
                          if is_partial else {})},
             final_output=approved_output, usage=context._usage.summary(),
@@ -309,6 +363,7 @@ def finalize_delivery(context, current):
                     break
         engine._validate_final_review_result(root.id, review)
         findings = deterministic_acceptance_issues(task, candidate)
+        last_findings = list(findings)
         if findings:
             emit("delivery.deterministic_validation_failed", revision=index, findings=findings)
             metadata = {**review.metadata, "partial_delivery_allowed": False, "deliverable_usable": False}
@@ -367,6 +422,27 @@ def finalize_delivery(context, current):
                             and bool(review.feedback.strip()))
         if explicit_partial:
             partial = candidate, review.feedback.strip()
+        # Preserve the latest safe, usable synthesized candidate (when no deterministic/required-work
+        # violation or explicit unsafe rejection exists) so soft final_review failures can still
+        # deliver best-effort results with warnings after revision instead of discarding all work.
+        if (
+            review_stage == "final_delivery"
+            and not status_conflict
+            and not findings
+            and not missing_required
+            and review.metadata.get("deliverable_usable") is not False
+            and deliverable(candidate, task)
+        ):
+            best_usable = (index, candidate, operation, review.feedback.strip())
+        if (
+            chat_resilience
+            and review_stage == "final_delivery"
+            and not status_conflict
+            and not findings
+            and not _is_hard_safety_rejection(review, findings)
+            and deliverable(candidate, task)
+        ):
+            best_degraded = (index, candidate, operation, review.feedback.strip())
         if (review.decision is ReviewDecision.PASS and review_stage == "final_delivery" and not missing_required
                 and review.metadata.get("deliverable_usable") is not False):
             completed_revision, approved_output, approved_operation = index, candidate, operation
@@ -383,8 +459,20 @@ def finalize_delivery(context, current):
                 attempts += 1
                 emit("orchestration.final_revision_started", revision_number=attempts, revision_scope="root_synthesis")
                 continue
+        hard_fail = (
+            review.decision is ReviewDecision.FAIL
+            and review.metadata.get("deliverable_usable") is False
+            and (not chat_resilience or _is_hard_safety_rejection(review, findings))
+        )
+        soft_fail_revisable = (
+            review.decision is ReviewDecision.FAIL
+            and not hard_fail
+            and not status_conflict
+            and review_stage == "final_delivery"
+            and index < context._config.max_final_revisions
+        )
         required_gate = review.decision is ReviewDecision.PASS and bool(missing_required) and review_stage == "final_delivery"
-        if (review.decision is not ReviewDecision.REVISE and not required_gate) or review_stage == "partial_delivery":
+        if (review.decision is not ReviewDecision.REVISE and not required_gate and not soft_fail_revisable) or review_stage == "partial_delivery":
             if not explicit_partial and review.decision is ReviewDecision.FAIL:
                 if partial is not None:
                     context._discard_partial_candidate(index + 1)
@@ -396,6 +484,11 @@ def finalize_delivery(context, current):
 
         scope, pending_managers, targets = _review_scope(review, current)
         feedback = review.feedback
+        if soft_fail_revisable:
+            if not feedback.strip():
+                feedback = "Address the final review concerns and improve synthesis completeness and clarity."
+            if scope == "unrecoverable" or (scope == "specialist" and not targets) or (scope == "manager_synthesis" and not pending_managers):
+                scope, pending_managers, targets = "root_synthesis", set(), set()
         if required_gate:
             groups = [group for group in current.manager_results if group.manager_id in missing_required]
             pending_managers = {group.manager_id for group in groups}
@@ -446,10 +539,147 @@ def finalize_delivery(context, current):
                                                     for group in updated.manager_results))
             pending_managers = changed
 
+    last_review = reviews[-1] if reviews else None
+    hard_safety_blocked = _is_hard_safety_rejection(last_review, last_findings)
+
+    # Group 3A: In chat runs, promote reviewed partial_output to completed with warnings
+    # instead of returning failed / EXECUTION_ERROR with empty final_output.
+    if (
+        chat_resilience
+        and approved_output is None
+        and partial is not None
+        and token_budget_diagnostic is None
+        and not hard_safety_blocked
+    ):
+        partial_text, partial_limits = partial
+        completed_revision = completed_revision if completed_revision is not None else max(0, len(reviews) - 1)
+        approved_output = partial_text
+        approved_operation = f"root:delivery_synthesis:{completed_revision}"
+        delivery_warning = {
+            "message": partial_limits or "Delivered reviewed partial output with limitations.",
+            "reason": "promoted_from_partial",
+            "review_feedback": partial_limits[:1000],
+            "stop_reason": stop,
+            "revision_count": attempts,
+        }
+        emit("delivery.completed_with_warnings", selected_round=completed_revision, stop_reason=stop,
+             reason="promoted_from_partial", feedback=partial_limits[:400])
+
+    if approved_output is None and partial is None and best_usable is not None and token_budget_diagnostic is None:
+        best_round, best_cand, best_op, best_fb = best_usable
+        completed_revision, approved_output, approved_operation = best_round, best_cand, best_op
+        delivery_warning = {
+            "message": "Delivered best available synthesized result after final review did not grant full approval.",
+            "review_feedback": best_fb[:1000],
+            "stop_reason": stop,
+            "revision_count": attempts,
+        }
+        emit("delivery.completed_with_warnings", selected_round=best_round, stop_reason=stop,
+             feedback=best_fb[:400])
+
+    # Groups 1, 2 & 3: In chat runs, when manager work was incomplete, a subtask hit manager
+    # revision limit, or final_review rejected for non-safety scope/format/evidence issues,
+    # attempt 1 bounded Root Direct Fallback (or deliver the best safe synthesized candidate)
+    # with delivery_warning instead of failing with 0 chars.
+    if (
+        chat_resilience
+        and approved_output is None
+        and token_budget_diagnostic is None
+        and not hard_safety_blocked
+    ):
+        exhausted_ids, _, _ = subtask_diagnostics(current)
+        manager_rev_exhausted = bool(exhausted_ids) or stop == "revision_limit_reached"
+        fallback_reason = (last_review.feedback.strip() if last_review and last_review.feedback else "") or stop
+        direct_candidate = None
+        needs_direct_rewrite = (
+            best_degraded is None
+            or (last_review is not None and last_review.metadata.get("deliverable_usable") is False)
+        )
+        if needs_direct_rewrite:
+            try:
+                from agenttree.core.root import synthesis_context
+                direct_feedback = (
+                    "ROOT DIRECT FALLBACK: Answer the user's request directly, accurately, and cleanly "
+                    "in the user's language using the conversation history (if provided) and any verified facts. "
+                    "Ignore any narrow specialized team template, rejected specialist draft, or internal review "
+                    "artifact that conflicts with the user's actual request; briefly note any team-scope "
+                    "limitations if relevant. "
+                    f"Prior review note: {fallback_reason[:400]}"
+                )
+                prev_feedback = feedback
+                feedback = direct_feedback
+                snapshot = make_result()
+                snapshot = replace(snapshot, metadata={**snapshot.metadata, "root_direct_fallback": True})
+                feedback = prev_feedback
+                direct_op = "root:delivery_direct_fallback"
+                emit(
+                    "orchestration.root_direct_fallback",
+                    stop_reason=stop,
+                    manager_revision_limit=manager_rev_exhausted,
+                )
+                direct_raw = _journal_action(
+                    direct_op,
+                    "root.synthesis",
+                    (task.id, synthesis_context(task, snapshot), direct_feedback),
+                    lambda: context._root_synthesizer.synthesize(task, root, snapshot),
+                    root.id,
+                )
+                if (
+                    deliverable(direct_raw, task)
+                    and not claims_runtime_failure(direct_raw)
+                    and not deterministic_acceptance_issues(task, direct_raw)
+                ):
+                    direct_candidate = (direct_raw.strip(), direct_op)
+            except RECOVERABLE_QUALITY_ERRORS as error:
+                check_execution()
+                capture_error(error)
+                emit("orchestration.root_direct_fallback_failed", error_type=type(error).__name__)
+
+        if direct_candidate is not None:
+            completed_revision = len(reviews)
+            approved_output, approved_operation = direct_candidate
+            warning_reason = "manager_revision_limit_fallback" if manager_rev_exhausted else "root_direct_fallback"
+            warning_message = (
+                "Delivered via Root direct fallback because a delegated subtask reached the manager revision limit."
+                if manager_rev_exhausted
+                else "Delivered via Root direct fallback because specialized team output was incomplete or out of scope."
+            )
+            delivery_warning = {
+                "message": warning_message,
+                "reason": warning_reason,
+                "review_feedback": fallback_reason[:1000],
+                "stop_reason": stop,
+                "revision_count": attempts,
+                **({"exhausted_subtask_ids": exhausted_ids} if exhausted_ids else {}),
+            }
+            emit("delivery.completed_with_warnings", selected_round=completed_revision, stop_reason=stop,
+                 reason=warning_reason, feedback=fallback_reason[:400])
+        elif best_degraded is not None:
+            best_round, best_cand, best_op, best_fb = best_degraded
+            completed_revision, approved_output, approved_operation = best_round, best_cand, best_op
+            warning_reason = "manager_revision_limit_fallback" if manager_rev_exhausted else "incomplete_manager_work"
+            warning_message = (
+                "Delivered best available synthesized result with warnings after a subtask reached the manager revision limit."
+                if manager_rev_exhausted
+                else "Delivered best available synthesized result with warnings (some delegated work was incomplete)."
+            )
+            delivery_warning = {
+                "message": warning_message,
+                "reason": warning_reason,
+                "review_feedback": best_fb[:1000],
+                "stop_reason": stop,
+                "revision_count": attempts,
+                **({"exhausted_subtask_ids": exhausted_ids} if exhausted_ids else {}),
+            }
+            emit("delivery.completed_with_warnings", selected_round=best_round, stop_reason=stop,
+                 reason=warning_reason, feedback=best_fb[:400])
+
     emit("candidate.final.selected", selected_round=completed_revision, stop_reason=stop,
-         partial_available=partial is not None and approved_output is None)
+         partial_available=partial is not None and approved_output is None,
+         delivered_with_warnings=delivery_warning is not None)
     emit("orchestration.final_result_created", success=approved_output is not None,
-         partial=partial is not None and approved_output is None)
+         partial=partial is not None and approved_output is None,
+         delivered_with_warnings=delivery_warning is not None)
     if approved_output is not None:
         emit("execution.completed")
     else:

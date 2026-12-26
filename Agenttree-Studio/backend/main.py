@@ -143,6 +143,17 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
                 recover_qualification(database)
     from backend.services.team_lifecycle import start_worker
     lifecycle_stop, lifecycle_worker = start_worker(SessionLocal)
+    import threading
+    def _drain_learning_index_queue() -> None:
+        try:
+            from backend.learning.knowledge import drain_pending_index_jobs
+            with SessionLocal() as drain_db:
+                stats = drain_pending_index_jobs(drain_db, limit=50, timeout_per_item=8.0)
+                if stats.get("drained") or stats.get("failed"):
+                    startup_logger.info("startup.learning_index_drain.completed stats=%s", stats)
+        except Exception as exc:
+            startup_logger.warning("startup.learning_index_drain.failed error=%s", exc)
+    threading.Thread(target=_drain_learning_index_queue, name="learning-index-drain", daemon=True).start()
     try:
         yield
     finally:

@@ -1,24 +1,72 @@
 {
   "chatFirst": {
-    "tryPreview": "Try chat-first preview", "legacy": "Classic workspace", "navigation": "Product navigation",
-    "search": "Search chats", "conversations": "Conversations", "multiAgent": "Multi-Agent", "advanced": "Advanced",
-    "headline": "What would you like to work on?", "intro": "Start with a message. AgentTree can bring in a team when the work calls for one.",
-    "options": "Team and execution options", "scopeHelp": "Choose learning and tool permissions when authorizing team work.",
-    "composerHint": "Enter to send · Shift + Enter for a new line", "processing": "Reading the attachment",
-    "account": "Account", "users": "Users", "observatory": "System Observatory", "general": "General",
-    "models": "Primary Assistant models", "providers": "Providers and qualification", "execution": "Execution policies", "learning": "Learning policies and evidence",
-    "providerManagement": "Providers & models", "providerPolicy": "Provider limits and fallback policy", "providerModelPolicy": "Model context and token limits",
-    "providerDisabled": "Provider disabled", "providerEnabled": "Provider enabled. Check the connection to make its models available again.",
-    "enableProvider": "Enable provider", "disableProvider": "Disable provider", "addProviderKey": "Add a new API key", "providerKeyName": "Name for the saved key", "providerKeyValue": "Provider API key",
-    "apiKeys": "My API keys", "savedSecrets": "Saved credentials", "gettingStarted": "Getting started", "systemConfiguration": "System configuration",
-    "capabilities": "Capabilities", "keys": "API keys and secrets", "privacy": "Privacy and security", "tools": "Tools and integrations", "skills": "Agent skills",
+    "tryPreview": "Try chat-first preview",
+    "legacy": "Classic workspace",
+    "navigation": "Product navigation",
+    "resizeSidebar": "Resize sidebar",
+    "resizeSidebarHint": "Drag to resize (220–360px) · Double-click to reset",
+    "search": "Search chats",
+    "conversations": "Conversations",
+    "multiAgent": "Multi-Agent",
+    "advanced": "Advanced",
+    "headline": "What would you like to work on?",
+    "intro": "Start with a message. AgentTree can bring in a team when the work calls for one.",
+    "options": "Team and execution options",
+    "scopeHelp": "Choose learning and tool permissions when authorizing team work.",
+    "composerHint": "Enter to send · Shift + Enter for a new line",
+    "processing": "Reading the attachment",
+    "account": "Account",
+    "users": "Users",
+    "observatory": "System Observatory",
+    "general": "General",
+    "models": "Primary Assistant models",
+    "providers": "Providers and qualification",
+    "execution": "Execution policies",
+    "learning": "Learning policies and evidence",
+    "providerManagement": "Providers & models",
+    "providerPolicy": "Provider limits and fallback policy",
+    "providerModelPolicy": "Model context and token limits",
+    "providerDisabled": "Provider disabled",
+    "providerEnabled": "Provider enabled. Check the connection to make its models available again.",
+    "enableProvider": "Enable provider",
+    "disableProvider": "Disable provider",
+    "addProviderKey": "Add a new API key",
+    "providerKeyName": "Name for the saved key",
+    "providerKeyValue": "Provider API key",
+    "apiKeys": "My API keys",
+    "savedSecrets": "Saved credentials",
+    "gettingStarted": "Getting started",
+    "systemConfiguration": "System configuration",
+    "capabilities": "Capabilities",
+    "keys": "API keys and secrets",
+    "privacy": "Privacy and security",
+    "tools": "Tools and integrations",
+    "skills": "Agent skills",
     "toolsHelp": "Manage tool connections, permissions, and MCP integrations available to your workspace.",
-    "skillsHelp": "Review and assign skills in the team builder.", "inspector": "Activity inspector",
-    "runtime": "AgentTree runtime", "run": {"completed": "Completed", "failed": "Failed", "cancelled": "Cancelled", "partial": "Partial delivery"},
-    "archivedChats": "Archived", "archive": "Archive", "restore": "Restore", "archived": "Conversation archived.", "restored": "Conversation restored.",
-    "archiveError": "Could not change the archive state. Try again.", "teamVersion": "Version {{version}}", "conversationLinks": "Linked conversations",
-    "teamValidated": "Saved and validated", "agents_one": "{{count}} agent", "agents_other": "{{count}} agents", "runLinks": "Execution history",
-    "useTeam": "Use in chat", "teamEmpty": "Create a team or start a chat and let AgentTree design one for the task.",
+    "skillsHelp": "Review and assign skills in the team builder.",
+    "inspector": "Activity inspector",
+    "runtime": "AgentTree runtime",
+    "run": {
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "partial": "Partial delivery",
+      "unavailable": "Unavailable"
+    },
+    "archivedChats": "Archived",
+    "archive": "Archive",
+    "restore": "Restore",
+    "archived": "Conversation archived.",
+    "restored": "Conversation restored.",
+    "archiveError": "Could not change the archive state. Try again.",
+    "teamVersion": "Version {{version}}",
+    "conversationLinks": "Linked conversations",
+    "teamValidated": "Saved and validated",
+    "agents_one": "{{count}} agent",
+    "agents_other": "{{count}} agents",
+    "runLinks": "Execution history",
+    "useTeam": "Use in chat",
+    "teamEmpty": "Create a team or start a chat and let AgentTree design one for the task.",
     "pendingFiles": "Still waiting to upload {{names}}",
     "researchAttempts": "External research · {{queries}} searches · {{checked}} pages attempted · {{sources}} distinct sources extracted",
     "teams": "Teams",
@@ -35,6 +83,7 @@
       "preferences": "Preferences",
       "accountApiKeys": "Account & API Keys",
       "toolsMcp": "Tools & MCP",
+      "templates": "Templates",
       "learningMemory": "Learning & Memory",
       "runtimeSettings": "Runtime Settings",
       "expand": "Expand settings",
@@ -120,7 +169,9 @@
       "waiting": "Waiting",
       "pending": "Pending",
       "failed": "Failed"
-    }
+    },
+    "directAnswer": "Fast mode — answered directly",
+    "directAnswerTag": "Direct answer"
   },
   "teamLifecycle": {
     "title": "Team lifecycle",
@@ -332,15 +383,135 @@
     "renamed": "Conversation renamed.",
     "changeError": "The change could not be saved. Refresh your history and try again."
   },
+  "learningDash": {
+    "settingsButton": "Learning Settings",
+    "settingsDescription": "Configure memory retention, research mode, sufficiency gates, and vector indexing policy.",
+    "health": {
+      "stripLabel": "Live learning engine health",
+      "searchEngine": "Search Engine",
+      "embeddingModel": "Embedding Model",
+      "retrievalSpeed": "Retrieval Speed",
+      "ready": "Ready",
+      "unavailable": "Unavailable",
+      "unconfigured": "Unconfigured",
+      "disabled": "Disabled",
+      "fallbackReady": "Fallback Ready",
+      "researchEnabled": "External research active",
+      "researchPaused": "External research off",
+      "noEmbeddingModel": "No embedding model configured",
+      "indexedQueue": "{{ready}}/{{total}} Indexed · Queue {{queue}}",
+      "vectorOnline": "Embedding service ready",
+      "vectorOffline": "Embedding service unavailable",
+      "queriesInWindow": "{{count}} queries in last 300s",
+      "noRecentTraffic": "No retrieval traffic in last 300s"
+    },
+    "kpi": {
+      "sectionLabel": "Learning key metrics",
+      "verifiedKnowledge": "Verified Knowledge",
+      "verifiedMeta": "{{sources}} verified sources",
+      "knowledgeReused": "Knowledge Reused",
+      "reusedMeta": "Verified items reused in designs",
+      "domainsLearned": "Domains Learned",
+      "domainsMeta": "Domains with stored knowledge",
+      "teamExperiences": "Team Experiences",
+      "experiencesMeta": "Retained team designs & outcomes",
+      "executedCount": "Executed {{count}}",
+      "needsReviewCount": "Needs Review {{count}}",
+      "generatedCount": "Generated {{count}}"
+    },
+    "origin": {
+      "title": "Knowledge Origin Breakdown",
+      "subtitle": "How recent learning sessions sourced verified evidence",
+      "labels": {
+        "internal": "Internal Reuse Only",
+        "mixed": "Mixed (Internal + Web)",
+        "external": "External Web Research",
+        "none": "No Evidence / Gate Blocked"
+      },
+      "short": {
+        "internal": "Internal Reuse · {{queries}} Queries",
+        "mixed": "Mixed · {{queries}} Queries",
+        "external": "External · {{queries}} Queries",
+        "none": "No Evidence · {{queries}} Queries"
+      },
+      "gateNote": "A Gate block prevents the Architect from guessing or hallucinating when verified evidence does not meet required domain criteria."
+    },
+    "recent": {
+      "title": "Recent Verified Sessions",
+      "subtitle": "Latest sufficiency checks and knowledge reuse outcomes",
+      "viewAll": "View all",
+      "coverage": "Coverage {{percent}}%",
+      "empty": "No learning sessions recorded yet."
+    },
+    "domains": {
+      "title": "Domain Readiness Grid",
+      "subtitle": "Select any domain to inspect its verified knowledge evidence",
+      "stored": "Stored",
+      "reused": "Reused",
+      "gaps": "Gaps",
+      "gapsCount": "{{count}} gaps",
+      "noGaps": "No observed gaps",
+      "sourcesCount": "{{count}} sources",
+      "empty": "No domain knowledge stored yet."
+    },
+    "knowledge": {
+      "reusedOnly": "Reused > 0 only",
+      "filteredByDomain": "Filtered by domain: {{domain}}",
+      "noMatches": "No verified knowledge matches the current filters.",
+      "primarySource": "Primary Source",
+      "vectorReady": "Vector Ready ({{dims}}d)",
+      "vectorQueued": "Queued",
+      "reusedCount": "Reused {{count}}×",
+      "verificationProof": "Verification Proof",
+      "proofPolicy": "Policy",
+      "proofVerdict": "Verdict",
+      "proofModel": "Embedding Model",
+      "proofHash": "Content Hash"
+    },
+    "teamMemory": {
+      "poorFilterNotice": "Teams marked Needs Review (Poor) or Excluded are automatically filtered out and will not be reused as design references."
+    },
+    "patterns": {
+      "title": "Learned Team Patterns",
+      "description": "Team Patterns are structural templates automatically extracted when multiple teams in the same domain succeed repeatedly.",
+      "emptyTitle": "No crystallized Team Patterns yet",
+      "emptyHint": "Patterns are extracted automatically once multiple teams in the same domain complete successfully and pass validation.",
+      "progressExecuted": "{{count}} Executed teams",
+      "progressValidated": "{{count}} Validated teams",
+      "progressDomains": "{{count}} Active domains"
+    },
+    "activity": {
+      "filterLabel": "Filter learning sessions",
+      "filters": {
+        "all": "All",
+        "ready": "Passed (READY)",
+        "reused": "Internal / Mixed",
+        "blocked": "Blocked (BLOCKED)"
+      },
+      "empty": "No sessions match this filter.",
+      "colTime": "Time",
+      "colTopic": "Session / Domain",
+      "colStatus": "Gate Status",
+      "colCoverage": "Coverage",
+      "colOrigin": "Origin & Queries",
+      "colRetainedReused": "Saved / Reused",
+      "colDuration": "Duration",
+      "retainedReusedCell": "+{{saved}} saved · {{used}} reused",
+      "queries": "Search Queries",
+      "retainedReused": "Saved / Reused",
+      "termination": "Termination Reason",
+      "blockedGateHint": "Current gate requires 100% coverage across all critical sub-requirements with zero conflicts."
+    }
+  },
   "globalProduct": {
     "learningTitle": "AgentTree Learning Center",
     "learningViews": {
       "overview": "Overview",
-      "experience": "Experiences",
+      "experience": "Team Memory",
       "knowledge": "Knowledge Base",
       "patterns": "Team Patterns",
       "readiness": "Knowledge Map",
-      "activity": "Learning History"
+      "activity": "Activity & Audit Log"
     },
     "monitorViews": {
       "overview": "Overview",
@@ -1204,68 +1375,6 @@
       "provider": "Ask the connection owner to check its credentials and connection status.",
       "generic": "Review the run activity for the last completed step."
     }
-  },
-  "teamSave": {
-    "title": "Save Team",
-    "lifecycle": "Team status",
-    "draft": "Save as Draft",
-    "ready": "Save & Activate",
-    "draftHelp": "Keep the team editable in Draft.",
-    "readyHelp": "Approve the reviewed team so it can run.",
-    "destination": "Open after saving",
-    "destinations": {
-      "teams": "Teams Library",
-      "overview": "Team Overview",
-      "builder": "Visual Builder",
-      "playground": "Playground",
-      "chat": "AI Chat"
-    },
-    "draftPreserved": "Your Draft was saved.",
-    "openReview": "Resolve Draft readiness",
-    "draftSuccess": "{{name}} saved as Draft.",
-    "readySuccess": "{{name}} is Ready.",
-    "stage": {
-      "checking": "Checking the current server revision…",
-      "saving": "Saving the Draft…",
-      "validating": "Validating the saved Draft…",
-      "approving": "Approving the reviewed team…",
-      "draft": "Activation needs attention. Review the details or try again.",
-      "ready": "Team is Ready.",
-      "error": "The team could not be saved.",
-      "uncertain": "The result could not be confirmed. Trying again will first check the server for this team.",
-      "changed": "A saved version differs from this proposal. Review the current team before approving it."
-    }
-  },
-  "monitor44": {
-    "description": "Infrastructure, workloads and team activity in one view.",
-    "system": "System health",
-    "workload": "Workload",
-    "sample": "Last sample",
-    "operational": "Operational",
-    "degraded": "Degraded",
-    "unavailable": "Unavailable",
-    "unknown": "Unknown",
-    "busy": "Busy",
-    "idle": "Idle",
-    "stale": "Last sample may be stale",
-    "conceptual": "Connections show related components. Traffic is shown separately.",
-    "streams": "Event streams",
-    "currentSchema": "Current schema {{version}}",
-    "expectedSchema": "Expected schema {{version}}",
-    "teams": "Team activity",
-    "pickRun": "Inspect a Run",
-    "currentVersion": "Current team configuration",
-    "pinnedVersion": "Configuration captured by this Run",
-    "teamWork": "{{running}} active · {{queued}} queued",
-    "noActiveRuns": "No active Runs",
-    "runIndexUnavailable": "Team workload is unavailable.",
-    "runIndexBound": "Showing a limited sample of active and queued Runs.",
-    "evidenceUnavailable": "The selected Run or its team configuration is unavailable.",
-    "evidenceBound": "The event sample is incomplete. Live agent indicators are paused.",
-    "waiting": "Waiting for a Provider",
-    "cooldownDetails": "Cooldowns and circuits",
-    "moreEvents": "More recent events",
-    "noQualification": "No qualification jobs in this sample."
   },
   "teamSave": {
     "title": "Save Team",
@@ -2448,6 +2557,9 @@
   "templateSetupV1": {
     "title": "Set up your Tree",
     "description": "Connect verified models, resolve this Template's Tool requirements, and review readiness.",
+    "lockedTitle": "This team is Ready and version-locked (v{{version}})",
+    "lockedDescription": "Ready versions cannot be edited directly here. To change Models, Agents, or Tools, open Visual Builder or Advanced Tree Editor to create a new draft version.",
+    "openTeamDetails": "Open team details",
     "backToTemplates": "Back to Templates",
     "advancedEdit": "Advanced Tree Editor",
     "editAgent": "Edit Agent",
@@ -2557,7 +2669,8 @@
     "selectMcpTools": "Select which discovered MCP tools this Agent may use.",
     "noMcpToolsFound": "This server returned no tools. Check its URL and server configuration, then try discovery again.",
     "agentProvider": "Provider",
-    "agentModel": "Model"
+    "agentModel": "Model",
+    "applyModelToAll": "Apply model to all agents"
   },
   "usersV2": {
     "description": "Manage accounts, feature permissions, and Tree access from one place."
@@ -2676,7 +2789,8 @@
     "chat": "Chat",
     "apps": "Apps",
     "administration": "Administration",
-    "comingSoonBadge": "Coming Soon"
+    "comingSoonBadge": "Coming Soon",
+    "teams": "Teams"
   },
   "common": {
     "refresh": "Refresh",
@@ -2700,7 +2814,8 @@
     "lastChecked": "Last checked",
     "technicalDetails": "Technical Details",
     "close": "Close",
-    "search": "Search"
+    "search": "Search",
+    "error": "Something went wrong"
   },
   "status": {
     "draft": "Draft",
@@ -3351,11 +3466,11 @@
     "flowNote": "Conceptual only. AgentTree does not currently learn from Runs, adapt Templates, or retrain provider models.",
     "cards": {
       "experience": {
-    "monitor": {
-      "active_cases": "Active cases",
-      "archived_cases": "Archived cases",
-      "in_progress": "Learning jobs in progress"
-    },
+        "monitor": {
+          "active_cases": "Active cases",
+          "archived_cases": "Archived cases",
+          "in_progress": "Learning jobs in progress"
+        },
         "title": "Experience Store",
         "description": "Learn from previous Tree Runs, traces, and outcomes."
       },
@@ -3927,7 +4042,8 @@
     "focusCanvas": "Focus Canvas",
     "exitFocus": "Exit focus",
     "edgeDeleteTitle": "Remove this relationship?",
-    "edgeDeleteHelp": "The Tree configuration will be updated. The connected Agents and shared resources will remain."
+    "edgeDeleteHelp": "The Tree configuration will be updated. The connected Agents and shared resources will remain.",
+    "appliedModelToAll": "Applied model to all {{count}} agents."
   },
   "playground": {
     "validDraft": "Valid configuration · Draft",
@@ -4130,9 +4246,18 @@
         "category": "Failure category"
       },
       "actions": {
-        "tokenRejected": {"title": "Token budget rejected", "help": "AgentTree preserved prior work and stopped this request before sending it."},
-        "contextCompacted": {"title": "Identical review evidence consolidated", "help": "The review retains each distinct output and references identical copies."},
-        "modelSwitch": {"title": "Model switched", "help": "AgentTree continued the same decision with a qualified alternative on the same connection."},
+        "tokenRejected": {
+          "title": "Token budget rejected",
+          "help": "AgentTree preserved prior work and stopped this request before sending it."
+        },
+        "contextCompacted": {
+          "title": "Identical review evidence consolidated",
+          "help": "The review retains each distinct output and references identical copies."
+        },
+        "modelSwitch": {
+          "title": "Model switched",
+          "help": "AgentTree continued the same decision with a qualified alternative on the same connection."
+        },
         "queued": {
           "title": "Execution queued",
           "help": "Waiting for the runtime to accept the task."
@@ -4737,7 +4862,12 @@
       "summarize": "Please summarize this information: ",
       "explain": "Please explain this in simple terms: ",
       "plan": "Please help me plan the steps for: "
-    }
+    },
+    "readOnlyBadge": "Read-only",
+    "readOnlyTitle": "Original Team is no longer available",
+    "readOnlyHint": "You can read the full conversation history below, but new messages cannot be sent in this chat. Start a new chat or choose another Team to continue.",
+    "chooseAnotherTeam": "Choose another Team",
+    "unavailableNoReply": "This turn did not finish before its original Team was removed."
   },
   "chatProgress": {
     "activity": "Activity",
@@ -4787,7 +4917,10 @@
       "completed": "Finished the task",
       "failed": "Couldn’t finish the task",
       "cancelled": "Stopped the task"
-    }
+    },
+    "waitingProviderSeconds": "Waiting for provider quota (~{{seconds}}s)…",
+    "retryAfterHint": "Provider rate-limit cooldown: try again in ~{{seconds}}s.",
+    "deliveryWarning": "Delivered best available answer with review notes; inspect Run details for full context."
   },
   "chatUi": {
     "openChat": "Open chat",
@@ -5132,6 +5265,24 @@
     "policyHelp": "Control whether Studio uses experience or public research and set the retrieval budgets.",
     "savePolicy": "Save learning settings",
     "savedPolicy": "Learning settings saved.",
+    "searchProvider": {
+      "label": "External Search Provider",
+      "searxngOption": "SearXNG (Default · Free)",
+      "braveOption": "Brave Search API (2,000 free/mo · Paid plans)",
+      "help": "SearXNG runs locally in Docker at zero cost. Brave Search API is optional BYOK for high-reliability web search.",
+      "fallbackLabel": "Auto-Fallback to Secondary Search Provider",
+      "fallbackHelp": "Automatically switch between SearXNG and Brave Search API when the primary provider hits rate limits (429/402) or upstream outages.",
+      "braveKeyLabel": "Brave Search API Key (Encrypted · Write-Only)",
+      "keyConfigured": "Configured",
+      "keyNotConfigured": "Not configured",
+      "keyPlaceholder": "Enter Brave Search API Key (BSA...)",
+      "keyReplacePlaceholder": "Enter new API Key to replace stored key",
+      "saveKey": "Save Key",
+      "clearKey": "Clear Key",
+      "keySaved": "Brave Search API Key encrypted and saved.",
+      "keyCleared": "Brave Search API Key removed.",
+      "braveKeyHelp": "Stored encrypted using Studio secret encryption and never returned in plaintext."
+    },
     "state": {
       "generated": "Generated",
       "approved": "Approved",
@@ -5182,7 +5333,7 @@
       "request_seconds": "Public request limit (seconds)",
       "response_bytes": "Maximum page size (bytes)",
       "research_iterations": "Maximum research rounds",
-    "freshness_days": "Public evidence freshness (days)"
+      "freshness_days": "Public evidence freshness (days)"
     },
     "readiness": {
       "ready": "Search service is reachable. Research requires consent for each proposal.",
@@ -5223,5 +5374,8 @@
       "offline_delivery": "offline design",
       "load_testing": "load testing"
     }
+  },
+  "toolCatalogV1": {
+    "manageSecrets": "Manage secrets"
   }
 }

@@ -199,6 +199,9 @@ class RunService:
                     "studio_run_id": run.id,
                     "allow_direct_correction": run.invocation_source == "user_chat",
                     **({"require_team_execution": True} if caller_metadata.get("_require_team_execution") is True else {}),
+                    **({"chat_session_id": caller_metadata["chat_session_id"]} if caller_metadata.get("chat_session_id") else {}),
+                    **({"_chat_time_budget": True} if caller_metadata.get("_chat_time_budget") is True else {}),
+                    **({"disable_manager_fallback": True} if caller_metadata.get("disable_manager_fallback") is True else {}),
                     "tree_id": tree.id,
                     "tree_version_id": version.id,
                     "invocation_source": run.invocation_source,
@@ -287,9 +290,15 @@ class RunService:
                 serialized_state = {**(serialized_state or {}), "termination_reason": "deadline",
                                     "candidate_selection": result.metadata.get("candidate_selection")}
             if (result.status.value == "failed" or not result.success) and stop_reason:
+                review_fb = (
+                    result.final_review.feedback.strip()[:600]
+                    if getattr(result, "final_review", None) and getattr(result.final_review, "feedback", None)
+                    else None
+                )
                 serialized_state = {
                     **(serialized_state or {}),
                     "failure_reason": stop_reason,
+                    **({"review_feedback": review_fb} if review_fb else {}),
                     **({"subtask_revision_exhausted": True,
                         "exhausted_subtask_ids": list(result.metadata.get("exhausted_subtask_ids") or ())}
                        if result.metadata.get("subtask_revision_exhausted") else {}),
@@ -348,7 +357,11 @@ class RunService:
                     run.error_code = "ROOT_REVIEW_FAILED"
                     run.error_message = "Required manager work is missing or incomplete; inspect Execution Trace"
                 elif error_type == "NoUsableResult":
-                    run.error_message = "No coherent result was available for delivery"
+                    run.error_message = (
+                        "This team could not deliver a verified response for this request "
+                        "(its specialized instructions or scope may not match the task). "
+                        "Try switching to a general team or starting a new chat."
+                    )
                 elif is_partial:
                     run.error_message = "Final requirements remain unresolved. Reviewed partial work is available."
                 if is_partial and self._execution is not None:
@@ -405,6 +418,18 @@ class RunService:
                         run.error_code = "FINAL_REVIEW_LIMIT"
                     elif run.error_code == "EXECUTION_ERROR" and diagnostic.get("stop_reason") == "execution_budget_exhausted":
                         run.error_code = "RUN_TIMEOUT"
+                    if run.error_code == "PROVIDER_RATE_LIMIT":
+                        raw_ra = (
+                            diagnostic.get("retry_after_seconds")
+                            or diagnostic.get("wait_seconds")
+                            or (diagnostic.get("rate_limit") or {}).get("retry_after")
+                        )
+                        if isinstance(raw_ra, (int, float)) and not isinstance(raw_ra, bool) and raw_ra > 0:
+                            retry_secs = max(1, int(round(float(raw_ra))))
+                            run.metrics_json = {**(run.metrics_json or {}), "retry_after_seconds": retry_secs}
+                            if "retry after" not in (run.error_message or "").casefold():
+                                base_msg = (run.error_message or "Provider rate limit exceeded").rstrip(".")
+                                run.error_message = f"{base_msg}; retry after ~{retry_secs}s"
                 self._ensure_terminal_event(run)
                 finished = datetime.now(timezone.utc)
                 run.finished_at = finished
@@ -474,6 +499,9 @@ class RunService:
         if result.status.value == "partial" and result.partial_output:
             response["partial_output"] = result.partial_output
             response["partial_delivery"] = result.metadata.get("partial_delivery", {})
+        if result.metadata.get("delivery_warning"):
+            response["review_status"] = result.metadata.get("review_status", "delivered_with_warnings")
+            response["delivery_warning"] = result.metadata["delivery_warning"]
         return response
 
     def _drain_core_events(self, run: Run, handle, bundle: RuntimeBundle) -> None:
@@ -528,6 +556,18 @@ class RunService:
                     run.error_message = descriptions[reason]
                     if reason == "estimate_exceeds_limit":
                         run.error_code = "PROVIDER_TOKEN_BUDGET"
+                if run.error_code == "PROVIDER_RATE_LIMIT":
+                    raw_ra = (
+                        event.metadata.get("retry_after_seconds")
+                        or event.metadata.get("wait_seconds")
+                        or (event.metadata.get("rate_limit") or {}).get("retry_after")
+                    )
+                    if isinstance(raw_ra, (int, float)) and not isinstance(raw_ra, bool) and raw_ra > 0:
+                        retry_secs = max(1, int(round(float(raw_ra))))
+                        run.metrics_json = {**(run.metrics_json or {}), "retry_after_seconds": retry_secs}
+                        if "retry after" not in (run.error_message or "").casefold():
+                            base_msg = (run.error_message or "Provider rate limit exceeded").rstrip(".")
+                            run.error_message = f"{base_msg}; retry after ~{retry_secs}s"
 
     def _latest_core_sequence(self, run: Run) -> int:
         return self._database.scalar(select(func.max(TraceEvent.core_sequence)).where(
@@ -689,6 +729,18 @@ class RunService:
                 # Core background handles intentionally retain only a safe
                 # failure class name, never SDK payloads or credential text.
                 if isinstance(item, kind) or str(item) == kind.__name__:
+                    if kind is ProviderRateLimitError:
+                        diag = getattr(item, "traffic_diagnostic", None) or {}
+                        raw_ra = getattr(item, "retry_after", None)
+                        if raw_ra is None and isinstance(diag, dict):
+                            raw_ra = (
+                                diag.get("retry_after_seconds")
+                                or diag.get("wait_seconds")
+                                or (diag.get("rate_limit") or {}).get("retry_after")
+                            )
+                        if isinstance(raw_ra, (int, float)) and not isinstance(raw_ra, bool) and raw_ra > 0:
+                            retry_secs = max(1, int(round(float(raw_ra))))
+                            return code, f"{message}; retry after ~{retry_secs}s"
                     return code, message
         if any(str(item) == "FinalReviewFailed" for item in chain):
             return "EXECUTION_ERROR", "Stored final review could not be recovered; inspect Execution Trace"

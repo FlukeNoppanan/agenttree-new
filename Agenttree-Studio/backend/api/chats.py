@@ -58,14 +58,18 @@ class MessageCreate(BaseModel):
     retry_of_assistant_id: UUID | None = None
     share_attachments_with_cloud: bool = False
 
-def owned(database, user, session_id, *, require_tree_access=True, lock=True):
+def owned(database, user, session_id, *, require_tree_access=True, allow_deleted_tree=False, lock=True):
     query = select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
     item = database.scalar(query.with_for_update() if lock else query)
     if item is None:
         raise HTTPException(404, "Chat is not available")
     primary = item.assistant_json is not None
-    if require_tree_access and not primary and (not item.tree_id or not AuthService(database).can_use_tree(user, item.tree_id)):
-        raise HTTPException(404, "Chat Tree is not available")
+    if require_tree_access and not primary:
+        if item.tree_id is None:
+            if not allow_deleted_tree:
+                raise HTTPException(404, "Chat Tree is not available")
+        elif not AuthService(database).can_use_tree(user, item.tree_id):
+            raise HTTPException(404, "Chat Tree is not available")
     return item
 
 
@@ -131,10 +135,35 @@ def read(item, database):
         if (state.get("orchestration_plan") or {}).get("status") == "no_manager":
             code = "NO_MATCHING_AGENT"
         partial = (run.output_json or {}).get("partial_delivery") if run and run.status == "failed" and run.final_status == "partial" else None
-        return {**message, "attachments": by_run.get(message.get("run_id"), []), "failure_code": code,
-                **({"partial_delivery": partial} if partial is not None else {})}
+        delivery_warning = (run.output_json or {}).get("delivery_warning") if run and isinstance(run.output_json, dict) else None
+        review_status = (run.output_json or {}).get("review_status") if run and isinstance(run.output_json, dict) else None
+        retry_after = (
+            (run.metrics_json or {}).get("retry_after_seconds")
+            if run and code == "PROVIDER_RATE_LIMIT" and isinstance(run.metrics_json, dict)
+            else None
+        )
+        normalized = message
+        if (
+            item.assistant_json is None
+            and item.tree_id is None
+            and message.get("role") == "assistant"
+            and message.get("status") == "running"
+            and run is None
+        ):
+            normalized = {**message, "status": "completed" if message.get("text") else "unavailable"}
+        return {
+            **normalized,
+            "attachments": by_run.get(message.get("run_id"), []),
+            "failure_code": code,
+            **({"partial_delivery": partial} if partial is not None else {}),
+            **({"delivery_warning": delivery_warning, "review_status": review_status or "delivered_with_warnings"}
+               if delivery_warning is not None else {}),
+            **({"retry_after_seconds": retry_after} if retry_after is not None else {}),
+        }
     attached_ids = {identifier for message in item.messages_json for identifier in message.get("upload_ids", [])}
+    read_only = item.assistant_json is None and item.tree_id is None
     return {"id": item.id, "tree_id": item.tree_id, "title": item.title,
+            "available": not read_only, "read_only": read_only,
             "pending_uploads": [upload for identifier, upload in uploads.items() if identifier not in attached_ids],
             "messages": [message_read(message) for message in item.messages_json], "active_run_id": item.active_run_id,
             "created_at": item.created_at, "updated_at": item.updated_at,
@@ -165,7 +194,8 @@ def list_sessions(database, user, offset, query, archived, tree_id=None, *, prim
                        "updated_at": item.updated_at,
                        "has_active_run": (state is not None and state not in TERMINAL) or bool((item.assistant_json or {}).get("active")),
                        "available": item.assistant_json is not None or
-                                    bool(item.tree_id and AuthService(database).can_use_tree(user, item.tree_id))}
+                                    bool(item.tree_id and AuthService(database).can_use_tree(user, item.tree_id)),
+                       "read_only": item.assistant_json is None and item.tree_id is None}
                       for item, state in rows[:50]], "next_offset": offset + 50 if len(rows) > 50 else None}
 
 @router.post("", status_code=201)
@@ -351,7 +381,7 @@ def assistant_events(session_id: str, turn_id: UUID, request: Request, database:
 
 @router.get("/{session_id}")
 def detail(session_id: str, request: Request, database: Session = Depends(get_db)):
-    item = owned(database, current_user(request, database), session_id, lock=False)
+    item = owned(database, current_user(request, database), session_id, allow_deleted_tree=True, lock=False)
     conversations.sync_run(database, item)
     conversations.expire(database, item)
     if database.new or database.dirty or database.deleted:
@@ -488,9 +518,25 @@ def send(session_id: str, payload: MessageCreate, request: Request, database: Se
     if reserved.rowcount != 1:
         database.rollback(); raise HTTPException(409, "Conversation changed; reload and try again")
     database.refresh(item)
-    run = RunService(database).prepare(item.tree_id, InvocationRequest(input={"input": prompt},
-        execution_mode=payload.execution_mode, metadata={"chat_session_id": item.id, "_chat_context_envelope": bool(uploads or history)}),
-        invocation_source="user_chat", submitted_by_user_id=user.id, commit=False)
+    from backend.services.runtime_policy import resolve as resolve_policy
+    policy_vals = resolve_policy(database)[0]
+    chat_timeout = min(policy_vals["run_seconds"], policy_vals.get("chat_run_seconds", 140))
+    run = RunService(database).prepare(
+        item.tree_id,
+        InvocationRequest(
+            input={"input": prompt},
+            execution_mode=payload.execution_mode,
+            metadata={
+                "chat_session_id": item.id,
+                "_chat_context_envelope": bool(uploads or history),
+                "_chat_time_budget": True,
+            },
+        ),
+        invocation_source="user_chat",
+        submitted_by_user_id=user.id,
+        timeout_seconds=chat_timeout,
+        commit=False,
+    )
     now = datetime.now(timezone.utc)
     item.messages_json = [*item.messages_json,
         {"id": request_id, "role": "user", "text": text, "status": "completed", "mode": payload.execution_mode, "run_id": run.id, **({"upload_ids": upload_ids} if upload_ids else {})},

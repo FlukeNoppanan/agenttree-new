@@ -232,6 +232,133 @@ def _collect_real_tool_registry(db: Session, catalog_tools: dict[str, Any]) -> l
     return entries
 
 
+def _undersized_blueprint_repair_feedback(
+    parsed: dict[str, Any],
+    max_agents: int,
+    exact_agents: int | None,
+) -> str:
+    """Explicit repair prompt when Stage 1 produces fewer than 3 agents."""
+    raw_agents = parsed.get("agents") if isinstance(parsed.get("agents"), list) else []
+    target_count = exact_agents if (exact_agents is not None and 3 <= exact_agents <= max_agents) else min(max_agents, 3)
+    return json.dumps({
+        "validation_errors": [
+            f"Blueprint returned only {len(raw_agents)} agent(s), but AgentTree requires at least 3 agents "
+            f"(1 root, at least 1 manager whose parent is root, and at least 1 specialist whose parent is a manager)."
+        ],
+        "previous_agents": [
+            {
+                "key": a.get("key"),
+                "role": a.get("role"),
+                "parent": a.get("parent"),
+                "name": a.get("name"),
+            }
+            for a in raw_agents if isinstance(a, dict)
+        ],
+        "minimum_agents": 3,
+        "target_agents": target_count,
+        "max_agents": max_agents,
+        "exact_agents": exact_agents,
+        "repair": (
+            "Expand the team into a valid 3-tier hierarchy with at least 3 agents: "
+            "exactly 1 'root' (parent=null), at least 1 'manager' (parent=root key), "
+            "and at least 1 'specialist' (parent=manager key). Keep the original objective and domain."
+        ),
+    }, ensure_ascii=False)
+
+
+def _repair_undersized_blueprint_fallback(
+    parsed: dict[str, Any],
+    brief: str,
+    max_agents: int,
+) -> dict[str, Any]:
+    """Deterministically upgrade a 1- or 2-agent blueprint into a valid 3-agent hierarchy
+    (root -> manager -> specialist) when LLM repair attempts are exhausted."""
+    raw_agents = [dict(a) for a in (parsed.get("agents") or []) if isinstance(a, dict)]
+    if not raw_agents or len(raw_agents) >= 3 or max_agents < 3:
+        return parsed
+
+    def _unique_key(base: str, used: set[str]) -> str:
+        candidate = base
+        idx = 2
+        while candidate in used:
+            candidate = f"{base}_{idx}"
+            idx += 1
+        used.add(candidate)
+        return candidate
+
+    used_keys: set[str] = {str(a.get("key") or "").strip() for a in raw_agents if a.get("key")}
+    roots = [a for a in raw_agents if str(a.get("role") or "").lower() == "root"]
+    managers = [a for a in raw_agents if str(a.get("role") or "").lower() == "manager"]
+    specialists = [a for a in raw_agents if str(a.get("role") or "").lower() == "specialist"]
+
+    team_name = str(parsed.get("name") or "Execution Team").strip()
+    team_desc = str(parsed.get("description") or brief[:160] or "Coordinated multi-agent team").strip()
+
+    if not roots:
+        root_key = _unique_key("root_director", used_keys)
+        root_agent = {
+            "key": root_key,
+            "role": "root",
+            "parent": None,
+            "name": f"{team_name[:40]} Director",
+            "description": f"Directs {team_name}, reviews manager outputs, and delivers the final response.",
+            "responsibilities": ["Coordinate domain workflow and verify final deliverable quality"],
+            "task_summary": f"Orchestrate and finalize outputs for {team_name}.",
+        }
+    else:
+        root_agent = dict(roots[0])
+        root_agent["role"] = "root"
+        root_agent["parent"] = None
+        if not root_agent.get("key"):
+            root_agent["key"] = _unique_key("root_director", used_keys)
+    root_key = str(root_agent["key"])
+
+    if not managers:
+        mgr_key = _unique_key("delivery_manager", used_keys)
+        mgr_agent = {
+            "key": mgr_key,
+            "role": "manager",
+            "parent": root_key,
+            "name": "Delivery Manager",
+            "description": f"Decomposes tasks, reviews specialist deliverables, and integrates results for {team_name}.",
+            "responsibilities": ["Decompose tasks for specialists and review outputs against requirements"],
+            "task_summary": f"Manage task delegation and quality review for {team_name}.",
+        }
+    else:
+        mgr_agent = dict(managers[0])
+        mgr_agent["role"] = "manager"
+        mgr_agent["parent"] = root_key
+        if not mgr_agent.get("key"):
+            mgr_agent["key"] = _unique_key("delivery_manager", used_keys)
+    mgr_key = str(mgr_agent["key"])
+
+    if not specialists:
+        spec_key = _unique_key("domain_specialist", used_keys)
+        spec_agent = {
+            "key": spec_key,
+            "role": "specialist",
+            "parent": mgr_key,
+            "name": "Domain Specialist",
+            "description": f"Executes core analysis and produces verified deliverables for {team_desc[:140]}.",
+            "responsibilities": [f"Produce complete domain outputs for {team_name}"],
+            "task_summary": f"Execute primary domain work for {team_name}.",
+        }
+        repaired_specialists = [spec_agent]
+    else:
+        repaired_specialists = []
+        for sp in specialists:
+            sp_copy = dict(sp)
+            sp_copy["role"] = "specialist"
+            sp_copy["parent"] = mgr_key
+            if not sp_copy.get("key"):
+                sp_copy["key"] = _unique_key("domain_specialist", used_keys)
+            repaired_specialists.append(sp_copy)
+
+    repaired = dict(parsed)
+    repaired["agents"] = [root_agent, mgr_agent, *repaired_specialists]
+    return repaired
+
+
 def _try_extract_full_design_into_stages(
     parsed: dict[str, Any],
     max_agents: int,
@@ -1508,12 +1635,27 @@ def run_multistage_generation(
                     continue
 
                 repair_feedback = None
+                undersized_repair_limit = max(repairs_limit, 2)
+                is_undersized_attempt = False
                 try:
                     cleaned_raw = ta._REASONING.sub("", raw_value, count=1) if isinstance(raw_value, str) else raw_value
                     parsed_dict, _ = normalize_decision_output(cleaned_raw, unwrap_wrappers=False)
                     if len(parsed_dict) == 1 and (k := next(iter(parsed_dict))) in {"team", "team_design", "blueprint", "result", "output"}:
                         parsed_dict, _ = normalize_decision_output(parsed_dict[k], unwrap_wrappers=False)
                     parsed_clean = sanitize_value(parsed_dict, redact)
+
+                    raw_agents_list = parsed_clean.get("agents") if isinstance(parsed_clean, dict) else None
+                    if isinstance(raw_agents_list, list) and 0 < len(raw_agents_list) < 3 and max_agents >= 3:
+                        if s1_repair_count < undersized_repair_limit:
+                            is_undersized_attempt = True
+                            repair_feedback = _undersized_blueprint_repair_feedback(parsed_clean, max_agents, exact_agents)
+                            raise ValueError(
+                                f"Blueprint returned {len(raw_agents_list)} agents; minimum 3 agents "
+                                "(1 root, 1 manager, 1 specialist) required."
+                            )
+                        # Retries exhausted and provider still returned an undersized 1-2 agent team:
+                        # deterministically complete the minimal 3-tier hierarchy (root -> manager -> specialist).
+                        parsed_clean = _repair_undersized_blueprint_fallback(parsed_clean, brief, max_agents)
 
                     # Compatibility path: if a provider returned a complete TeamDesign, split cleanly
                     pre_split = _try_extract_full_design_into_stages(parsed_clean, max_agents, tools_map, brief)
@@ -1544,10 +1686,11 @@ def run_multistage_generation(
                     )
                 except (ValidationError, ValueError, DecisionOutputError, ta.DesignError) as err:
                     s1_repair_count += 1
+                    effective_s1_limit = undersized_repair_limit if is_undersized_attempt else repairs_limit
                     s1_feedback = repair_feedback or f"Fix Blueprint validation error: {str(err)[:300]}"
                     _update_stage(
                         "team_blueprint", "retrying",
-                        summary=f"Blueprint validation error; retrying ({s1_repair_count}/{repairs_limit})...",
+                        summary=f"Blueprint validation error; retrying ({s1_repair_count}/{effective_s1_limit})...",
                         provider_name=active_architect.provider_type, model_id=active_architect.model_id,
                         token_usage=usage_info,
                         retry_record=StageRetryRecord(
@@ -1556,7 +1699,7 @@ def run_multistage_generation(
                         ),
                         attempt_num=total_attempts,
                     )
-                    if s1_repair_count > repairs_limit:
+                    if s1_repair_count > effective_s1_limit:
                         _update_stage(
                             "team_blueprint", "failed",
                             summary=f"Team Blueprint validation failed: {str(err)[:200]}",

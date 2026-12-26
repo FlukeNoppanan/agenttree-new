@@ -1,24 +1,71 @@
 {
   "chatFirst": {
-    "tryPreview": "ลองหน้าแชตใหม่", "legacy": "พื้นที่ทำงานเดิม", "navigation": "เมนูหลัก",
-    "search": "ค้นหาแชต", "conversations": "บทสนทนา", "multiAgent": "จัดการทีม", "advanced": "เครื่องมือขั้นสูง",
-    "headline": "วันนี้อยากทำอะไร?", "intro": "เริ่มได้ด้วยข้อความเดียว หากงานต้องใช้หลายบทบาท AgentTree จะช่วยจัดทีมให้",
-    "options": "ตัวเลือกทีมและการทำงาน", "scopeHelp": "กำหนดสิทธิ์การเรียนรู้และการใช้เครื่องมือเมื่ออนุญาตให้ทีมเริ่มงาน",
-    "composerHint": "Enter เพื่อส่ง · Shift + Enter เพื่อขึ้นบรรทัดใหม่", "processing": "กำลังอ่านไฟล์แนบ",
-    "account": "บัญชี", "users": "ผู้ใช้", "observatory": "ศูนย์ตรวจสอบระบบ", "general": "ทั่วไป",
-    "models": "Model ของผู้ช่วยหลัก", "providers": "Provider และผลการรับรอง", "execution": "นโยบายการทำงาน", "learning": "นโยบายการเรียนรู้และหลักฐาน",
-    "providerManagement": "Provider และ Model", "providerPolicy": "ขีดจำกัดและนโยบาย Fallback ของ Provider", "providerModelPolicy": "Context และขีดจำกัด Token ของ Model",
-    "providerDisabled": "ปิดใช้งาน Provider แล้ว", "providerEnabled": "เปิดใช้งาน Provider แล้ว ตรวจสอบการเชื่อมต่อเพื่อให้เลือก Model ได้อีกครั้ง",
-    "enableProvider": "เปิดใช้งาน Provider", "disableProvider": "ปิดใช้งาน Provider", "addProviderKey": "เพิ่ม API Key ใหม่", "providerKeyName": "ชื่อสำหรับจัดเก็บ API Key", "providerKeyValue": "API Key ของ Provider",
-    "apiKeys": "API Key ของฉัน", "savedSecrets": "ข้อมูลลับที่บันทึกไว้", "gettingStarted": "เริ่มต้นใช้งาน", "systemConfiguration": "การตั้งค่าระบบ",
-    "capabilities": "ขีดความสามารถ", "keys": "API Key และข้อมูลลับ", "privacy": "ความเป็นส่วนตัวและความปลอดภัย", "tools": "เครื่องมือและการเชื่อมต่อ", "skills": "ทักษะของ Agent",
+    "tryPreview": "ลองหน้าแชตใหม่",
+    "legacy": "พื้นที่ทำงานเดิม",
+    "navigation": "เมนูหลัก",
+    "resizeSidebar": "ปรับความกว้างแถบด้านข้าง",
+    "resizeSidebarHint": "ลากเพื่อปรับความกว้าง (220–360px) · ดับเบิลคลิกเพื่อคืนค่าเริ่มต้น",
+    "search": "ค้นหาแชต",
+    "conversations": "บทสนทนา",
+    "multiAgent": "จัดการทีม",
+    "advanced": "เครื่องมือขั้นสูง",
+    "headline": "วันนี้อยากทำอะไร?",
+    "intro": "เริ่มได้ด้วยข้อความเดียว หากงานต้องใช้หลายบทบาท AgentTree จะช่วยจัดทีมให้",
+    "options": "ตัวเลือกทีมและการทำงาน",
+    "scopeHelp": "กำหนดสิทธิ์การเรียนรู้และการใช้เครื่องมือเมื่ออนุญาตให้ทีมเริ่มงาน",
+    "composerHint": "Enter เพื่อส่ง · Shift + Enter เพื่อขึ้นบรรทัดใหม่",
+    "processing": "กำลังอ่านไฟล์แนบ",
+    "account": "บัญชี",
+    "users": "ผู้ใช้",
+    "observatory": "ศูนย์ตรวจสอบระบบ",
+    "general": "ทั่วไป",
+    "models": "Model ของผู้ช่วยหลัก",
+    "providers": "Provider และผลการรับรอง",
+    "execution": "นโยบายการทำงาน",
+    "learning": "นโยบายการเรียนรู้และหลักฐาน",
+    "providerManagement": "Provider และ Model",
+    "providerPolicy": "ขีดจำกัดและนโยบาย Fallback ของ Provider",
+    "providerModelPolicy": "Context และขีดจำกัด Token ของ Model",
+    "providerDisabled": "ปิดใช้งาน Provider แล้ว",
+    "providerEnabled": "เปิดใช้งาน Provider แล้ว ตรวจสอบการเชื่อมต่อเพื่อให้เลือก Model ได้อีกครั้ง",
+    "enableProvider": "เปิดใช้งาน Provider",
+    "disableProvider": "ปิดใช้งาน Provider",
+    "addProviderKey": "เพิ่ม API Key ใหม่",
+    "providerKeyName": "ชื่อสำหรับจัดเก็บ API Key",
+    "providerKeyValue": "API Key ของ Provider",
+    "apiKeys": "API Key ของฉัน",
+    "savedSecrets": "ข้อมูลลับที่บันทึกไว้",
+    "gettingStarted": "เริ่มต้นใช้งาน",
+    "systemConfiguration": "การตั้งค่าระบบ",
+    "capabilities": "ขีดความสามารถ",
+    "keys": "API Key และข้อมูลลับ",
+    "privacy": "ความเป็นส่วนตัวและความปลอดภัย",
+    "tools": "เครื่องมือและการเชื่อมต่อ",
+    "skills": "ทักษะของ Agent",
     "toolsHelp": "จัดการการเชื่อมต่อเครื่องมือ สิทธิ์ และ MCP ที่ใช้ได้ในพื้นที่ทำงาน",
-    "skillsHelp": "ตรวจและกำหนดทักษะผ่านหน้าจัดการทีม", "inspector": "รายละเอียดกิจกรรม",
-    "runtime": "สถานะจาก AgentTree", "run": {"completed": "เสร็จแล้ว", "failed": "ล้มเหลว", "cancelled": "ยกเลิกแล้ว", "partial": "ส่งมอบบางส่วน"},
-    "archivedChats": "เก็บถาวร", "archive": "เก็บถาวร", "restore": "นำกลับ", "archived": "เก็บบทสนทนาแล้ว", "restored": "นำบทสนทนากลับแล้ว",
-    "archiveError": "เปลี่ยนสถานะเก็บถาวรไม่ได้ กรุณาลองอีกครั้ง", "teamVersion": "รุ่น {{version}}", "conversationLinks": "บทสนทนาที่เชื่อมอยู่",
-    "teamValidated": "บันทึกและตรวจโครงสร้างแล้ว", "agents_other": "Agent {{count}} ตัว", "runLinks": "ประวัติการทำงาน",
-    "useTeam": "ใช้ในแชต", "teamEmpty": "สร้างทีมเองหรือเริ่มแชตแล้วให้ AgentTree ออกแบบทีมตามโจทย์",
+    "skillsHelp": "ตรวจและกำหนดทักษะผ่านหน้าจัดการทีม",
+    "inspector": "รายละเอียดกิจกรรม",
+    "runtime": "สถานะจาก AgentTree",
+    "run": {
+      "completed": "เสร็จแล้ว",
+      "failed": "ล้มเหลว",
+      "cancelled": "ยกเลิกแล้ว",
+      "partial": "ส่งมอบบางส่วน",
+      "unavailable": "ไม่พร้อมใช้งาน"
+    },
+    "archivedChats": "เก็บถาวร",
+    "archive": "เก็บถาวร",
+    "restore": "นำกลับ",
+    "archived": "เก็บบทสนทนาแล้ว",
+    "restored": "นำบทสนทนากลับแล้ว",
+    "archiveError": "เปลี่ยนสถานะเก็บถาวรไม่ได้ กรุณาลองอีกครั้ง",
+    "teamVersion": "รุ่น {{version}}",
+    "conversationLinks": "บทสนทนาที่เชื่อมอยู่",
+    "teamValidated": "บันทึกและตรวจโครงสร้างแล้ว",
+    "agents_other": "Agent {{count}} ตัว",
+    "runLinks": "ประวัติการทำงาน",
+    "useTeam": "ใช้ในแชต",
+    "teamEmpty": "สร้างทีมเองหรือเริ่มแชตแล้วให้ AgentTree ออกแบบทีมตามโจทย์",
     "pendingFiles": "ไฟล์ที่ยังอัปโหลดไม่สำเร็จ {{names}}",
     "researchAttempts": "ค้นคว้าภายนอก {{queries}} ครั้ง · พยายามเปิด {{checked}} หน้า · ดึงเนื้อหาจาก {{sources}} แหล่ง",
     "teams": "ทีม AI",
@@ -35,6 +82,7 @@
       "preferences": "การตั้งค่าการใช้งาน",
       "accountApiKeys": "บัญชีและ API Key",
       "toolsMcp": "เครื่องมือและ MCP",
+      "templates": "Template ทีม",
       "learningMemory": "การเรียนรู้และความจำ",
       "runtimeSettings": "การตั้งค่า Runtime",
       "expand": "ขยายหน้าต่างการตั้งค่า",
@@ -119,7 +167,9 @@
       "waiting": "รอคิว",
       "pending": "รอดำเนินการ",
       "failed": "ไม่สำเร็จ"
-    }
+    },
+    "directAnswer": "โหมดเร็ว — ตอบโดยตรงจาก Root",
+    "directAnswerTag": "ตอบตรง"
   },
   "teamLifecycle": {
     "title": "วงจรทีม",
@@ -329,12 +379,132 @@
     "renamed": "บันทึกชื่อการสนทนาแล้ว",
     "changeError": "บันทึกการเปลี่ยนแปลงไม่สำเร็จ โหลดประวัติใหม่แล้วลองอีกครั้ง"
   },
+  "learningDash": {
+    "settingsButton": "ตั้งค่าการเรียนรู้",
+    "settingsDescription": "กำหนดนโยบายการเก็บความรู้ โหมดค้นคว้า เกณฑ์ความเพียงพอ (Gate) และดัชนี Vector",
+    "health": {
+      "stripLabel": "สถานะเครื่องยนต์การเรียนรู้แบบเรียลไทม์",
+      "searchEngine": "ระบบค้นหา (Search Engine)",
+      "embeddingModel": "Embedding Model",
+      "retrievalSpeed": "ความเร็วการค้นคืน (Retrieval)",
+      "ready": "พร้อมใช้งาน",
+      "unavailable": "ไม่พร้อมใช้งาน",
+      "unconfigured": "ยังไม่ได้ตั้งค่า",
+      "disabled": "ปิดใช้งาน",
+      "fallbackReady": "Fallback พร้อมใช้",
+      "researchEnabled": "เปิดการค้นคว้าภายนอก",
+      "researchPaused": "ปิดการค้นคว้าภายนอก",
+      "noEmbeddingModel": "ยังไม่ได้กำหนด Embedding Model",
+      "indexedQueue": "ทำดัชนีแล้ว {{ready}}/{{total}} · คิวรอ {{queue}}",
+      "vectorOnline": "บริการ Vector พร้อมใช้งาน",
+      "vectorOffline": "บริการ Vector ไม่พร้อมใช้งาน",
+      "queriesInWindow": "{{count}} คำค้นในช่วง 300 วินาทีล่าสุด",
+      "noRecentTraffic": "ยังไม่มีการใช้งานค้นคืนในช่วง 300 วินาทีล่าสุด"
+    },
+    "kpi": {
+      "sectionLabel": "ตัวชี้วัดหลักของการเรียนรู้",
+      "verifiedKnowledge": "ความรู้ที่ยืนยันแล้ว",
+      "verifiedMeta": "จาก {{sources}} แหล่งอ้างอิงจริง",
+      "knowledgeReused": "นำความรู้เดิมมาใช้ซ้ำ",
+      "reusedMeta": "จำนวนครั้งที่นำหลักฐานเดิมไปใช้จริง",
+      "domainsLearned": "โดเมนที่เรียนรู้แล้ว",
+      "domainsMeta": "จำนวนโดเมนที่มีข้อมูลยืนยัน",
+      "teamExperiences": "ประสบการณ์ทีม",
+      "experiencesMeta": "ประวัติโครงสร้างทีมและผลลัพธ์จริง",
+      "executedCount": "ใช้งานแล้ว {{count}}",
+      "needsReviewCount": "ต้องตรวจสอบ {{count}}",
+      "generatedCount": "สร้างใหม่ {{count}}"
+    },
+    "origin": {
+      "title": "ที่มาของความรู้ในแต่ละรอบ",
+      "subtitle": "สัดส่วนการใช้คลังความรู้เดิมเทียบกับการค้นคว้าใหม่",
+      "labels": {
+        "internal": "ใช้คลังเดิมล้วน (Internal)",
+        "mixed": "ผสมคลังเดิม + ค้นเพิ่ม (Mixed)",
+        "external": "ค้นเว็บใหม่ (External)",
+        "none": "ไม่มีหลักฐาน / ติด Gate บล็อก"
+      },
+      "short": {
+        "internal": "ใช้คลังเดิม · {{queries}} คำค้น",
+        "mixed": "ผสมคลังเดิม+ค้นเพิ่ม · {{queries}} คำค้น",
+        "external": "ค้นภายนอก · {{queries}} คำค้น",
+        "none": "ไม่มีหลักฐาน · {{queries}} คำค้น"
+      },
+      "gateNote": "การที่ Gate บล็อกเมื่อไม่มีหลักฐานเพียงพอ เป็นกลไกป้องกันไม่ให้ระบบเดาหรือสร้างข้อมูลมั่วในการออกแบบทีม"
+    },
+    "recent": {
+      "title": "ฟีดการเรียนรู้ล่าสุด",
+      "subtitle": "รอบการตรวจสอบความเพียงพอและการนำความรู้ไปใช้ล่าสุด",
+      "viewAll": "ดูทั้งหมด",
+      "coverage": "ความครอบคลุม {{percent}}%",
+      "empty": "ยังไม่มีประวัติการเรียนรู้"
+    },
+    "domains": {
+      "title": "แผนที่ความพร้อมรายโดเมน",
+      "subtitle": "คลิกการ์ดโดเมนเพื่อเปิดดูหลักฐานในคลังความรู้ของโดเมนนั้นทันที",
+      "stored": "เก็บไว้",
+      "reused": "ใช้ซ้ำ",
+      "gaps": "ช่องว่าง",
+      "gapsCount": "{{count}} ช่องว่าง",
+      "noGaps": "ไม่พบช่องว่าง",
+      "sourcesCount": "{{count}} แหล่งอ้างอิง",
+      "empty": "ยังไม่มีความรู้รายโดเมนในคลัง"
+    },
+    "knowledge": {
+      "reusedOnly": "เฉพาะที่เคยถูกใช้ซ้ำ (Reused > 0)",
+      "filteredByDomain": "กำลังกรองโดเมน: {{domain}}",
+      "noMatches": "ไม่พบความรู้ที่ตรงกับเงื่อนไขการกรอง",
+      "primarySource": "Primary Source",
+      "vectorReady": "Vector Ready ({{dims}}d)",
+      "vectorQueued": "รอทำดัชนี (Queued)",
+      "reusedCount": "ใช้ซ้ำ {{count}}×",
+      "verificationProof": "ดูหลักฐานการตรวจ",
+      "proofPolicy": "นโยบายการตรวจ",
+      "proofVerdict": "ผลประเมิน (Verdict)",
+      "proofModel": "Embedding Model",
+      "proofHash": "Content Hash"
+    },
+    "teamMemory": {
+      "poorFilterNotice": "ระบบจะคัดกรองทีมที่ติดสถานะ ต้องตรวจสอบ (Poor) หรือ Excluded ออกโดยอัตโนมัติ ไม่ให้นำไปเป็นต้นแบบในการออกแบบทีมใหม่"
+    },
+    "patterns": {
+      "title": "รูปแบบทีมที่ตกผลึกแล้ว (Learned Team Patterns)",
+      "description": "รูปแบบทีม (Team Patterns) คือโครงสร้าง Template ของทีมที่ระบบสกัดขึ้นอัตโนมัติเมื่อมีทีมในโดเมนเดียวกันทำงานสำเร็จซ้ำหลายครั้ง",
+      "emptyTitle": "ยังไม่มีรูปแบบทีม (Team Pattern) ที่ตกผลึก",
+      "emptyHint": "ระบบจะสกัด Pattern ให้อัตโนมัติเมื่อมีทีมในโดเมนเดียวกันทำงานสำเร็จและผ่านการยืนยันคุณภาพซ้ำหลายรอบ",
+      "progressExecuted": "ทีมที่ใช้งานแล้ว {{count}} ทีม",
+      "progressValidated": "ผ่านการยืนยันแล้ว {{count}} ทีม",
+      "progressDomains": "ครอบคลุม {{count}} โดเมน"
+    },
+    "activity": {
+      "filterLabel": "ตัวกรองประวัติการเรียนรู้",
+      "filters": {
+        "all": "ทั้งหมด",
+        "ready": "ผ่าน (READY)",
+        "reused": "ใช้คลังเดิม (Internal/Mixed)",
+        "blocked": "ติด Gate (BLOCKED)"
+      },
+      "empty": "ไม่พบรอบการเรียนรู้ที่ตรงกับตัวกรองนี้",
+      "colTime": "เวลา",
+      "colTopic": "หัวข้อ / โดเมน",
+      "colStatus": "สถานะ Gate",
+      "colCoverage": "ความครอบคลุม",
+      "colOrigin": "ที่มาและคำค้น",
+      "colRetainedReused": "เก็บเพิ่ม / ใช้ซ้ำ",
+      "colDuration": "เวลาที่ใช้",
+      "retainedReusedCell": "เก็บ +{{saved}} · ใช้ซ้ำ {{used}}",
+      "queries": "จำนวนคำค้น",
+      "retainedReused": "เก็บเพิ่ม / ใช้ซ้ำ",
+      "termination": "เหตุผลการจบ",
+      "blockedGateHint": "เกณฑ์ปัจจุบันต้องครอบคลุมครบ 100% ทุกหัวข้อย่อยสำคัญและไม่มีข้อขัดแย้ง"
+    }
+  },
   "globalProduct": {
     "learningTitle": "ศูนย์การเรียนรู้ของ AgentTree",
     "learningViews": {
       "overview": "ภาพรวม",
-      "experience": "ประสบการณ์",
-      "knowledge": "ฐานความรู้",
+      "experience": "ความทรงจำทีม",
+      "knowledge": "คลังความรู้",
       "patterns": "รูปแบบทีม",
       "readiness": "แผนที่ความรู้",
       "activity": "ประวัติการเรียนรู้"
@@ -1199,68 +1369,6 @@
       "provider": "ให้ผู้ดูแลการเชื่อมต่อตรวจข้อมูลยืนยันตัวตนและสถานะการเชื่อมต่อ",
       "generic": "เปิดกิจกรรมเพื่อดูขั้นล่าสุดที่ทำสำเร็จ"
     }
-  },
-  "teamSave": {
-    "title": "บันทึกทีม",
-    "lifecycle": "สถานะทีม",
-    "draft": "บันทึกเป็นฉบับร่าง",
-    "ready": "บันทึกและเปิดใช้งาน",
-    "draftHelp": "เก็บทีมเป็นฉบับร่างเพื่อแก้ไขต่อ",
-    "readyHelp": "อนุมัติทีมที่ตรวจแล้วให้พร้อมเริ่มงาน",
-    "destination": "เปิดหลังบันทึก",
-    "destinations": {
-      "teams": "คลังทีม",
-      "overview": "ภาพรวมทีม",
-      "builder": "Visual Builder",
-      "playground": "Playground",
-      "chat": "แชต AI"
-    },
-    "draftPreserved": "บันทึกฉบับร่างแล้ว",
-    "openReview": "ตรวจความพร้อมของฉบับร่าง",
-    "draftSuccess": "บันทึก {{name}} เป็นฉบับร่างแล้ว",
-    "readySuccess": "{{name}} พร้อมใช้งานแล้ว",
-    "stage": {
-      "checking": "กำลังตรวจเวอร์ชันปัจจุบันบนเซิร์ฟเวอร์…",
-      "saving": "กำลังบันทึกฉบับร่าง…",
-      "validating": "กำลังตรวจสอบฉบับร่างที่บันทึกแล้ว…",
-      "approving": "กำลังอนุมัติทีมที่ตรวจแล้ว…",
-      "draft": "เปิดใช้งานไม่สำเร็จ ตรวจรายละเอียดหรือลองอีกครั้งได้",
-      "ready": "ทีมพร้อมใช้งาน",
-      "error": "บันทึกทีมไม่สำเร็จ",
-      "uncertain": "ยังยืนยันผลไม่ได้ เมื่อลองอีกครั้งระบบจะตรวจทีมนี้บนเซิร์ฟเวอร์ก่อน",
-      "changed": "เวอร์ชันที่บันทึกไว้ต่างจาก Proposal นี้ โปรดตรวจทีมปัจจุบันก่อนอนุมัติ"
-    }
-  },
-  "monitor44": {
-    "description": "ดูโครงสร้างระบบ งานที่กำลังประมวลผล และกิจกรรมของทีมในหน้าเดียว",
-    "system": "สถานะระบบ",
-    "workload": "ปริมาณงาน",
-    "sample": "เก็บข้อมูลล่าสุด",
-    "operational": "ทำงานปกติ",
-    "degraded": "ประสิทธิภาพลดลง",
-    "unavailable": "ไม่พร้อมใช้งาน",
-    "unknown": "ไม่ทราบ",
-    "busy": "มีงานในระบบ",
-    "idle": "ไม่มีงานรอหรือกำลังทำ",
-    "stale": "ข้อมูลล่าสุดอาจล้าสมัย",
-    "conceptual": "เส้นแสดงความสัมพันธ์ขององค์ประกอบ ส่วนข้อมูลจราจรแสดงแยก",
-    "streams": "Event streams",
-    "currentSchema": "Schema ปัจจุบัน {{version}}",
-    "expectedSchema": "Schema ที่คาดไว้ {{version}}",
-    "teams": "กิจกรรมของทีม",
-    "pickRun": "เลือก Run ที่จะตรวจ",
-    "currentVersion": "การตั้งค่าทีมปัจจุบัน",
-    "pinnedVersion": "การตั้งค่าที่ Run นี้ใช้",
-    "teamWork": "ทำงาน {{running}} · รอคิว {{queued}}",
-    "noActiveRuns": "ไม่มี Run ที่กำลังทำงาน",
-    "runIndexUnavailable": "ไม่มีข้อมูลปริมาณงานของทีม",
-    "runIndexBound": "แสดงตัวอย่าง Run ที่กำลังทำงานและรอคิวแบบจำกัด",
-    "evidenceUnavailable": "ไม่สามารถอ่าน Run หรือการตั้งค่าทีมที่เลือกได้",
-    "evidenceBound": "ตัวอย่างเหตุการณ์ไม่ครบ จึงพักตัวบอกกิจกรรมของ Agent",
-    "waiting": "กำลังรอ Provider",
-    "cooldownDetails": "Cooldown และ circuit breaker",
-    "moreEvents": "เหตุการณ์ล่าสุดเพิ่มเติม",
-    "noQualification": "ไม่มีงาน Qualification ในตัวอย่างนี้"
   },
   "teamSave": {
     "title": "บันทึกทีม",
@@ -2434,6 +2542,9 @@
   "templateSetupV1": {
     "title": "ตั้งค่า Tree",
     "description": "เชื่อมต่อ Model ที่ตรวจสอบแล้ว จัดการข้อกำหนด Tool และตรวจความพร้อมของ Template นี้",
+    "lockedTitle": "ทีมนี้พร้อมใช้งานและล็อกเวอร์ชันแล้ว (v{{version}})",
+    "lockedDescription": "เวอร์ชันที่พร้อมใช้งานไม่สามารถแก้ไขโดยตรงบนหน้านี้ได้ หากต้องการเปลี่ยน Model, Agent หรือ Tool กรุณาเปิด Visual Builder หรือตัวแก้ไข Tree ขั้นสูงเพื่อสร้างเวอร์ชันใหม่",
+    "openTeamDetails": "เปิดรายละเอียดทีม",
     "backToTemplates": "กลับไป Template",
     "advancedEdit": "ตัวแก้ไข Tree ขั้นสูง",
     "editAgent": "แก้ไข Agent",
@@ -2443,10 +2554,10 @@
     "defaultModel": "Model เริ่มต้น",
     "selectProvider": "เลือก Provider ที่เชื่อมต่อแล้ว",
     "selectModel": "เลือก Model ที่ตรวจสอบแล้ว",
-    "applyAll": "ใช้กับ Agent ทุกตัว",
+    "applyAll": "ใช้ Model นี้กับทุก Agent",
     "applying": "กำลังใช้…",
     "modelSaved": "บันทึกการผูก Model แล้ว",
-    "defaultApplied": "ใช้ Model เริ่มต้นกับ Agent ทุกตัวแล้ว",
+    "defaultApplied": "ตั้งค่า Model นี้ให้กับทุก Agent เรียบร้อยแล้ว",
     "modelSaveError": "บันทึกการผูก Model ไม่ได้",
     "noProviders": "ไม่มี Provider ที่เชื่อมต่อและมี Model ที่ตรวจสอบแล้ว",
     "connectProviders": "เปิด Providers",
@@ -2543,7 +2654,8 @@
     "selectMcpTools": "เลือก MCP Tool ที่ Agent นี้จะได้รับอนุญาตให้ใช้",
     "noMcpToolsFound": "Server นี้ไม่พบ MCP Tool ตรวจ URL และการตั้งค่าเซิร์ฟเวอร์ แล้วลองค้นหาอีกครั้ง",
     "agentProvider": "Provider",
-    "agentModel": "Models"
+    "agentModel": "Models",
+    "applyModelToAll": "ใช้ Model นี้กับทุก Agent"
   },
   "usersV2": {
     "description": "จัดการบัญชี สิทธิ์การใช้ฟีเจอร์ และสิทธิ์เข้าถึง Tree ในที่เดียว"
@@ -2662,7 +2774,8 @@
     "chat": "Chat",
     "apps": "Apps",
     "administration": "Administration",
-    "comingSoonBadge": "Coming Soon"
+    "comingSoonBadge": "Coming Soon",
+    "teams": "ทีม"
   },
   "common": {
     "refresh": "รีเฟรช",
@@ -2686,7 +2799,8 @@
     "lastChecked": "ตรวจสอบล่าสุด",
     "technicalDetails": "รายละเอียดทางเทคนิค",
     "close": "ปิด",
-    "search": "ค้นหา"
+    "search": "ค้นหา",
+    "error": "เกิดข้อผิดพลาด"
   },
   "status": {
     "draft": "ฉบับร่าง",
@@ -3336,11 +3450,11 @@
     "flowNote": "แนวคิดสำหรับอนาคตเท่านั้น ขณะนี้ AgentTree ยังไม่เรียนรู้จาก Runs ไม่ปรับ Templates และไม่ฝึกModel Provider ซ้ำ",
     "cards": {
       "experience": {
-    "monitor": {
-      "active_cases": "ประสบการณ์ที่ใช้งาน",
-      "archived_cases": "ประสบการณ์ที่เก็บถาวร",
-      "in_progress": "งานเรียนรู้ที่กำลังทำ"
-    },
+        "monitor": {
+          "active_cases": "ประสบการณ์ที่ใช้งาน",
+          "archived_cases": "ประสบการณ์ที่เก็บถาวร",
+          "in_progress": "งานเรียนรู้ที่กำลังทำ"
+        },
         "title": "คลังประสบการณ์",
         "description": "เรียนรู้จาก Runs, traces และผลลัพธ์ของ Tree ก่อนหน้า"
       },
@@ -3912,7 +4026,8 @@
     "focusCanvas": "ขยายพื้นที่ Canvas",
     "exitFocus": "ออกจากมุมมองเต็ม",
     "edgeDeleteTitle": "นำความสัมพันธ์นี้ออกหรือไม่?",
-    "edgeDeleteHelp": "การตั้งค่า Tree จะเปลี่ยนตามนี้ แต่ Agent และ Resource ที่เชื่อมกันจะยังอยู่"
+    "edgeDeleteHelp": "การตั้งค่า Tree จะเปลี่ยนตามนี้ แต่ Agent และ Resource ที่เชื่อมกันจะยังอยู่",
+    "appliedModelToAll": "ใช้ Model นี้กับทุก Agent ครบ {{count}} ตัวแล้ว"
   },
   "playground": {
     "validDraft": "ตั้งค่าครบแล้ว · Draft",
@@ -4115,9 +4230,18 @@
         "category": "ประเภทข้อผิดพลาด"
       },
       "actions": {
-        "tokenRejected": {"title": "คำขอเกินงบ Token", "help": "AgentTree เก็บผลงานก่อนหน้าและหยุดก่อนส่งคำขอนี้"},
-        "contextCompacted": {"title": "ย่อหลักฐานตรวจงานที่ซ้ำกันทุกประการ", "help": "การตรวจยังมีผลลัพธ์ที่แตกต่างกันครบและมีตำแหน่งอ้างอิงส่วนที่ซ้ำ"},
-        "modelSwitch": {"title": "เปลี่ยน Model", "help": "AgentTree ใช้ Model สำรองที่ผ่านการตรวจใน Connection เดิมเพื่อทำขั้นตัดสินใจต่อ"},
+        "tokenRejected": {
+          "title": "คำขอเกินงบ Token",
+          "help": "AgentTree เก็บผลงานก่อนหน้าและหยุดก่อนส่งคำขอนี้"
+        },
+        "contextCompacted": {
+          "title": "ย่อหลักฐานตรวจงานที่ซ้ำกันทุกประการ",
+          "help": "การตรวจยังมีผลลัพธ์ที่แตกต่างกันครบและมีตำแหน่งอ้างอิงส่วนที่ซ้ำ"
+        },
+        "modelSwitch": {
+          "title": "เปลี่ยน Model",
+          "help": "AgentTree ใช้ Model สำรองที่ผ่านการตรวจใน Connection เดิมเพื่อทำขั้นตัดสินใจต่อ"
+        },
         "queued": {
           "title": "Execution รอเริ่มงาน",
           "help": "บันทึกงานแล้ว กำลังรอให้ runtime เริ่มประมวลผล"
@@ -4722,7 +4846,12 @@
       "summarize": "ช่วยสรุปข้อมูลนี้ให้เข้าใจง่าย: ",
       "explain": "ช่วยอธิบายเรื่องนี้ให้คนทั่วไปเข้าใจ: ",
       "plan": "ช่วยวางแผนขั้นตอนสำหรับ: "
-    }
+    },
+    "readOnlyBadge": "อ่านอย่างเดียว",
+    "readOnlyTitle": "ทีมเดิมไม่พร้อมใช้งานแล้ว",
+    "readOnlyHint": "คุณยังสามารถอ่านประวัติการสนทนาเดิมได้ทั้งหมด แต่ไม่สามารถส่งข้อความใหม่ในห้องนี้ได้ กรุณาเริ่มแชตใหม่หรือเลือกทีมอื่นเพื่อใช้งานต่อ",
+    "chooseAnotherTeam": "เลือกทีมอื่น",
+    "unavailableNoReply": "รอบการทำงานนี้ยังไม่ได้รับคำตอบก่อนที่ทีมเดิมจะถูกลบออก"
   },
   "chatProgress": {
     "activity": "กิจกรรม",
@@ -4772,7 +4901,10 @@
       "completed": "ทำงานเสร็จแล้ว",
       "failed": "ทำงานไม่สำเร็จ",
       "cancelled": "หยุดงานแล้ว"
-    }
+    },
+    "waitingProviderSeconds": "กำลังรอโควตา Provider (~{{seconds}} วินาที)…",
+    "retryAfterHint": "Provider ติดคูลดาวน์โควตา กรุณาลองใหม่อีกครั้งใน ~{{seconds}} วินาที",
+    "deliveryWarning": "ส่งมอบคำตอบที่ดีที่สุดพร้อมหมายเหตุการตรวจทาน สามารถดูรายละเอียดเต็มได้ในหน้ารายละเอียด Run"
   },
   "chatUi": {
     "openChat": "เปิดแชต",
@@ -5117,6 +5249,24 @@
     "policyHelp": "กำหนดว่า Studio ใช้ประสบการณ์หรือค้นแหล่งสาธารณะได้หรือไม่ และตั้งขอบเขตการค้นหา",
     "savePolicy": "บันทึกการตั้งค่าการเรียนรู้",
     "savedPolicy": "บันทึกการตั้งค่าการเรียนรู้แล้ว",
+    "searchProvider": {
+      "label": "ผู้ให้บริการค้นหาภายนอก (Search Provider)",
+      "searxngOption": "SearXNG (ค่าเริ่มต้น · ฟรี)",
+      "braveOption": "Brave Search API (ฟรี 2,000 ครั้ง/เดือน · มีแพ็กเกจเสียเงิน)",
+      "help": "SearXNG ทำงานในเครื่องผ่าน Docker ฟรี 100% ส่วน Brave Search API เป็นตัวเลือก BYOK เพิ่มความเสถียรสำหรับการค้นเว็บ",
+      "fallbackLabel": "เปิดสลับ Search Provider อัตโนมัติ (Auto-Fallback)",
+      "fallbackHelp": "สลับระหว่าง SearXNG และ Brave Search API อัตโนมัติเมื่อตัวหลักติดโควตา (429/402) หรือเชื่อมต่อไม่ได้",
+      "braveKeyLabel": "Brave Search API Key (เข้ารหัส · บันทึกอย่างเดียว)",
+      "keyConfigured": "ตั้งค่าแล้ว",
+      "keyNotConfigured": "ยังไม่ได้ตั้งค่า",
+      "keyPlaceholder": "กรอก Brave Search API Key (BSA...)",
+      "keyReplacePlaceholder": "กรอก API Key ใหม่เพื่อแทนที่ค่าเดิม",
+      "saveKey": "บันทึก Key",
+      "clearKey": "ล้าง Key",
+      "keySaved": "เข้ารหัสและบันทึก Brave Search API Key แล้ว",
+      "keyCleared": "ลบ Brave Search API Key แล้ว",
+      "braveKeyHelp": "จัดเก็บแบบเข้ารหัสด้วยระบบ Secret ของ Studio และไม่แสดงค่าดิบย้อนกลับผ่าน API"
+    },
     "state": {
       "generated": "สร้างแล้ว",
       "approved": "อนุมัติแล้ว",
@@ -5167,7 +5317,7 @@
       "request_seconds": "เวลาต่อคำขอเว็บ (วินาที)",
       "response_bytes": "ขนาดหน้าเว็บสูงสุด (ไบต์)",
       "research_iterations": "รอบค้นคว้าสูงสุด",
-    "freshness_days": "อายุแหล่งอ้างอิงสาธารณะ (วัน)"
+      "freshness_days": "อายุแหล่งอ้างอิงสาธารณะ (วัน)"
     },
     "readiness": {
       "ready": "เชื่อมต่อบริการค้นได้ และใช้เมื่ออนุญาตในคำขอสร้างทีม",
@@ -5208,5 +5358,8 @@
       "offline_delivery": "การออกแบบให้ทำงานออฟไลน์",
       "load_testing": "การทดสอบโหลด"
     }
+  },
+  "toolCatalogV1": {
+    "manageSecrets": "จัดการ Secret"
   }
 }

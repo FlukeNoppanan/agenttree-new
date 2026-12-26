@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.learning.contracts import SourceEvidence
 from backend.learning.research import public_url, useful_source_text
 from backend.learning.rksa import canonical, identity
+from backend.learning.semantic_verification import VERIFIER_PASSAGE_CHARS, select_passage
 from backend.learning.store import fixture_bound, outcomes, visible_cases
 from backend.models.common import utc_now
 from backend.models.experience import ExperienceCase
@@ -160,6 +161,9 @@ def persist(database, owner_id, requirement, source: SourceEvidence, statement: 
         return None
     if canonical(statement) not in canonical(source.excerpt) or len(statement) > 280:
         return None
+    passage = select_passage(source.excerpt, statement)
+    if canonical(statement) not in canonical(passage):
+        passage = statement
     conditions = sorted(set(_VERSION.findall(statement)))
     if re.search(r"\b(unless|except|only when)\b", statement, re.I) or conditions:
         # Unmodeled conditional exclusions or version-locked claims stay in the current decision.
@@ -200,6 +204,8 @@ def persist(database, owner_id, requirement, source: SourceEvidence, statement: 
     if received > timestamp(row.verified_at):
         row.verified_at = received
         row.expires_at = received + timedelta(days=ttl)
+    if row.embedding:
+        database.flush()
     digest = identity(url, source.content_hash)
     source_query = select(KnowledgeSource).where(KnowledgeSource.knowledge_id == row.id,
         KnowledgeSource.fingerprint == digest)
@@ -208,6 +214,7 @@ def persist(database, owner_id, requirement, source: SourceEvidence, statement: 
         "requirement_id": requirement.id,
         "requirement_title": getattr(requirement, "title", "") or requirement.topic,
         "supporting_quote": statement,
+        "verified_passage": passage,
         "category": requirement.domain,
         "topic": requirement.topic,
         "discovered_at": source.retrieved_at,
@@ -220,31 +227,181 @@ def persist(database, owner_id, requirement, source: SourceEvidence, statement: 
     }
     record, _ = _upsert(database, source_query.with_for_update(), KnowledgeSource(knowledge_id=row.id, fingerprint=digest,
         evidence=evidence, retrieved_at=received))
+    if row.embedding and not record.evidence.get("has_embedding"):
+        record.evidence = {
+            **record.evidence,
+            "has_embedding": True,
+            "embedding_status": resolved_emb_status,
+            **({"embedding_model": row.embedding.get("model")} if isinstance(row.embedding, dict) and row.embedding.get("model") else {}),
+        }
+    previous_passage = retained_passage(record.evidence)
+    if canonical(record.evidence.get("supporting_quote", "")) == canonical(statement) and len(passage) > len(previous_passage):
+        record.evidence = {**record.evidence, "verified_passage": passage}
     if verification:
         assessment = {**verification, "owner_id": owner_id, "knowledge_version": row.fingerprint,
                       "source_digest": source.content_hash, "quote_digest": identity(canonical(statement)),
                       "evidence_digest": identity(source.content_hash, source.url, canonical(statement))}
+        saved_passage = retained_passage(record.evidence)
+        if saved_passage and canonical(record.evidence.get("supporting_quote", "")) == canonical(statement):
+            assessment["passage_digest"] = identity(saved_passage)
         previous = record.evidence.get("verification", [])
         if assessment not in previous:
             record.evidence = {**record.evidence, "verification": [*previous[-31:], assessment]}
-    if generation:
+    if generation and database.get_bind().dialect.name == "postgresql":
         model, model_digest = generation
-        database.execute(text("""INSERT INTO learning_index_jobs(knowledge_id,model,digest)
-            SELECT id,CAST(:model AS varchar),CAST(:digest AS varchar) FROM learning_knowledge k
-            WHERE k.id=:id AND k.statement=:statement AND k.status='active'
-              AND NOT (k.native_state='ready' AND k.embedding->>'model'=CAST(:model AS text)
-                       AND k.embedding->>'digest'=CAST(:digest AS text))
-              AND NOT EXISTS(SELECT 1 FROM learning_knowledge_vectors v WHERE v.knowledge_id=k.id
-                             AND v.model=:model AND v.digest=:digest)
-            ON CONFLICT DO NOTHING"""),{"model":model,"digest":model_digest,"id":row.id,"statement":statement})
+        has_matching_vector = (
+            isinstance(row.embedding, dict)
+            and row.embedding.get("model") == model
+            and row.embedding.get("digest") == model_digest
+            and isinstance(row.embedding.get("values"), list)
+            and len(row.embedding["values"]) == 1024
+        )
+        if has_matching_vector:
+            database.execute(
+                text("""INSERT INTO learning_knowledge_vectors(knowledge_id,model,digest,native_embedding)
+                    VALUES (:id,:model,:digest,CAST(:v AS public.vector)) ON CONFLICT DO NOTHING"""),
+                {"id": row.id, "model": model, "digest": model_digest, "v": str(row.embedding["values"])},
+            )
+            database.execute(
+                text("DELETE FROM learning_index_jobs WHERE knowledge_id=:id AND model=:model AND digest=:digest"),
+                {"id": row.id, "model": model, "digest": model_digest},
+            )
+        else:
+            database.execute(text("""INSERT INTO learning_index_jobs(knowledge_id,model,digest)
+                SELECT id,CAST(:model AS varchar),CAST(:digest AS varchar) FROM learning_knowledge k
+                WHERE k.id=:id AND k.statement=:statement AND k.status='active'
+                  AND NOT (k.native_state='ready' AND k.embedding->>'model'=CAST(:model AS text)
+                           AND k.embedding->>'digest'=CAST(:digest AS text))
+                  AND NOT EXISTS(SELECT 1 FROM learning_knowledge_vectors v WHERE v.knowledge_id=k.id
+                                 AND v.model=:model AND v.digest=:digest)
+                ON CONFLICT DO NOTHING"""),{"model":model,"digest":model_digest,"id":row.id,"statement":statement})
     return row.id, created
 
 
-def sources_for(database, ids):
+def drain_pending_index_jobs(
+    database,
+    *,
+    owner_id: str | None = None,
+    generation: tuple[str, str] | None = None,
+    embed=None,
+    call_io=None,
+    limit: int = 32,
+    timeout_per_item: float = 8.0,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """Drain queued learning_index_jobs synchronously so KnowledgeItems gain native pgvector embeddings immediately."""
+    from time import monotonic
+
+    stats = {"drained": 0, "failed": 0, "skipped": 0}
+    if database.get_bind().dialect.name != "postgresql":
+        return stats
+    if not database.scalar(text("SELECT to_regclass('learning_index_jobs') IS NOT NULL")):
+        return stats
+
+    if embed is None or generation is None:
+        from backend.learning.embeddings import OllamaEmbeddings
+        connector = OllamaEmbeddings()
+        if not connector.origin or not connector.model:
+            return stats
+        if embed is None:
+            embed = connector.embed
+        if generation is None:
+            ident = connector.identity(timeout=3.0)
+            if not ident:
+                return stats
+            generation = ident
+
+    model_name, model_digest = generation
+    if not model_name or not model_digest or not callable(embed):
+        return stats
+
+    where_owner = "AND k.owner_id = :owner_id" if owner_id else ""
+    params: dict = {"model": model_name, "digest": model_digest, "limit": max(1, int(limit))}
+    if owner_id:
+        params["owner_id"] = owner_id
+    pending_rows = list(
+        database.execute(
+            text(f"""SELECT j.knowledge_id, j.attempts, k.statement
+                FROM learning_index_jobs j
+                JOIN learning_knowledge k ON k.id = j.knowledge_id
+                WHERE j.model = :model AND j.digest = :digest AND j.state = 'pending'
+                  AND k.status = 'active' {where_owner}
+                ORDER BY j.available_at, j.knowledge_id
+                LIMIT :limit"""),
+            params,
+        ).mappings()
+    )
+    if not pending_rows:
+        return stats
+
+    for pending in pending_rows:
+        if deadline is not None and monotonic() >= deadline:
+            stats["skipped"] += 1
+            break
+        kid = pending["knowledge_id"]
+        statement = pending["statement"]
+        allowance = timeout_per_item if deadline is None else min(timeout_per_item, max(0.5, deadline - monotonic()))
+        try:
+            vec = call_io(lambda s=statement, a=allowance: embed(s, a), timeout=allowance) if callable(call_io) else embed(statement, allowance)
+        except Exception:
+            vec = None
+        if (
+            not vec
+            or getattr(vec, "model", None) != model_name
+            or getattr(vec, "digest", None) != model_digest
+            or not isinstance(getattr(vec, "values", None), list)
+            or len(vec.values) != 1024
+        ):
+            database.execute(
+                text("""UPDATE learning_index_jobs SET attempts = attempts + 1,
+                    state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'pending' END,
+                    available_at = now() + make_interval(secs => power(2, attempts + 1) * 15)
+                    WHERE knowledge_id = :id AND model = :model AND digest = :digest"""),
+                {"id": kid, "model": model_name, "digest": model_digest},
+            )
+            stats["failed"] += 1
+            continue
+
+        item_row = database.get(KnowledgeItem, kid)
+        if item_row is not None and item_row.status == "active":
+            item_row.embedding = {"model": vec.model, "digest": vec.digest, "values": vec.values}
+            for src_row in database.scalars(select(KnowledgeSource).where(KnowledgeSource.knowledge_id == kid)):
+                ev = dict(src_row.evidence or {})
+                ev["has_embedding"] = True
+                ev["embedding_status"] = "generated"
+                ev["embedding_model"] = vec.model
+                src_row.evidence = ev
+        database.execute(
+            text("""INSERT INTO learning_knowledge_vectors(knowledge_id, model, digest, native_embedding)
+                VALUES (:id, :model, :digest, CAST(:v AS public.vector)) ON CONFLICT DO NOTHING"""),
+            {"id": kid, "model": model_name, "digest": model_digest, "v": str(vec.values)},
+        )
+        database.execute(
+            text("DELETE FROM learning_index_jobs WHERE knowledge_id = :id AND model = :model AND digest = :digest"),
+            {"id": kid, "model": model_name, "digest": model_digest},
+        )
+        stats["drained"] += 1
+
+    database.commit()
+    return stats
+
+
+def retained_passage(source):
+    passage = source.get("verified_passage")
+    quote = source.get("supporting_quote")
+    if (isinstance(passage, str) and isinstance(quote, str) and quote and
+            len(passage) <= VERIFIER_PASSAGE_CHARS and canonical(quote) in canonical(passage)
+            and useful_source_text(passage)):
+        return passage
+    return ""
+
+
+def sources_for(database, ids, *, include_passage=False):
     result = defaultdict(list)
     for row in database.scalars(select(KnowledgeSource).where(KnowledgeSource.knowledge_id.in_(ids))
                                  .order_by(KnowledgeSource.retrieved_at.desc(), KnowledgeSource.id)):
-        result[row.knowledge_id].append(row.evidence)
+        result[row.knowledge_id].append(row.evidence if include_passage else
+                                        {key: value for key, value in row.evidence.items() if key != "verified_passage"})
     return result
 
 
@@ -295,13 +452,17 @@ def retrieve(database, owner_id, spec, limit, *, scope_tree_id: str | None = Non
     related_domains: set[str] = set()
     intent = getattr(spec, "intent_analysis", None)
     if isinstance(intent, dict):
-        pd = intent.get("primary_domain")
-        if isinstance(pd, dict):
-            related_domains.update(str(d) for d in (pd.get("related_disciplines") or ()))
-            related_domains.update(str(d) for d in (pd.get("subdomains") or ()))
-        for sd in intent.get("secondary_domains") or ():
-            if isinstance(sd, dict) and sd.get("domain_name"):
-                related_domains.add(str(sd["domain_name"]))
+        from backend.learning.open_domain import slugify_domain
+        for descriptor in (intent.get("primary_domain"), *(intent.get("secondary_domains") or ())):
+            if not isinstance(descriptor, dict):
+                continue
+            names = (descriptor.get("domain_name"), *(descriptor.get("related_disciplines") or ()),
+                     *(descriptor.get("subdomains") or ()))
+            related_domains.update(slugify_domain(name) for name in names if isinstance(name, str) and name.strip())
+    for domain in spec_domains:
+        parts = domain.rsplit("_", 1)
+        if len(parts) == 2 and "_" in parts[0]:
+            related_domains.add(parts[0])
     extra_domains = sorted(d for d in related_domains if d and d not in spec_domains and d.casefold() not in excluded)
     if extra_domains and len(results) < limit:
         extra_rows = list(database.scalars(

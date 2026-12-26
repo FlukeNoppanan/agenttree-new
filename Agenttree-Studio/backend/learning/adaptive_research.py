@@ -328,6 +328,13 @@ def _concept_seeds(req: Any, intent: dict[str, Any] | None) -> list[str]:
         grounded.append(fallback)
     grounded.sort(key=lambda seed: -len(_topic_terms(seed) & relevant))
     references = re.findall(r"\b(?:IETF|NIST|ISO|RFC\s*\d+|IEEE|NASA)\b", anchor)
+    if intent and intent.get("classification_source") == "learning_model" and not references:
+        # Prefer technical search concepts over translated copies of the brief.
+        # The dispatch validator still checks domain alignment and privacy.
+        model_phrases = [_clean_phrase(term, 80) for term in getattr(req, "search_concepts", ())]
+        model_phrases = [phrase for phrase in model_phrases if len(_topic_terms(phrase)) >= 2]
+        if model_phrases:
+            return list(dict.fromkeys([*model_phrases, *grounded, *seeds]))
     if references and grounded:
         grounded.insert(0, " ".join(dict.fromkeys([*grounded[0].split(), *references]))[:120])
     return list(dict.fromkeys(seed for seed in [*grounded, *seeds] if seed))
@@ -360,6 +367,13 @@ def build_research_plan(
         _clean_phrase((getattr(req, "subdomain", "") or req.topic).replace("_", " "), 60) or primary_seed
     )
     extra_seed = next((seed for seed in seeds[2:] if len(_topic_terms(seed)) >= 2), primary_seed)
+    specialist_seed = f"{primary_seed} {secondary_seed}"
+    if intent and intent.get("classification_source") == "learning_model":
+        primary_terms = _topic_terms(primary_seed)
+        distinct = [seed for seed in seeds[1:] if len(_topic_terms(seed) - primary_terms) >= 2]
+        if distinct:
+            secondary_seed = specialist_seed = distinct[0]
+            extra_seed = distinct[1] if len(distinct) > 1 else extra_seed
 
     needs_verif = any(c.endswith(":verification") for c in unsupported_criteria)
     needs_cap = any(c.endswith(":capability") for c in unsupported_criteria)
@@ -394,7 +408,7 @@ def build_research_plan(
         ),
         (
             "specialist_terminology",
-            f"{primary_seed} {secondary_seed} {tail_focus}".strip(),
+            f"{specialist_seed} {tail_focus}".strip(),
             f"Refining search with specialist terminology ({secondary_seed}) to cover missing criteria.",
         ),
         (
@@ -453,7 +467,7 @@ def build_research_plan(
     missing_items = list(getattr(req, "required_knowledge", ()) or ()) or [getattr(req, "title", req.description[:120])]
     expected = list(getattr(req, "acceptance_criteria", ()) or ()) or [
         "Authoritative methodology or standard applicable to this requirement",
-        "Concrete specialist roles, data inputs, or analytical workflow",
+        "Concrete technical metrics, thresholds, or analytical methodology",
         "Verification, calibration, or quality assurance criteria",
     ]
     return ResearchPlan(
@@ -586,6 +600,7 @@ def evaluate_stagnation(
     duplicate_sources: int = 0,
     contradictions_count: int = 0,
     verifier_errors: int = 0,
+    remaining_requirements: int = 0,
 ) -> dict[str, Any]:
     """Structured Stagnation Detection (Part 6.4) recommending strategy switch vs pause."""
     causes: list[str] = []
@@ -603,7 +618,8 @@ def evaluate_stagnation(
     if not causes and stagnant_rounds > 0:
         causes.append("zero_coverage_gain")
 
-    stagnant = stagnant_rounds >= stagnation_threshold
+    effective_threshold = max(stagnation_threshold, max(0, int(remaining_requirements)) * 2)
+    stagnant = stagnant_rounds >= effective_threshold
     if stagnant and "off_domain_results" in causes:
         action = "reclassify_or_pause"
     elif stagnant:
@@ -616,7 +632,9 @@ def evaluate_stagnation(
     return {
         "stagnant": stagnant,
         "stagnant_rounds": stagnant_rounds,
-        "threshold": stagnation_threshold,
+        "threshold": effective_threshold,
+        "base_threshold": stagnation_threshold,
+        "remaining_requirements": max(0, int(remaining_requirements)),
         "causes": causes,
         "recommended_action": action,
     }

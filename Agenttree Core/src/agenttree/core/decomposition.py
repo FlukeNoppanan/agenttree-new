@@ -124,6 +124,12 @@ class ProviderTaskDecomposer(_ProviderDecision, BaseTaskDecomposer):
                 raise DecisionOutputError("subtasks must be a list")
             if len(items) > 32:
                 raise DecisionOutputError("decomposition exceeds 32 subtasks")
+            if scoped_delivery and not items:
+                raise DecisionOutputError(
+                    "subtasks must contain at least one deliverable for an owned Specialist",
+                    reason_code="empty_subtasks",
+                    field_name="subtasks",
+                )
             subtasks: list[Subtask] = []
             for index, item in enumerate(items):
                 if not isinstance(item, dict):

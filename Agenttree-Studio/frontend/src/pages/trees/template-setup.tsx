@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, ArrowRight, Check, CircleAlert, ExternalLink, Pencil, Plus, Wrench } from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, CircleAlert, ExternalLink, Lock, Pencil, Plus, Wrench } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 
@@ -49,6 +49,7 @@ export function TemplateSetupPage() {
   const [secrets, setSecrets] = useState<Secret[]>([])
   const [secretError, setSecretError] = useState(false)
   const defaultInitialized = useRef(false)
+  const isLocked = Boolean(data && data.tree.version.status !== "draft")
 
   const load = useCallback(async () => {
     if (!treeId) return
@@ -59,8 +60,10 @@ export function TemplateSetupPage() {
       setData(result)
       if (!defaultInitialized.current) {
         const root = result.tree.version.agents.find(agent => agent.agent_type === "root")
-        setDefaultProviderId(root?.provider_connection_id ?? "")
-        setDefaultModelId(root?.model_id ?? "")
+        const fallbackProvider = result.providers.find(provider => provider.models.some(isUsableModel)) ?? result.providers[0]
+        const fallbackModel = fallbackProvider?.models.find(isUsableModel)
+        setDefaultProviderId(root?.provider_connection_id ?? fallbackProvider?.id ?? "")
+        setDefaultModelId(root?.model_id ?? fallbackModel?.model_id ?? "")
         defaultInitialized.current = true
       }
     } catch (cause) {
@@ -96,6 +99,7 @@ export function TemplateSetupPage() {
   }
 
   async function addAgent(agentType: "manager" | "specialist", parentId: string) {
+    if (data && data.tree.version.status !== "draft") return
     setAdding(true)
     try {
       const before = new Set(data?.agents.map(item => item.agent.id) ?? [])
@@ -116,7 +120,7 @@ export function TemplateSetupPage() {
   }
 
   async function saveAgentDetails() {
-    if (!agentDraft || !agentDraft.name.trim()) return
+    if ((data && data.tree.version.status !== "draft") || !agentDraft || !agentDraft.name.trim()) return
     setSaving(agentDraft.id)
     try {
       let result = await api.updateTemplateAgent(treeId, agentDraft.id, {
@@ -138,19 +142,29 @@ export function TemplateSetupPage() {
     } finally { setSaving(null) }
   }
 
-  async function applyDefault() {
-    if (!defaultProviderId || !defaultModelId) return
+  async function applyModelToAll(providerId: string, modelId: string) {
+    if ((data && data.tree.version.status !== "draft") || !providerId || !modelId) return
     setSaving("default")
     try {
+      setDefaultProviderId(providerId)
+      setDefaultModelId(modelId)
       applyResponse(await api.applyTemplateDefault(treeId, {
-        provider_connection_id: defaultProviderId, model_id: defaultModelId,
+        provider_connection_id: providerId, model_id: modelId,
       }))
       setNotice({ tone: "success", message: t("templateSetupV1.defaultApplied") })
     } catch (cause) { setNotice({ tone: "error", message: cause instanceof Error ? cause.message : t("templateSetupV1.modelSaveError") }) }
     finally { setSaving(null) }
   }
 
+  async function applyDefault() {
+    await applyModelToAll(defaultProviderId, defaultModelId)
+  }
+
   async function finishSetup() {
+    if (data && data.tree.version.status !== "draft") {
+      navigate(`/trees/${treeId}`)
+      return
+    }
     setFinishing(true)
     try {
       const result = await api.validateTree(treeId, true)
@@ -182,7 +196,7 @@ export function TemplateSetupPage() {
   }
 
   async function openRequirement(item: TemplateToolRequirementStatus) {
-    if (!can("manage_tools_mcp")) return
+    if ((data && data.tree.version.status !== "draft") || !can("manage_tools_mcp")) return
     if (item.action === "assign") {
       await resolve(item, undefined)
       return
@@ -240,6 +254,7 @@ export function TemplateSetupPage() {
   }
 
   async function resolveAllRequired() {
+    if (data && data.tree.version.status !== "draft") return
     setResolvingAll(true)
     try {
       applyResponse(await api.resolveAllRequiredTemplateTools(treeId))
@@ -258,7 +273,7 @@ export function TemplateSetupPage() {
           <p className="mt-1 text-sm text-muted-foreground">{item.reason || t(`templateSetupV1.packages.${item.catalog_key}.description`, { defaultValue: packageInfo?.description ?? "" })}</p>
           {item.state === "coming_soon" ? <p className="mt-2 text-xs text-muted-foreground">{t("templateSetupV1.comingSoonHelp")}</p> : null}
         </div>
-        {item.state !== "ready" && item.state !== "coming_soon" && item.state !== "missing" && can("manage_tools_mcp") ? <Button size="sm" variant={item.requirement === "required" ? "default" : "outline"} disabled={busy} onClick={() => void openRequirement(item)}>{busy ? t("templateSetupV1.resolving") : item.action === "assign" ? <><Check className="size-4" />{t("templateSetupV1.assign")}</> : item.action === "add" ? <><Plus className="size-4" />{t("templateSetupV1.add")}</> : <><Wrench className="size-4" />{t("templateSetupV1.configure")}</>}</Button> : null}
+        {item.state !== "ready" && item.state !== "coming_soon" && item.state !== "missing" && can("manage_tools_mcp") ? <Button size="sm" variant={item.requirement === "required" ? "default" : "outline"} disabled={busy || isLocked} onClick={() => void openRequirement(item)}>{busy ? t("templateSetupV1.resolving") : item.action === "assign" ? <><Check className="size-4" />{t("templateSetupV1.assign")}</> : item.action === "add" ? <><Plus className="size-4" />{t("templateSetupV1.add")}</> : <><Wrench className="size-4" />{t("templateSetupV1.configure")}</>}</Button> : null}
         {item.state === "missing" ? <Badge variant="destructive">{t(`templateSetupV1.states.${item.state}`)}</Badge> : null}
       </div>
       {!assignedAgent && item.state !== "ready" && item.action !== "none" ? <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"><div className="space-y-1"><Label htmlFor={`target-${item.id}`} className="text-xs">{t("templateSetupV1.targetAgent")}</Label><Select id={`target-${item.id}`} value={targetAgents[item.id] ?? ""} onChange={event => setTargetAgents(current => ({ ...current, [item.id]: event.target.value }))}><option value="">{t("templateSetupV1.targetAgent")}</option>{(data?.agents ?? []).map(agent => <option key={agent.agent.id} value={agent.agent.id}>{agent.agent.name}</option>)}</Select></div></div> : null}
@@ -275,7 +290,7 @@ export function TemplateSetupPage() {
 
   const providers = data.providers
   const defaultModels = (providerById.get(defaultProviderId)?.models ?? []).filter(isUsableModel)
-  const requiredAddable = data.tool_requirements.some(item => item.requirement === "required" && item.state === "available_to_add" && item.package_status === "ready" && (item.action === "add" || item.action === "assign"))
+  const requiredAddable = !isLocked && data.tool_requirements.some(item => item.requirement === "required" && item.state === "available_to_add" && item.package_status === "ready" && (item.action === "add" || item.action === "assign"))
 
   const selectedAgent = data.agents.find(item => item.agent.id === selectedAgentId)
   const selectedRequirements = data.tool_requirements.filter(item => item.agent_id === selectedAgentId)
@@ -296,21 +311,36 @@ export function TemplateSetupPage() {
     ))
 
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><Button variant="ghost" onClick={() => navigate("/templates")}><ArrowLeft className="size-4" />{t("templateSetupV1.backToTemplates")}</Button><Button variant="outline" onClick={() => navigate(`/trees/${treeId}/build`)}>Visual Builder</Button><Button variant="outline" onClick={() => navigate(`/trees/${treeId}/edit`)}><ExternalLink className="size-4" />{t("templateSetupV1.advancedEdit")}</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><Button variant="ghost" onClick={() => navigate("/templates")}><ArrowLeft className="size-4" />{t("templateSetupV1.backToTemplates")}</Button><Button variant="outline" onClick={() => navigate(`/trees/${treeId}/build`)}>{t("phase4.visualBuilder")}</Button><Button variant="outline" onClick={() => navigate(`/trees/${treeId}/edit`)}><ExternalLink className="size-4" />{t("templateSetupV1.advancedEdit")}</Button></div>
     <PageHeader title={t("templateSetupV1.title")} description={`${data.tree.name} · ${t("templateSetupV1.description")}`} />
+    {isLocked ? (
+      <section role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-warning/10 p-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <Lock className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold">{t("templateSetupV1.lockedTitle", { version: data.tree.version.version_number })}</p>
+            <p className="text-xs text-muted-foreground">{t("templateSetupV1.lockedDescription")}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="default" onClick={() => navigate(`/trees/${treeId}/build`)}>{t("phase4.visualBuilder")}</Button>
+          <Button size="sm" variant="outline" onClick={() => navigate(`/trees/${treeId}`)}>{t("templateSetupV1.openTeamDetails")}</Button>
+        </div>
+      </section>
+    ) : null}
     {notice ? <Notice {...notice} onDismiss={() => setNotice(null)} /> : null}
     {error ? <Notice tone="error" message={error} onDismiss={() => setError(null)} /> : null}
 
     <Card><CardHeader><CardTitle>{t("templateSetupV1.aiConfig")}</CardTitle><CardDescription>{t("templateSetupV1.aiConfigHelp")}</CardDescription></CardHeader><CardContent className="space-y-4">
       {!providers.length ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border p-4"><p className="text-sm text-muted-foreground">{t("templateSetupV1.noProviders")}</p>{can("manage_providers_models") ? <Button variant="outline" asChild><Link to="/providers">{t("templateSetupV1.connectProviders")}<ArrowRight className="size-4" /></Link></Button> : null}</div> : <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
-        <div className="space-y-1.5"><Label htmlFor="default-provider">{t("templateSetupV1.defaultProvider")}</Label><Select id="default-provider" value={defaultProviderId} onChange={event => { setDefaultProviderId(event.target.value); setDefaultModelId("") }}><option value="">{t("templateSetupV1.selectProvider")}</option>{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</Select></div>
-        <div className="space-y-1.5"><Label htmlFor="default-model">{t("templateSetupV1.defaultModel")}</Label><Select id="default-model" value={defaultModelId} disabled={!defaultProviderId || defaultModels.length === 0} onChange={event => setDefaultModelId(event.target.value)}><option value="">{t("templateSetupV1.selectModel")}</option>{defaultModelId && !defaultModels.some(model => model.model_id === defaultModelId) ? <option value={defaultModelId} disabled>{defaultModelId} · {t("trees.modelUnavailable")}</option> : null}{defaultModels.map(model => <option key={model.id} value={model.model_id}>{model.display_name || model.model_id}</option>)}</Select></div>
-        <Button disabled={!defaultProviderId || !defaultModelId || saving === "default"} onClick={() => void applyDefault()}>{saving === "default" ? t("templateSetupV1.applying") : t("templateSetupV1.applyAll")}</Button>
+        <div className="space-y-1.5"><Label htmlFor="default-provider">{t("templateSetupV1.defaultProvider")}</Label><Select id="default-provider" value={defaultProviderId} disabled={isLocked} onChange={event => { setDefaultProviderId(event.target.value); setDefaultModelId("") }}><option value="">{t("templateSetupV1.selectProvider")}</option>{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</Select></div>
+        <div className="space-y-1.5"><Label htmlFor="default-model">{t("templateSetupV1.defaultModel")}</Label><Select id="default-model" value={defaultModelId} disabled={isLocked || !defaultProviderId || defaultModels.length === 0} onChange={event => setDefaultModelId(event.target.value)}><option value="">{t("templateSetupV1.selectModel")}</option>{defaultModelId && !defaultModels.some(model => model.model_id === defaultModelId) ? <option value={defaultModelId} disabled>{defaultModelId} · {t("trees.modelUnavailable")}</option> : null}{defaultModels.map(model => <option key={model.id} value={model.model_id}>{model.display_name || model.model_id}</option>)}</Select></div>
+        <Button disabled={isLocked || !defaultProviderId || !defaultModelId || saving === "default"} onClick={() => void applyDefault()}>{saving === "default" ? t("templateSetupV1.applying") : t("templateSetupV1.applyAll")}</Button>
       </div>}
       {defaultProviderId && !defaultModels.length ? <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{t("templateSetupV1.noModels")}</p>{can("manage_providers_models") ? <Button variant="ghost" size="sm" asChild><Link to="/providers">{t("templateSetupV1.connectProviders")}<ArrowRight className="size-4" /></Link></Button> : null}</div> : null}
     </CardContent></Card>
 
-    <section className="space-y-3"><div><h2 className="text-lg font-semibold">{t("templateWorkspaceV1.visualTree")}</h2><p className="text-sm text-muted-foreground">{t("templateWorkspaceV1.selectNode")}</p></div><TemplateTreeCanvas data={data} selectedId={selectedAgentId} onSelect={selectAgent} onAdd={(type, parentId) => void addAgent(type, parentId)} adding={adding} /></section>
+    <section className="space-y-3"><div><h2 className="text-lg font-semibold">{t("templateWorkspaceV1.visualTree")}</h2><p className="text-sm text-muted-foreground">{t("templateWorkspaceV1.selectNode")}</p></div><TemplateTreeCanvas data={data} selectedId={selectedAgentId} onSelect={selectAgent} onAdd={(type, parentId) => void addAgent(type, parentId)} adding={adding || isLocked} /></section>
 
     {shared.length ? <section id="template-tool-requirements" className="space-y-3"><div><h2 className="text-lg font-semibold">{t("templateSetupV1.shared")}</h2><p className="text-sm text-muted-foreground">{t("templateSetupV1.requirements")}</p></div>{shared.map(item => renderRequirement(item))}</section> : null}
     {data.warnings.length ? <section className="rounded-xl border border-warning/25 bg-warning/5 p-4"><h2 className="mb-2 flex items-center gap-2 text-sm font-semibold"><CircleAlert className="size-4" />{t("templateSetupV1.warnings")}</h2><ul className="list-inside list-disc space-y-1 text-sm text-muted-foreground">{data.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul></section> : null}
@@ -323,7 +353,7 @@ export function TemplateSetupPage() {
       {data.readiness.required_tools_unresolved.length ? <p className="text-sm text-muted-foreground">{t("templateSetupV1.unresolvedTools")}: {data.readiness.required_tools_unresolved.join(", ")}</p> : null}
       {data.readiness.validation_issues.length ? <div><h3 className="mb-2 text-sm font-semibold">{t("templateSetupV1.validationIssues")}</h3><ul className="space-y-1 text-sm text-destructive">{data.readiness.validation_issues.slice(0, 8).map((issue, index) => <li key={`${issue.code}-${index}`}><button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => selectIssue(issue.agent_id)}>{issue.message}</button></li>)}</ul><Button variant="ghost" className="px-0" onClick={scrollToIssue}>{t("templateSetupV1.resolveIssue")}</Button></div> : null}
       {requiredAddable && can("manage_tools_mcp") ? <Button variant="outline" disabled={resolvingAll} onClick={() => void resolveAllRequired()}><Plus className="size-4" />{resolvingAll ? t("templateSetupV1.resolving") : t("templateSetupV1.addAllRequired")}</Button> : null}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"><Button variant="outline" onClick={() => navigate(`/trees/${treeId}/edit`)}><Pencil className="size-4" />{t("templateSetupV1.advancedEdit")}</Button><Button disabled={!data.readiness.ready || finishing} onClick={() => void finishSetup()}>{finishing ? t("templateSetupV1.finishing") : t("templateSetupV1.finish")}<Check className="size-4" /></Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"><Button variant="outline" onClick={() => navigate(`/trees/${treeId}/edit`)}><Pencil className="size-4" />{t("templateSetupV1.advancedEdit")}</Button>{isLocked ? <Button onClick={() => navigate(`/trees/${treeId}`)}>{t("templateSetupV1.openTeamDetails")}</Button> : <Button disabled={!data.readiness.ready || finishing} onClick={() => void finishSetup()}>{finishing ? t("templateSetupV1.finishing") : t("templateSetupV1.finish")}<Check className="size-4" /></Button>}</div>
     </CardContent></Card>
 
     <Dialog open={Boolean(selectedAgentId)} onOpenChange={open => { if (!open) { setSelectedAgentId(null); setAgentDraft(null) } }}>
@@ -331,13 +361,13 @@ export function TemplateSetupPage() {
         {agentDraft && selectedAgent ? <>
           <DialogHeader><DialogTitle>{t("templateWorkspaceV1.agentSettings")}: {selectedAgent.agent.name}</DialogTitle><DialogDescription id="template-agent-help">{t(`templatesV3.roles.${agentDraft.agent_type}`)} · {t("templateWorkspaceV1.settingsHelp")}</DialogDescription></DialogHeader>
           <div className="space-y-5 pb-20">
-            <div className="space-y-3"><div className="space-y-1.5"><Label htmlFor="setup-agent-name">{t("agents.name")}</Label><Input id="setup-agent-name" value={agentDraft.name} onChange={event => setAgentDraft({ ...agentDraft, name: event.target.value })} /></div><div className="space-y-1.5"><Label htmlFor="setup-agent-description">{t("agents.description")}</Label><Textarea id="setup-agent-description" value={agentDraft.description} onChange={event => setAgentDraft({ ...agentDraft, description: event.target.value })} /></div></div>
-            <section className="space-y-3"><h3 className="font-semibold">{t("templateSetupV1.aiConfig")}</h3><div className="space-y-1.5"><Label htmlFor="setup-agent-provider">{t("templateSetupV1.agentProvider")}</Label><Select id="setup-agent-provider" value={agentDraft.provider_connection_id ?? ""} onChange={event => setAgentDraft({ ...agentDraft, provider_connection_id: event.target.value || null, model_id: null })}><option value="">{t("templateSetupV1.selectProvider")}</option>{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</Select></div><div className="space-y-1.5"><Label htmlFor="setup-agent-model">{t("templateSetupV1.agentModel")}</Label><Select id="setup-agent-model" value={agentDraft.model_id ?? ""} disabled={!agentDraft.provider_connection_id || !selectedProviderModels.length} onChange={event => setAgentDraft({ ...agentDraft, model_id: event.target.value || null })}><option value="">{t("templateSetupV1.selectModel")}</option>{agentDraft.model_id && !selectedProviderModels.some(model => model.model_id === agentDraft.model_id) ? <option value={agentDraft.model_id} disabled>{agentDraft.model_id} · {t("trees.modelUnavailable")}</option> : null}{selectedProviderModels.map(model => <option key={model.id} value={model.model_id}>{model.display_name || model.model_id}</option>)}</Select></div></section>
-            <section className="space-y-2"><h3 className="font-semibold">{t("agents.capabilities")}</h3><div className="flex flex-wrap gap-1">{agentDraft.capabilities.map(capability => <Badge key={capability} variant="secondary">{capability}</Badge>)}</div><details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">{t("templateWorkspaceV1.editCapabilities")}</summary><div className="mt-3"><CapabilitySelector value={agentDraft.capabilities} onChange={capabilities => setAgentDraft(current => current ? { ...current, capabilities } : current)} agentType={agentDraft.agent_type} name={agentDraft.name} description={agentDraft.description} systemInstruction={agentDraft.system_instruction ?? ""} providerConnectionId={agentDraft.provider_connection_id} modelId={agentDraft.model_id} /></div></details></section>
-            <section className="space-y-2"><h3 className="font-semibold">{t("templateSetupV1.requirements")}</h3>{selectedRequirements.map(item => renderRequirement(item, agentDraft.id))}{availableTools.filter(tool => tool.status === "connected" && tool.enabled).map(tool => <label key={tool.id} className="flex items-center gap-2 rounded-lg border border-border p-2 text-sm"><input type="checkbox" checked={agentToolIds.includes(tool.id)} onChange={event => setAgentToolIds(current => event.target.checked ? [...current, tool.id] : current.filter(id => id !== tool.id))} />{tool.name}</label>)}<p className="text-xs text-muted-foreground">{t("templateWorkspaceV1.toolsHelp")}</p><Button variant="outline" size="sm" asChild><Link to="/tools">{t("templateWorkspaceV1.manageTools")}</Link></Button></section>
-            <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">{t("templateWorkspaceV1.advancedInstructions")}</summary><div className="mt-3 space-y-1.5"><Label htmlFor="setup-agent-instruction">{t("agents.systemInstruction")}</Label><Textarea id="setup-agent-instruction" className="min-h-32" value={agentDraft.system_instruction ?? ""} onChange={event => setAgentDraft({ ...agentDraft, system_instruction: event.target.value })} /></div></details>
+            <div className="space-y-3"><div className="space-y-1.5"><Label htmlFor="setup-agent-name">{t("agents.name")}</Label><Input id="setup-agent-name" disabled={isLocked} value={agentDraft.name} onChange={event => setAgentDraft({ ...agentDraft, name: event.target.value })} /></div><div className="space-y-1.5"><Label htmlFor="setup-agent-description">{t("agents.description")}</Label><Textarea id="setup-agent-description" disabled={isLocked} value={agentDraft.description} onChange={event => setAgentDraft({ ...agentDraft, description: event.target.value })} /></div></div>
+            <section className="space-y-3"><h3 className="font-semibold">{t("templateSetupV1.aiConfig")}</h3><div className="space-y-1.5"><Label htmlFor="setup-agent-provider">{t("templateSetupV1.agentProvider")}</Label><Select id="setup-agent-provider" disabled={isLocked} value={agentDraft.provider_connection_id ?? ""} onChange={event => setAgentDraft({ ...agentDraft, provider_connection_id: event.target.value || null, model_id: null })}><option value="">{t("templateSetupV1.selectProvider")}</option>{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</Select></div><div className="space-y-1.5"><Label htmlFor="setup-agent-model">{t("templateSetupV1.agentModel")}</Label><Select id="setup-agent-model" value={agentDraft.model_id ?? ""} disabled={isLocked || !agentDraft.provider_connection_id || !selectedProviderModels.length} onChange={event => setAgentDraft({ ...agentDraft, model_id: event.target.value || null })}><option value="">{t("templateSetupV1.selectModel")}</option>{agentDraft.model_id && !selectedProviderModels.some(model => model.model_id === agentDraft.model_id) ? <option value={agentDraft.model_id} disabled>{agentDraft.model_id} · {t("trees.modelUnavailable")}</option> : null}{selectedProviderModels.map(model => <option key={model.id} value={model.model_id}>{model.display_name || model.model_id}</option>)}</Select></div>{agentDraft.provider_connection_id && agentDraft.model_id ? <Button type="button" size="sm" variant="outline" disabled={isLocked || saving === "default"} onClick={() => void applyModelToAll(agentDraft.provider_connection_id!, agentDraft.model_id!)}>{saving === "default" ? t("templateSetupV1.applying") : t("templateSetupV1.applyModelToAll")}</Button> : null}</section>
+            <section className="space-y-2"><h3 className="font-semibold">{t("agents.capabilities")}</h3><div className="flex flex-wrap gap-1">{agentDraft.capabilities.map(capability => <Badge key={capability} variant="secondary">{capability}</Badge>)}</div><details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">{t("templateWorkspaceV1.editCapabilities")}</summary><div className="mt-3"><CapabilitySelector value={agentDraft.capabilities} onChange={capabilities => { if (!isLocked) setAgentDraft(current => current ? { ...current, capabilities } : current) }} agentType={agentDraft.agent_type} name={agentDraft.name} description={agentDraft.description} systemInstruction={agentDraft.system_instruction ?? ""} providerConnectionId={agentDraft.provider_connection_id} modelId={agentDraft.model_id} /></div></details></section>
+            <section className="space-y-2"><h3 className="font-semibold">{t("templateSetupV1.requirements")}</h3>{selectedRequirements.map(item => renderRequirement(item, agentDraft.id))}{availableTools.filter(tool => tool.status === "connected" && tool.enabled).map(tool => <label key={tool.id} className="flex items-center gap-2 rounded-lg border border-border p-2 text-sm"><input type="checkbox" disabled={isLocked} checked={agentToolIds.includes(tool.id)} onChange={event => setAgentToolIds(current => event.target.checked ? [...current, tool.id] : current.filter(id => id !== tool.id))} />{tool.name}</label>)}<p className="text-xs text-muted-foreground">{t("templateWorkspaceV1.toolsHelp")}</p><Button variant="outline" size="sm" asChild><Link to="/tools">{t("templateWorkspaceV1.manageTools")}</Link></Button></section>
+            <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">{t("templateWorkspaceV1.advancedInstructions")}</summary><div className="mt-3 space-y-1.5"><Label htmlFor="setup-agent-instruction">{t("agents.systemInstruction")}</Label><Textarea id="setup-agent-instruction" disabled={isLocked} className="min-h-32" value={agentDraft.system_instruction ?? ""} onChange={event => setAgentDraft({ ...agentDraft, system_instruction: event.target.value })} /></div></details>
           </div>
-          <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border bg-card py-3"><Button variant="outline" onClick={() => { setSelectedAgentId(null); setAgentDraft(null) }}>{t("common.cancel")}</Button><Button disabled={!agentDraft.name.trim() || Boolean(saving)} onClick={() => void saveAgentDetails()}>{saving === agentDraft.id ? t("templateSetupV1.saving") : t("common.save")}</Button></div>
+          <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border bg-card py-3"><Button variant="outline" onClick={() => { setSelectedAgentId(null); setAgentDraft(null) }}>{t("common.cancel")}</Button><Button disabled={isLocked || !agentDraft.name.trim() || Boolean(saving)} onClick={() => void saveAgentDetails()}>{saving === agentDraft.id ? t("templateSetupV1.saving") : t("common.save")}</Button></div>
         </> : null}
       </DialogContent>
     </Dialog>

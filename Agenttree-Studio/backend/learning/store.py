@@ -13,12 +13,15 @@ from sqlalchemy.orm.attributes import flag_modified
 from backend.learning.contracts import LearningPolicy, LearningRecommendation
 from backend.learning.embeddings import Vector
 from backend.learning.requirements import analyse, private_text
+from backend.models.common import utc_now
 from backend.models.experience import ExperienceCase, ExperienceEmbedding
 from backend.models.run import Run, TraceEvent
-from backend.models.runtime_policy import RuntimePolicy
+from backend.models.runtime_policy import PolicyChange, RuntimePolicy
 from backend.models.tree import AgentConfig, Tree, TreeVersion
+from backend.services.errors import ServiceConfigurationError
 from backend.services.model_capabilities import RESERVED_TEST_MODELS
 from backend.services.auth_service import AuthService
+from backend.services.secret_service import SecretService
 
 _FINISHED = ("completed", "failed", "cancelled")
 _REVISIONS = {
@@ -26,6 +29,75 @@ _REVISIONS = {
     "orchestration.final_review_revision_requested",
 }
 POLICY_SCOPE = "studio:experience-memory"
+SEARCH_CREDENTIALS_SCOPE = "studio:learning-search-credentials"
+
+
+def brave_api_key_configured(db: Session | None = None) -> bool:
+    """Return True if a Brave Search API key is stored (encrypted) or set via env."""
+    if db is not None:
+        row = db.get(RuntimePolicy, SEARCH_CREDENTIALS_SCOPE)
+        if row and isinstance(row.values, dict) and isinstance(row.values.get("brave_api_key_encrypted"), str) and row.values["brave_api_key_encrypted"].strip():
+            return True
+    return bool(os.getenv("AGENTTREE_LEARNING_BRAVE_API_KEY", "").strip())
+
+
+def get_brave_api_key(db: Session | None = None) -> str | None:
+    """Internal-only decryption of the configured Brave Search API key. Never return to clients."""
+    if db is not None:
+        row = db.get(RuntimePolicy, SEARCH_CREDENTIALS_SCOPE)
+        encrypted = (row.values or {}).get("brave_api_key_encrypted") if row and isinstance(row.values, dict) else None
+        if isinstance(encrypted, str) and encrypted.strip():
+            try:
+                decrypted = SecretService._cipher().decrypt(encrypted.encode("utf-8")).decode("utf-8").strip()
+                if decrypted:
+                    return decrypted
+            except Exception:
+                return None
+    env_key = os.getenv("AGENTTREE_LEARNING_BRAVE_API_KEY", "").strip()
+    return env_key or None
+
+
+def set_brave_api_key(db: Session, api_key: str, actor_id: str) -> None:
+    """Encrypt and store the Brave Search API key using Studio's Fernet cipher."""
+    cleaned = api_key.strip()
+    if not cleaned:
+        raise ValueError("Brave Search API key cannot be empty")
+    encrypted = SecretService._cipher().encrypt(cleaned.encode("utf-8")).decode("utf-8")
+    row = db.get(RuntimePolicy, SEARCH_CREDENTIALS_SCOPE)
+    was_configured = bool(row and isinstance(row.values, dict) and row.values.get("brave_api_key_encrypted"))
+    if row is None:
+        row = RuntimePolicy(scope=SEARCH_CREDENTIALS_SCOPE, values={})
+        db.add(row)
+    row.values = {
+        **(row.values if isinstance(row.values, dict) else {}),
+        "brave_api_key_encrypted": encrypted,
+        "updated_at": utc_now().isoformat(),
+    }
+    flag_modified(row, "values")
+    db.add(PolicyChange(
+        scope=SEARCH_CREDENTIALS_SCOPE,
+        actor=actor_id,
+        changes={"brave_api_key": ["configured" if was_configured else "unset", "configured"]},
+    ))
+    db.commit()
+
+
+def clear_brave_api_key(db: Session, actor_id: str) -> None:
+    """Remove the stored encrypted Brave Search API key."""
+    row = db.get(RuntimePolicy, SEARCH_CREDENTIALS_SCOPE)
+    was_configured = bool(row and isinstance(row.values, dict) and row.values.get("brave_api_key_encrypted"))
+    if row is not None and isinstance(row.values, dict) and "brave_api_key_encrypted" in row.values:
+        updated = {k: v for k, v in row.values.items() if k != "brave_api_key_encrypted"}
+        updated["updated_at"] = utc_now().isoformat()
+        row.values = updated
+        flag_modified(row, "values")
+    if was_configured:
+        db.add(PolicyChange(
+            scope=SEARCH_CREDENTIALS_SCOPE,
+            actor=actor_id,
+            changes={"brave_api_key": ["configured", "cleared"]},
+        ))
+    db.commit()
 
 
 _ENV_BOOL_TRUE = {"1", "true", "yes", "on"}
