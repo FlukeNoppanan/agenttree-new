@@ -182,6 +182,7 @@ export function ChatFirstLayout() {
   const searchInput = useRef<HTMLInputElement>(null)
   const chatMenuWrap = useRef<HTMLDivElement>(null)
   const historyRequest = useRef(0)
+  const nextOffsetRef = useRef<number | null>(null)
 
   const chat = location.pathname === "/chat" || location.pathname === "/"
   const chatParams = new URLSearchParams(location.search)
@@ -193,27 +194,30 @@ export function ChatFirstLayout() {
   }, [])
 
   const loadSidebarHistory = useCallback(async (append = false, term = "") => {
+    const offset = append ? nextOffsetRef.current : 0
+    if (append && offset === null) return
     const request = ++historyRequest.current
     setHistoryBusy(true)
     setHistoryError(false)
     try {
-      const offset = append ? history.next_offset || 0 : 0
-      const result = await api.chatHistory(offset, term.trim())
+      const result = await api.chatHistory(offset ?? 0, term.trim())
       if (request !== historyRequest.current || !result || !Array.isArray(result.items)) return
+      nextOffsetRef.current = result.next_offset
       setHistory(previous => ({
         ...result,
         items: append
           ? [...new Map([...previous.items, ...result.items].map(item => [item.id, item])).values()]
-          : result.items,
+          : [...new Map(result.items.map(item => [item.id, item])).values()],
       }))
     } catch {
       if (request === historyRequest.current) setHistoryError(true)
     } finally {
       if (request === historyRequest.current) setHistoryBusy(false)
     }
-  }, [history.next_offset])
+  }, [])
 
   useEffect(() => {
+    nextOffsetRef.current = null
     const timer = setTimeout(() => {
       void loadSidebarHistory(false, historyQuery)
     }, historyQuery.trim() ? 180 : 0)
@@ -398,8 +402,8 @@ export function ChatFirstLayout() {
                           title={!item.available ? `${item.title} (${t("workspace.readOnlyBadge")})` : item.title}
                           onClick={() => openConversation(item.id)}
                         >
-                          <span>{item.title}</span>
-                          <small aria-hidden="true" className="ml-auto shrink-0 text-[10px] font-normal text-muted-foreground">
+                          <span className="cf-history-item-title">{item.title}</span>
+                          <small aria-hidden="true" className="cf-history-item-date">
                             {!item.available ? `${t("workspace.readOnlyBadge")} · ` : ""}
                             {formatShortChatTime(item.updated_at, i18n.language)}
                           </small>

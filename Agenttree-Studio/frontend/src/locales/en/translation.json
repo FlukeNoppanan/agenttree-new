@@ -173,6 +173,135 @@
     "directAnswer": "Fast mode — answered directly",
     "directAnswerTag": "Direct answer"
   },
+  "proposedTools": {
+    "title": "Proposed Tools & MCP Bindings",
+    "countBadge": "{{count}} tools",
+    "countBadge_one": "{{count}} tool",
+    "countBadge_other": "{{count}} tools",
+    "groupExisting": "Use from existing library",
+    "groupCreate": "Create / install into your library",
+    "targetAgents": "Target agents",
+    "previewDetails": "View details",
+    "technicalConfig": "Technical configuration",
+    "reason": "Why it's needed",
+    "sourceUrl": "Source URL",
+    "human": {
+      "bindExistingReason": "Reuses \"{{name}}\" already saved in your library without creating a duplicate.",
+      "genericReason": "Supports the requested work for this team with {{name}}.",
+      "profiles": {
+        "calculator": {
+          "reason": "Needed to calculate numbers accurately instead of estimating by text.",
+          "description": "Evaluates mathematical expressions and formulas accurately without external connections."
+        },
+        "artifact-output": {
+          "reason": "Needed to save the team's report as a downloadable file.",
+          "description": "Generates downloadable text, Markdown, JSON, or CSV files attached directly to the reply."
+        },
+        "data_formatter": {
+          "reason": "Needed to format structured results cleanly into tables, JSON, or Markdown.",
+          "description": "Converts and formats structured data consistently without external connections."
+        },
+        "text_stats": {
+          "reason": "Needed to count words, characters, and text metrics accurately.",
+          "description": "Computes exact word, line, and character counts locally."
+        },
+        "local_data_lookup": {
+          "reason": "Needed to look up structured reference records reliably.",
+          "description": "Searches structured reference data locally without external network calls."
+        },
+        "mcp-memory": {
+          "reason": "Needed to store and recall structured entities across tasks.",
+          "description": "Managed knowledge-graph MCP package for persistent entity and relation lookup."
+        },
+        "mcp-sequential-thinking": {
+          "reason": "Needed to guide structured step-by-step multi-stage reasoning.",
+          "description": "Managed MCP package for organized step-by-step analytical workflows."
+        },
+        "filesystem-workspace": {
+          "reason": "Needed to read or write files inside your approved workspace folder.",
+          "description": "Managed filesystem MCP server restricted strictly to approved workspace paths."
+        },
+        "web-api-request": {
+          "reason": "Needed to fetch or send data with an external HTTPS API.",
+          "description": "Connects to an approved external HTTPS API endpoint using your configured credentials."
+        },
+        "github-account-api": {
+          "reason": "Needed to interact with GitHub repositories or issues for this task.",
+          "description": "Connects to the GitHub API using a Personal Access Token stored in your Secrets."
+        },
+        "generic-mcp-http": {
+          "reason": "Needed to connect this team to an external Streamable HTTP MCP server.",
+          "description": "Connects to a remote Streamable HTTP MCP endpoint over HTTPS."
+        },
+        "http_api": {
+          "reason": "Needed to query an approved external HTTPS API for this task.",
+          "description": "Calls a validated external HTTPS API endpoint with safety and SSRF checks."
+        },
+        "mcp_server": {
+          "reason": "Needed to connect this team to an MCP tool server.",
+          "description": "Provides external MCP server capabilities to assigned team agents."
+        }
+      },
+      "gaps": {
+        "genericReason": "No ready tool in your library covers {{capability}} yet. You can add one later in Tools & MCP.",
+        "pdf_generation": {
+          "label": "PDF export",
+          "reason": "No PDF export tool is installed yet; the team can still create Markdown or text files instead."
+        },
+        "calculation": {
+          "label": "Numeric calculation",
+          "reason": "Requires a Calculator tool in your library for exact math."
+        },
+        "file_artifact": {
+          "label": "File export",
+          "reason": "Requires an Artifact Output tool to attach downloadable files."
+        },
+        "data_lookup": {
+          "label": "Data lookup",
+          "reason": "Requires a reference lookup or external API tool to query records."
+        }
+      }
+    },
+    "secretRequired": "Secret required",
+    "selectSecretAria": "Select Secret for {{name}}",
+    "noSecretYet": "Do not attach a Secret yet",
+    "createSecretInline": "Create Secret",
+    "manageSecrets": "Secrets settings",
+    "secretNameLabel": "Secret name",
+    "secretNamePlaceholder": "e.g. Partner API Key",
+    "secretValueLabel": "Secret value",
+    "secretValuePlaceholder": "Paste API key or token",
+    "savingSecret": "Saving...",
+    "saveSecretAndSelect": "Save & select",
+    "secretCreateFailed": "Could not create Secret.",
+    "needsSetupHint": "Will be saved as Not Configured (you can attach a Secret later in Tools & MCP).",
+    "needsSetupBanner": "{{count}} created tool(s) are waiting for Secret setup before binding. Configure them in Tools & MCP.",
+    "missingCapabilitiesTitle": "Unresolved tool capability gaps ({{count}})",
+    "summaryTitle": "Tool provisioning summary",
+    "summaryCreated": "Created {{count}}",
+    "summaryReused": "Reused {{count}}",
+    "summaryNeedsSetup": "Needs setup {{count}}",
+    "openToolsSettings": "Open Tools & MCP",
+    "viewToolsPage": "Open Tools page",
+    "autoCreatedBadge": "Auto-Created",
+    "approveCreateAria": "Approve creating and binding {{name}}",
+    "approveBindAria": "Approve binding {{name}}",
+    "builtinKindLabel": "Built-in function",
+    "builtinKindHelp": "Deterministic pure built-in tool; no external connection or Secret required.",
+    "actions": {
+      "bind_existing": "Bind existing",
+      "install_catalog_package": "Install package",
+      "create_builtin": "Create Built-in",
+      "create_artifact": "Create Artifact",
+      "create_http_api": "Create HTTP API",
+      "create_streamable_http_mcp": "Create MCP Server"
+    },
+    "risk": {
+      "read_only": "Read-only",
+      "external_network": "External network",
+      "write": "Write"
+    }
+  },
   "teamLifecycle": {
     "title": "Team lifecycle",
     "create": "Create a team",
@@ -609,6 +738,7 @@
     "toolTypes": {
       "builtin": "Built-in",
       "http": "HTTP API",
+      "http_api": "HTTP API",
       "mcp": "MCP",
       "artifact": "Artifact"
     },
@@ -2708,12 +2838,31 @@
     "signedInAs": "Signed in as {{username}}",
     "fullSystem": "Studio accounts"
   },
+  "learningResearch": {
+    "evidenceCounts": {
+      "ariaLabel": "Evidence disposition breakdown",
+      "retrieved": "Retrieved",
+      "accepted": "Accepted",
+      "rejected": "Rejected",
+      "pending": "Pending",
+      "insufficient": "Insufficient",
+      "expired": "Expired",
+      "ineligible": "Ineligible",
+      "unmapped": "Unmapped",
+      "evaluationError": "Eval Error"
+    }
+  },
   "auth": {
     "signIn": "Sign In",
     "signInHelp": "Sign in to continue",
     "signOut": "Sign Out",
     "username": "Username",
     "password": "Password",
+    "usernamePasswordRequired": "Please enter both username and password.",
+    "usernameRequired": "Please enter your username.",
+    "passwordRequired": "Please enter your password.",
+    "allPasswordFieldsRequired": "Please fill in all password fields.",
+    "passwordTooShort": "New password must be at least 12 characters.",
     "currentPassword": "Current Password",
     "newPassword": "New Password",
     "confirmPassword": "Confirm Password",

@@ -15,11 +15,16 @@ from backend.learning.rksa import canonical, identity
 POLICY_VERSION = "akaa-hybrid/4.1"
 VERIFIER_PASSAGE_CHARS = 3200
 DOMAIN_CAPABILITY_RUBRIC = (
-    "For a DOMAIN_KNOWLEDGE capability criterion, a relevant scientific or technical reference can support "
-    "specialist responsibilities by describing a technical scope of work, methodology, measurable indicator, "
-    "or measurement procedure that establishes the requested capability. The passage does not have to name "
-    "AI agent roles. Publisher reputation and generic topic mentions are not evidence of the capability; "
-    "require an exact supporting passage and preserve any specific conditions in the criterion."
+    "For DOMAIN_KNOWLEDGE criteria (applicability, capability, or verification), evaluate substantive technical "
+    "entailment rather than requiring self-referential meta-words like 'authoritative standard' or AI agent role names. "
+    "An applicability criterion is supported when the passage states domain scope, definitions, design principles, "
+    "or regulatory/technical guidance for the requested topic. "
+    "A capability criterion is supported when the passage describes concrete technical methods, design parameters, "
+    "sizing/calculation rules, measurable indicators, measurement procedure, or operational procedures for the requested topic. "
+    "A verification criterion is supported when the passage describes measurement, testing, inspection, maintenance, "
+    "quality limits, or performance evaluation methods for the requested topic. "
+    "Publisher reputation and generic topic mentions without concrete technical substance are NOT evidence; "
+    "require an exact supporting passage and preserve any specific numerical or scope conditions in the criterion."
 )
 _PASSAGE_BOUNDARY = re.compile(r"(?<=[.!?。！？])\s+|\n+")
 Verdict = Literal["SUPPORTS", "PARTIALLY_SUPPORTS", "CONTRADICTS", "IRRELEVANT", "INSUFFICIENT", "UNVERIFIED"]
@@ -126,6 +131,31 @@ def atomic_request(dataset):
                                 "passage_spans": {str(index): span for index, span in enumerate(spans, 1)}})
                 mapping.append((req["id"], criterion["id"], row["id"], frozenset(["relation", *critical_facets]), spans))
     return {"targets": targets}, mapping
+
+
+def compact_atomic_payload(targets: list[dict], *, direct: bool = False) -> dict:
+    """Deduplicate identical passage_spans into a top-level shared `passages` map.
+
+    When one 3,200-char source is evaluated against 6-21 requirement criteria,
+    repeating passage_spans per target inflates the prompt from ~5 KB to 48-67 KB
+    and triggers context/token-budget rejection on local models.
+    """
+    passages: dict[str, dict[str, str]] = {}
+    key_to_pid: dict[tuple[tuple[str, str], ...], str] = {}
+    compact_targets: list[dict] = []
+    for row in targets:
+        spans = row.get("passage_spans")
+        item = {k: v for k, v in row.items() if k != "passage_spans" and (not direct or k != "check")}
+        if isinstance(spans, dict):
+            sig = tuple((str(k), str(v)) for k, v in spans.items())
+            pid = key_to_pid.get(sig)
+            if pid is None:
+                pid = f"P{len(passages) + 1}"
+                key_to_pid[sig] = pid
+                passages[pid] = spans
+            item["passage"] = pid
+        compact_targets.append(item)
+    return {"passages": passages, "targets": compact_targets}
 
 
 def quote_spans(passage):

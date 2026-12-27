@@ -171,6 +171,135 @@
     "directAnswer": "โหมดเร็ว — ตอบโดยตรงจาก Root",
     "directAnswerTag": "ตอบตรง"
   },
+  "proposedTools": {
+    "title": "เครื่องมือและ MCP ที่เสนอสำหรับทีมนี้",
+    "countBadge": "{{count}} เครื่องมือ",
+    "countBadge_one": "{{count}} เครื่องมือ",
+    "countBadge_other": "{{count}} เครื่องมือ",
+    "groupExisting": "ใช้จากคลังเครื่องมือเดิม",
+    "groupCreate": "จะสร้าง/ติดตั้งใหม่เข้าคลังของคุณ",
+    "targetAgents": "Agent เป้าหมาย",
+    "previewDetails": "ดูรายละเอียดเพิ่มเติม",
+    "technicalConfig": "ดูค่าตั้งค่าเชิงเทคนิค",
+    "reason": "ทำไมต้องใช้",
+    "sourceUrl": "ลิงก์อ้างอิง",
+    "human": {
+      "bindExistingReason": "ใช้เครื่องมือ \"{{name}}\" ที่มีอยู่แล้วในคลังของคุณ โดยไม่สร้างซ้ำ",
+      "genericReason": "ช่วยให้ทีมทำงานตามที่ร้องขอได้ครบถ้วนด้วย {{name}}",
+      "profiles": {
+        "calculator": {
+          "reason": "ช่วยให้ทีมคำนวณตัวเลขได้แม่นยำ แทนการกะประมาณด้วยข้อความ",
+          "description": "คำนวณสูตรคณิตศาสตร์และตัวเลขอย่างแม่นยำภายในระบบ โดยไม่ต้องเชื่อมต่ออินเทอร์เน็ตหรือตั้งค่าเพิ่มเติม"
+        },
+        "artifact-output": {
+          "reason": "ช่วยให้ทีมสร้างไฟล์สรุปหรือรายงานเพื่อให้คุณดาวน์โหลดได้จริง",
+          "description": "สร้างไฟล์ข้อความ, Markdown, JSON หรือ CSV แนบมากับคำตอบเพื่อเปิดดูและดาวน์โหลดได้ทันที"
+        },
+        "data_formatter": {
+          "reason": "ช่วยให้ทีมจัดรูปแบบข้อมูลเป็นตาราง, JSON หรือ Markdown ได้เป็นระเบียบ",
+          "description": "แปลงและจัดรูปแบบข้อมูลเชิงโครงสร้างภายในระบบอย่างปลอดภัยโดยไม่ต้องเชื่อมต่อภายนอก"
+        },
+        "text_stats": {
+          "reason": "ช่วยให้ทีมนับจำนวนคำ ตัวอักษร และสถิติข้อความได้แม่นยำ",
+          "description": "วิเคราะห์สถิติข้อความ เช่น จำนวนคำและตัวอักษร ภายในระบบโดยตรง"
+        },
+        "local_data_lookup": {
+          "reason": "ช่วยให้ทีมค้นหาข้อมูลอ้างอิงแบบมีโครงสร้างได้อย่างแม่นยำ",
+          "description": "ค้นหาข้อมูลอ้างอิงภายในระบบอย่างปลอดภัยโดยไม่ต้องเชื่อมต่อเครือข่ายภายนอก"
+        },
+        "mcp-memory": {
+          "reason": "ช่วยให้ทีมจัดเก็บและเรียกดูความสัมพันธ์ของข้อมูลต่อเนื่องข้ามงานได้",
+          "description": "แพ็กเกจ MCP มาตรฐานสำหรับจัดเก็บหน่วยความจำแบบกราฟความรู้ภายในระบบ"
+        },
+        "mcp-sequential-thinking": {
+          "reason": "ช่วยให้ทีมวิเคราะห์ปัญหาที่ซับซ้อนทีละขั้นตอนอย่างเป็นระบบ",
+          "description": "แพ็กเกจ MCP มาตรฐานสำหรับช่วยวางลำดับการคิดวิเคราะห์หลายขั้นตอน"
+        },
+        "filesystem-workspace": {
+          "reason": "ช่วยให้ทีมอ่านและเขียนไฟล์ภายในโฟลเดอร์งานที่ได้รับอนุญาต",
+          "description": "แพ็กเกจ MCP จัดการไฟล์ที่จำกัดขอบเขตเฉพาะพื้นที่งานที่อนุญาตเท่านั้น"
+        },
+        "web-api-request": {
+          "reason": "ช่วยให้ทีมดึงหรือส่งข้อมูลกับ HTTPS API ภายนอกตามที่ระบุในงาน",
+          "description": "เชื่อมต่อปลายทาง HTTPS API ภายนอกโดยใช้ข้อมูลยืนยันตัวตนที่คุณตั้งค่าไว้"
+        },
+        "github-account-api": {
+          "reason": "ช่วยให้ทีมทำงานร่วมกับคลังโค้ดหรือรายการงานบน GitHub",
+          "description": "เชื่อมต่อ GitHub API ผ่าน Personal Access Token ที่เก็บแบบเข้ารหัสใน Secrets"
+        },
+        "generic-mcp-http": {
+          "reason": "ช่วยให้ทีมเชื่อมต่อเซิร์ฟเวอร์ MCP ภายนอกผ่าน HTTPS",
+          "description": "เชื่อมต่อบริการ Streamable HTTP MCP ภายนอกอย่างปลอดภัย"
+        },
+        "http_api": {
+          "reason": "ช่วยให้ทีมเรียกข้อมูลจาก HTTPS API ภายนอกที่ผ่านการตรวจสอบความปลอดภัย",
+          "description": "เรียกปลายทาง HTTPS API ภายนอกพร้อมระบบตรวจสอบความปลอดภัยและป้องกัน SSRF"
+        },
+        "mcp_server": {
+          "reason": "ช่วยให้ทีมเชื่อมต่อและใช้งานเครื่องมือจากเซิร์ฟเวอร์ MCP",
+          "description": "เพิ่มความสามารถจากเซิร์ฟเวอร์ MCP ให้กับ Agent ที่ได้รับมอบหมายในทีม"
+        }
+      },
+      "gaps": {
+        "genericReason": "ยังไม่มีเครื่องมือพร้อมใช้งานสำหรับ {{capability}} ในคลังของคุณ สามารถเพิ่มภายหลังได้ในเมนูเครื่องมือและ MCP",
+        "pdf_generation": {
+          "label": "การสร้างไฟล์ PDF",
+          "reason": "ยังไม่มีเครื่องมือสร้างไฟล์ PDF ในคลัง แต่ทีมยังสามารถสร้างไฟล์ Markdown หรือข้อความแทนได้"
+        },
+        "calculation": {
+          "label": "การคำนวณตัวเลข",
+          "reason": "ต้องใช้เครื่องมือคำนวณเพื่อให้ได้ผลลัพธ์ตัวเลขที่แม่นยำ"
+        },
+        "file_artifact": {
+          "label": "การส่งออกไฟล์",
+          "reason": "ต้องใช้เครื่องมือสร้างไฟล์ Artifact เพื่อแนบไฟล์ดาวน์โหลดมากับคำตอบ"
+        },
+        "data_lookup": {
+          "label": "การค้นหาข้อมูล",
+          "reason": "ต้องใช้เครื่องมือค้นหาข้อมูลอ้างอิงหรือเชื่อมต่อ API ภายนอก"
+        }
+      }
+    },
+    "secretRequired": "ต้องใช้ Secret",
+    "selectSecretAria": "เลือก Secret สำหรับ {{name}}",
+    "noSecretYet": "ยังไม่ผูก Secret ตอนนี้",
+    "createSecretInline": "สร้าง Secret ใหม่",
+    "manageSecrets": "ตั้งค่า Secret",
+    "secretNameLabel": "ชื่อ Secret",
+    "secretNamePlaceholder": "เช่น Partner API Key",
+    "secretValueLabel": "ค่า Secret",
+    "secretValuePlaceholder": "วาง API Key หรือ Token",
+    "savingSecret": "กำลังบันทึก...",
+    "saveSecretAndSelect": "บันทึกและเลือกใช้",
+    "secretCreateFailed": "ไม่สามารถสร้าง Secret ได้",
+    "needsSetupHint": "สร้างไว้สถานะรอตั้งค่า (สามารถใส่ Secret ทีหลังในเมนูเครื่องมือได้)",
+    "needsSetupBanner": "มีเครื่องมือที่สร้างใหม่ {{count}} รายการรอตั้งค่า Secret ก่อนผูกใช้งาน สามารถเปิดเมนูเครื่องมือเพื่อตั้งค่าต่อได้ทันที",
+    "missingCapabilitiesTitle": "ความสามารถเครื่องมือที่ยังไม่มีในคลัง ({{count}})",
+    "summaryTitle": "สรุปการสร้างและผูกเครื่องมือ",
+    "summaryCreated": "สร้างใหม่ {{count}}",
+    "summaryReused": "ใช้จากคลังเดิม {{count}}",
+    "summaryNeedsSetup": "รอตั้งค่า {{count}}",
+    "openToolsSettings": "เปิดเมนูเครื่องมือและ MCP",
+    "viewToolsPage": "ไปหน้าเครื่องมือ",
+    "autoCreatedBadge": "AI สร้างอัตโนมัติ",
+    "approveCreateAria": "อนุมัติการสร้างและผูก {{name}}",
+    "approveBindAria": "อนุมัติการผูก {{name}}",
+    "builtinKindLabel": "ฟังก์ชันในตัว (Built-in)",
+    "builtinKindHelp": "เครื่องมือคำนวณ/จัดรูปแบบในตัวแบบปลอดภัย ไม่ต้องเชื่อมต่อเครือข่ายภายนอกหรือ Secret",
+    "actions": {
+      "bind_existing": "ผูกจากคลังเดิม",
+      "install_catalog_package": "ติดตั้งแพ็กเกจ",
+      "create_builtin": "สร้าง Built-in",
+      "create_artifact": "สร้าง Artifact",
+      "create_http_api": "สร้าง HTTP API",
+      "create_streamable_http_mcp": "สร้าง MCP Server"
+    },
+    "risk": {
+      "read_only": "อ่านอย่างเดียว",
+      "external_network": "เชื่อมต่อภายนอก",
+      "write": "เขียน/แก้ไขข้อมูล"
+    }
+  },
   "teamLifecycle": {
     "title": "วงจรทีม",
     "create": "สร้างทีม",
@@ -246,13 +375,13 @@
     "architectDisclosure": "Architect ที่เลือกจะได้รับสรุปข้อกำหนดและรหัสอ้างอิงไฟล์ หากเปิดการค้นคว้าภายนอก ระบบค้นหาที่ได้รับอนุญาตอาจได้รับคำค้นที่สร้างจากสรุปนี้",
     "welcome": "ถาม Primary Assistant แนบไฟล์ หรือเลือกทีมเพื่อเริ่มทำงาน",
     "model": "Model Primary Assistant",
-    "auto": "เลือกModelอัตโนมัติ",
+    "auto": "เลือก Model อัตโนมัติ",
     "useDefault": "ตั้งเป็นค่าเริ่มต้น",
-    "unavailable": "Modelไม่พร้อมใช้งาน",
+    "unavailable": "Model ไม่พร้อมใช้งาน",
     "local": "ในเครื่อง",
     "external": "ภายนอก",
     "configure": "ตั้งค่า Provider",
-    "modelError": "โหลดหรือเปลี่ยนModelของ Assistant ไม่สำเร็จ",
+    "modelError": "โหลดหรือเปลี่ยน Model ของ Assistant ไม่สำเร็จ",
     "localOnly": "แชตนี้ใช้ Provider ในเครื่องเพราะมีบริบทจากไฟล์แนบส่วนตัว",
     "shareAttachment": "อนุญาตให้ส่งไฟล์แนบของข้อความนี้และบริบทการสนทนาไปยัง Provider ภายนอกที่ตั้งค่าไว้",
     "reconnecting": "กำลังเชื่อมต่อเพื่ออ่านคำตอบที่บันทึกไว้",
@@ -271,10 +400,10 @@
     "submitAnswers": "ส่งคำตอบ",
     "clarificationError": "บันทึกคำตอบไม่สำเร็จ หากคำถามเปลี่ยนให้โหลดหน้าใหม่",
     "chooseArchitect": "เตรียมส่งให้ Team Architect",
-    "architectModel": "Modelของ Architect",
+    "architectModel": "Model ของ Architect",
     "sendArchitect": "ส่งให้ Team Architect",
     "openArchitect": "เปิดงาน Architect",
-    "noArchitect": "ไม่มีModelที่ผ่านเกณฑ์ของ Architect",
+    "noArchitect": "ไม่มี Model ที่ผ่านเกณฑ์ของ Architect",
     "architectError": "ส่งข้อกำหนดให้ Team Architect ไม่สำเร็จ",
     "privateHandoff": "แชตนี้มีบริบทจากไฟล์ส่วนตัว จึงไม่สามารถส่งข้อกำหนดให้ Architect ได้",
     "reasons": {
@@ -301,13 +430,13 @@
       "unavailable": "ไม่สามารถอ่านเนื้อหาของไฟล์ {{name}}"
     },
     "errors": {
-      "ASSISTANT_PROVIDER_REQUIRED": "ไม่มี Provider ที่เชื่อมต่อและมีModelผ่านเกณฑ์ โปรดตั้งค่าModelหรือติดต่อผู้ดูแล",
-      "ASSISTANT_LOCAL_REQUIRED": "แชตนี้ต้องใช้Model Ollama ในเครื่องที่ผ่านเกณฑ์ เลือกModelแล้วลองอีกครั้ง",
-      "ASSISTANT_MODEL_UNAVAILABLE": "Modelที่เลือกไม่พร้อมใช้งาน เลือกModelอื่นหรือใช้การเลือกอัตโนมัติแล้วลองอีกครั้ง",
+      "ASSISTANT_PROVIDER_REQUIRED": "ไม่มี Provider ที่เชื่อมต่อและมี Model ผ่านเกณฑ์ โปรดตั้งค่า Model หรือติดต่อผู้ดูแล",
+      "ASSISTANT_LOCAL_REQUIRED": "แชตนี้ต้องใช้ Model Ollama ในเครื่องที่ผ่านเกณฑ์ เลือก Model แล้วลองอีกครั้ง",
+      "ASSISTANT_MODEL_UNAVAILABLE": "Model ที่เลือกไม่พร้อมใช้งาน เลือก Model อื่นหรือใช้การเลือกอัตโนมัติแล้วลองอีกครั้ง",
       "ASSISTANT_VALIDATION_FAILED": "คำตอบไม่ผ่านการตรวจข้อกำหนดของงาน กรุณาลองอีกครั้ง",
-      "ASSISTANT_PROVIDER_FAILED": "Provider ตอบไม่สำเร็จ ลองอีกครั้งหรือเลือกModelอื่น",
+      "ASSISTANT_PROVIDER_FAILED": "Provider ตอบไม่สำเร็จ ลองอีกครั้งหรือเลือก Model อื่น",
       "ASSISTANT_DEADLINE": "ใช้เวลาตอบเกินกำหนด คุณสามารถลองใหม่จากข้อความที่บันทึกไว้",
-      "ASSISTANT_CONTEXT_LIMIT": "เกินขนาดบริบทที่Modelรองรับ ลองย่อข้อความหรือเลือกModelที่รองรับบริบทมากขึ้น",
+      "ASSISTANT_CONTEXT_LIMIT": "เกินขนาดบริบทที่ Model รองรับ ลองย่อข้อความหรือเลือก Model ที่รองรับบริบทมากขึ้น",
       "ASSISTANT_BUSY": "Assistant กำลังรับงานเต็มอยู่ ลองใหม่อีกครั้ง",
       "ASSISTANT_INTERNAL": "บันทึกคำตอบไม่สำเร็จ คุณสามารถลองใหม่จากข้อความที่บันทึกไว้"
     }
@@ -604,6 +733,7 @@
     "toolTypes": {
       "builtin": "ในตัว",
       "http": "HTTP API",
+      "http_api": "HTTP API",
       "mcp": "MCP",
       "artifact": "Artifact"
     },
@@ -736,7 +866,7 @@
       },
       "governor": {
         "name": "Provider Governor",
-        "description": "จัดคิวคำขอ Modelและติดตามช่วงพักของ Governor ในเครื่อง"
+        "description": "จัดคิวคำขอ Model และติดตามช่วงพักของ Governor ในเครื่อง"
       },
       "tools": {
         "name": "Tools และ MCP",
@@ -876,7 +1006,7 @@
     "team_blueprint_done": "กำหนดโครงสร้างทีมแล้ว",
     "agent_definition": "กำลังกำหนดหน้าที่Agent ตรวจผ่านแล้ว {{count}} รายการ",
     "agent_definition_done": "ตรวจรายละเอียดAgentแล้ว {{count}} รายการ",
-    "capability_assignment": "กำลังตรวจว่าModel ทักษะ และเครื่องมือที่มีตรงกับหน้าที่ใด",
+    "capability_assignment": "กำลังตรวจว่า Model ทักษะ และเครื่องมือที่มีตรงกับหน้าที่ใด",
     "capability_assignment_done": "ตรวจการมอบหมายทักษะและเครื่องมือเสร็จแล้ว",
     "dependency_mapping": "กำลังจัดลำดับงานและตรวจว่างานใดต้องรอผลก่อน",
     "dependency_mapping_done": "จัดลำดับและความสัมพันธ์ของงานแล้ว",
@@ -2693,12 +2823,31 @@
     "signedInAs": "เข้าสู่ระบบในชื่อ {{username}}",
     "fullSystem": "บัญชีใน Studio"
   },
+  "learningResearch": {
+    "evidenceCounts": {
+      "ariaLabel": "รายละเอียดการจำแนกหลักฐาน",
+      "retrieved": "ดึงมาแล้ว",
+      "accepted": "ผ่านเกณฑ์",
+      "rejected": "ไม่ผ่านเกณฑ์",
+      "pending": "รอตรวจ",
+      "insufficient": "หลักฐานไม่พอ",
+      "expired": "หมดอายุ",
+      "ineligible": "ไม่เข้าเกณฑ์",
+      "unmapped": "ยังไม่เชื่อมโยง",
+      "evaluationError": "ตรวจไม่สำเร็จ"
+    }
+  },
   "auth": {
     "signIn": "เข้าสู่ระบบ",
     "signInHelp": "เข้าสู่ระบบเพื่อดำเนินการต่อ",
     "signOut": "ออกจากระบบ",
     "username": "ชื่อผู้ใช้",
     "password": "รหัสผ่าน",
+    "usernamePasswordRequired": "กรุณากรอกชื่อผู้ใช้และรหัสผ่าน",
+    "usernameRequired": "กรุณากรอกชื่อผู้ใช้",
+    "passwordRequired": "กรุณากรอกรหัสผ่าน",
+    "allPasswordFieldsRequired": "กรุณากรอกข้อมูลรหัสผ่านให้ครบทุกช่อง",
+    "passwordTooShort": "รหัสผ่านใหม่ต้องมีอย่างน้อย 12 ตัวอักษร",
     "currentPassword": "รหัสผ่านปัจจุบัน",
     "newPassword": "รหัสผ่านใหม่",
     "confirmPassword": "ยืนยันรหัสผ่าน",
@@ -3445,9 +3594,9 @@
   "learning": {
     "title": "การเรียนรู้",
     "subtitle": "ความสามารถในการปรับตัวจากประสบการณ์การทำงานของ AgentTree",
-    "intro": "AgentTree รุ่นถัดไปอาจใช้ประสบการณ์การทำงานและการประเมินผลเพื่อเสนอแนวทางปรับปรุงการตั้งค่า Tree ในอนาคต หน้านี้เป็นเพียงตัวอย่างทิศทางผลิตภัณฑ์ ฟีเจอร์ Learning และการฝึกModelยังไม่เปิดใช้งาน",
+    "intro": "AgentTree รุ่นถัดไปอาจใช้ประสบการณ์การทำงานและการประเมินผลเพื่อเสนอแนวทางปรับปรุงการตั้งค่า Tree ในอนาคต หน้านี้เป็นเพียงตัวอย่างทิศทางผลิตภัณฑ์ ฟีเจอร์ Learning และการฝึก Model ยังไม่เปิดใช้งาน",
     "flowTitle": "วงจรประสบการณ์ในอนาคต",
-    "flowNote": "แนวคิดสำหรับอนาคตเท่านั้น ขณะนี้ AgentTree ยังไม่เรียนรู้จาก Runs ไม่ปรับ Templates และไม่ฝึกModel Provider ซ้ำ",
+    "flowNote": "แนวคิดสำหรับอนาคตเท่านั้น ขณะนี้ AgentTree ยังไม่เรียนรู้จาก Runs ไม่ปรับ Templates และไม่ฝึก Model Provider ซ้ำ",
     "cards": {
       "experience": {
         "monitor": {
@@ -4948,7 +5097,7 @@
     "uploadError": "แนบไฟล์ไม่สำเร็จ ลองอีกครั้ง",
     "remove": "นำ {{name}} ออก",
     "readable": "อ่านเนื้อหาได้",
-    "truncated": "อ่านเฉพาะส่วนต้น เนื้อหาเกินขนาดที่ส่งให้Model",
+    "truncated": "อ่านเฉพาะส่วนต้น เนื้อหาเกินขนาดที่ส่งให้ Model",
     "unreadable": "เก็บไฟล์ได้ แต่ยังอ่านข้อความไม่ได้",
     "failedWithFiles": "สร้างไฟล์ด้านล่างแล้ว แต่การทำงานทั้งรอบยังไม่สำเร็จ ไฟล์นี้ยังไม่ผ่านการตรวจครบทุกขั้นตอน",
     "voice": "พูดเป็นข้อความ",
@@ -5094,7 +5243,7 @@
     "on": "เปิด",
     "noLocalLimit": "ไม่มีเพดานเฉพาะในเครื่อง",
     "unknown": "ยังไม่ทราบ",
-    "modelPreset": "สเปกModelและนโยบายแนะนำ",
+    "modelPreset": "สเปก Model และนโยบายแนะนำ",
     "localPolicy": "นโยบายแนะนำของ AgentTree",
     "localLimits": "{{rpm}} RPM · พร้อมกัน {{concurrency}} คำขอ",
     "accountQuota": "โควตาบัญชีที่ยืนยันแล้ว",
@@ -5102,7 +5251,7 @@
     "officialSource": "เอกสารทางการ",
     "deprecated": "ประกาศเลิกใช้",
     "discoveredAt": "อ่านแค็ตตาล็อกล่าสุด {{date}}",
-    "stale": "ข้อมูลบางส่วนหมดอายุ ให้ค้นหาModelใหม่หรือตรวจเอกสาร",
+    "stale": "ข้อมูลบางส่วนหมดอายุ ให้ค้นหา Model ใหม่หรือตรวจเอกสาร",
     "preview": "ดูค่าที่จะมีผล",
     "previewActive": "ค่าตัวอย่าง กดบันทึกเพื่อใช้จริง",
     "restore": "คืนค่าแนะนำในขอบเขตนี้",
@@ -5113,10 +5262,10 @@
     "stage_instructions": "เขียนคำสั่ง Agent",
     "adjusting": "เพิ่มงบขาออกหลังคำตอบก่อนหน้าถูกตัด",
     "truncated": "คำตอบถึงเพดานขาออกของ Provider",
-    "context_window": "ขนาด Context ของModel",
+    "context_window": "ขนาด Context ของ Model",
     "local_context": "งบ Context ที่กำหนดในเครื่อง",
-    "model_input_limit": "ขีดจำกัดขาเข้าของModel",
-    "model_completion_limit": "ขีดจำกัดขาออกของModel",
+    "model_input_limit": "ขีดจำกัดขาเข้าของ Model",
+    "model_completion_limit": "ขีดจำกัดขาออกของ Model",
     "quota_token_limit": "เพดานโควตา Token ที่ใช้",
     "estimated_input_tokens": "Token ขาเข้าโดยประมาณ",
     "requested_output_tokens": "Token ขาออกที่ขอ",

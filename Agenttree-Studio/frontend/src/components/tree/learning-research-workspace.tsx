@@ -175,7 +175,7 @@ export function LearningResearchWorkspace({
     resume_research: boolean
   }) => void
 }) {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   const isThai = i18n.language.startsWith("th")
 
   const intent = gateDiag.intent_analysis ?? null
@@ -429,16 +429,16 @@ export function LearningResearchWorkspace({
         )}
 
         {gateDiag.sufficiency_status === "BLOCKED" && (
-          <div className="mt-3 flex flex-wrap gap-1.5 text-xs" aria-label={isThai ? "รายละเอียดการจำแนกหลักฐาน" : "Evidence disposition breakdown"}>
-            <span className="lrw-chip">Retrieved: <strong>{evCounts.retrieved}</strong></span>
-            <span className="lrw-chip">Accepted: <strong>{evCounts.accepted}</strong></span>
-            <span className="lrw-chip" data-tone={evCounts.rejected > 0 ? "danger" : undefined}>Rejected: <strong>{evCounts.rejected}</strong></span>
-            <span className="lrw-chip">Pending: <strong>{evCounts.pending}</strong></span>
-            {evCounts.insufficient > 0 && <span className="lrw-chip">Insufficient: <strong>{evCounts.insufficient}</strong></span>}
-            {evCounts.expired > 0 && <span className="lrw-chip">Expired: <strong>{evCounts.expired}</strong></span>}
-            {evCounts.ineligible > 0 && <span className="lrw-chip" data-tone="danger">Ineligible: <strong>{evCounts.ineligible}</strong></span>}
-            {evCounts.unmapped > 0 && <span className="lrw-chip">Unmapped: <strong>{evCounts.unmapped}</strong></span>}
-            {evCounts.evaluation_error > 0 && <span className="lrw-chip" data-tone="danger">Eval Error: <strong>{evCounts.evaluation_error}</strong></span>}
+          <div className="mt-3 flex flex-wrap gap-1.5 text-xs" aria-label={t("learningResearch.evidenceCounts.ariaLabel")}>
+            <span className="lrw-chip">{t("learningResearch.evidenceCounts.retrieved")}: <strong>{evCounts.retrieved}</strong></span>
+            <span className="lrw-chip">{t("learningResearch.evidenceCounts.accepted")}: <strong>{evCounts.accepted}</strong></span>
+            <span className="lrw-chip" data-tone={evCounts.rejected > 0 ? "danger" : undefined}>{t("learningResearch.evidenceCounts.rejected")}: <strong>{evCounts.rejected}</strong></span>
+            <span className="lrw-chip">{t("learningResearch.evidenceCounts.pending")}: <strong>{evCounts.pending}</strong></span>
+            {evCounts.insufficient > 0 && <span className="lrw-chip">{t("learningResearch.evidenceCounts.insufficient")}: <strong>{evCounts.insufficient}</strong></span>}
+            {evCounts.expired > 0 && <span className="lrw-chip">{t("learningResearch.evidenceCounts.expired")}: <strong>{evCounts.expired}</strong></span>}
+            {evCounts.ineligible > 0 && <span className="lrw-chip" data-tone="danger">{t("learningResearch.evidenceCounts.ineligible")}: <strong>{evCounts.ineligible}</strong></span>}
+            {evCounts.unmapped > 0 && <span className="lrw-chip">{t("learningResearch.evidenceCounts.unmapped")}: <strong>{evCounts.unmapped}</strong></span>}
+            {evCounts.evaluation_error > 0 && <span className="lrw-chip" data-tone="danger">{t("learningResearch.evidenceCounts.evaluationError")}: <strong>{evCounts.evaluation_error}</strong></span>}
           </div>
         )}
         {currentQuery && activeTopicTitle && <p role="status" className="lrw-current-topic">

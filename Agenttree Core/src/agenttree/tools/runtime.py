@@ -12,6 +12,7 @@ import re
 from threading import Event, Thread
 from time import monotonic
 from typing import Any
+from uuid import uuid4
 
 from agenttree.agents import BaseAgent, RootAgent, ManagerAgent
 from agenttree.config import AgentTreeConfig
@@ -88,6 +89,93 @@ def _schema(tool: Any) -> dict[str, Any]:
 
 
 _PROVIDER_TOOL_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_THINK_PREFIX = re.compile(r"\A\s*<(?:think|thinking)>.*?</(?:think|thinking)>\s*", re.I | re.S)
+_TOOL_CALL_BLOCKS = re.compile(r"\A(?:\s*<tool_call>\s*(.*?)\s*</tool_call>\s*)+\Z", re.I | re.S)
+_TOOL_CALL_ITEM = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.I | re.S)
+_FENCED_JSON = re.compile(r"\A```(?:json)?\s*\n?(.*?)\n?\s*```\Z", re.I | re.S)
+_ALLOWED_TEXT_CALL_KEYS = frozenset({"name", "arguments", "parameters", "id", "type", "function"})
+_ALLOWED_TEXT_FN_KEYS = frozenset({"name", "arguments", "parameters"})
+
+
+def recover_text_tool_calls(
+    text: Any,
+    allowed_tool_names: set[str] | frozenset[str],
+    *,
+    prefix: str = "recovered",
+) -> tuple[dict[str, Any], ...]:
+    """Fail-closed recovery of text-encoded JSON tool calls matching bound tool names.
+
+    Only parses pure JSON objects/arrays, fenced JSON blocks, or <tool_call> tags
+    whose every entry names a tool in ``allowed_tool_names`` with a JSON object
+    ``arguments`` mapping. Any unknown tool, extra unexpected key, or mixed prose
+    causes immediate rejection (empty tuple).
+    """
+    if not isinstance(text, str) or not allowed_tool_names:
+        return ()
+    cleaned = _THINK_PREFIX.sub("", text).strip()
+    if not cleaned:
+        return ()
+
+    raw_items: list[Any] = []
+    if _TOOL_CALL_BLOCKS.fullmatch(cleaned):
+        for body in _TOOL_CALL_ITEM.findall(cleaned):
+            try:
+                parsed = json.loads(body.strip(), object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+            except ValueError:
+                return ()
+            if isinstance(parsed, list):
+                raw_items.extend(parsed)
+            else:
+                raw_items.append(parsed)
+    else:
+        fenced = _FENCED_JSON.fullmatch(cleaned)
+        candidate = fenced.group(1).strip() if fenced else cleaned
+        if not ((candidate.startswith("{") and candidate.endswith("}"))
+                or (candidate.startswith("[") and candidate.endswith("]"))):
+            return ()
+        try:
+            parsed = json.loads(candidate, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+        except ValueError:
+            return ()
+        raw_items = parsed if isinstance(parsed, list) else [parsed]
+
+    if not raw_items:
+        return ()
+
+    recovered: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_items):
+        if not isinstance(item, dict) or (set(item) - _ALLOWED_TEXT_CALL_KEYS):
+            return ()
+        fn = item.get("function")
+        if isinstance(fn, dict):
+            if set(fn) - _ALLOWED_TEXT_FN_KEYS:
+                return ()
+            fn_name = fn.get("name")
+            has_args = "arguments" in fn or "parameters" in fn
+            fn_args = fn.get("arguments", fn.get("parameters"))
+        else:
+            if "function" in item:
+                return ()
+            fn_name = item.get("name")
+            has_args = "arguments" in item or "parameters" in item
+            fn_args = item.get("arguments", item.get("parameters"))
+        if not has_args or not isinstance(fn_name, str) or fn_name not in allowed_tool_names:
+            return ()
+        if isinstance(fn_args, str):
+            try:
+                fn_args = json.loads(fn_args, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+            except ValueError:
+                return ()
+        if not isinstance(fn_args, dict):
+            return ()
+        raw_id = item.get("id")
+        call_id = raw_id if isinstance(raw_id, str) and raw_id.strip() else f"{prefix}_{index}_{uuid4().hex[:8]}"
+        recovered.append({
+            "id": call_id,
+            "type": "function",
+            "function": {"name": fn_name, "arguments": fn_args},
+        })
+    return tuple(recovered)
 
 
 def _provider_tool_name(name: str, used: set[str]) -> str:
@@ -603,6 +691,22 @@ class ToolSession:
             if not isinstance(response, ProviderResponse):
                 raise TypeError("provider.generate must return a ProviderResponse")
             from agenttree.providers.token_budget import TRUNCATED
+            if (definitions and request.response_format is None
+                    and response.finish_reason not in TRUNCATED
+                    and not response.tool_calls
+                    and isinstance(response.content, str)):
+                recovered = recover_text_tool_calls(
+                    response.content,
+                    {item["name"] for item in definitions},
+                    prefix="tool_text",
+                )
+                if recovered:
+                    response = replace(
+                        response,
+                        content="",
+                        tool_calls=recovered,
+                        metadata={**response.metadata, "recovered_text_tool_calls": len(recovered)},
+                    )
             if response.finish_reason in TRUNCATED or not response.tool_calls:
                 if (response.finish_reason not in TRUNCATED and enforce
                         and required & self.missing_required_tools()):

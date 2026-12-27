@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from backend.schemas.architect import ApprovedToolCreation
+
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Detail = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1800)]
 Items = Annotated[list[Text], Field(max_length=12)]
@@ -138,6 +140,8 @@ class LifecycleAuthorization(Contract):
 class LifecycleApproval(Contract):
     proposal_id: UUID
     execute: bool = False
+    approved_tool_creations: list[ApprovedToolCreation] = Field(default_factory=list, max_length=48)
+    approved_tool_bindings: list[str] = Field(default_factory=list, max_length=48)
 
 
 class SwitchBoundTeam(Contract):

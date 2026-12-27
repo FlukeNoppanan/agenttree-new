@@ -78,9 +78,12 @@ from backend.services.architect_multistage import (
     chunk_and_consolidate_brief,
     derive_task_nodes_from_blueprint,
     detect_truncation,
+    normalize_stage1_blueprint_output,
+    repair_stage1_blueprint_topology,
     discover_model_context,
     extract_complete_agent_objects,
     init_pipeline_state,
+    normalize_stage2_batch_output,
     select_failover_candidate,
     validate_agent_contract,
     validate_blueprint_structure,
@@ -452,7 +455,8 @@ def run_multistage_generation(
     if request.preferred_model_id is not None and request.preferred_model_id not in models_by_id:
         raise RunRequestError("ARCHITECT_PREFERENCE_INVALID", "Select a currently authorized qualified team model.")
 
-    tools_map = {t.id: t for t in available.tools[:40]}
+    tools_map = {t.id: t for t in available.tools}
+    installable_packages_list = [pkg.model_dump() for pkg in (available.installable_packages or [])]
     active_policy = dict(policy or provider_policy(db, active_architect.provider_connection_id, active_architect.id))
     design_settings = resolve_design(db, request, active_architect, available.models, active_policy)
     member_models = design_settings.models if design_settings else available.models
@@ -1657,6 +1661,9 @@ def run_multistage_generation(
                         # deterministically complete the minimal 3-tier hierarchy (root -> manager -> specialist).
                         parsed_clean = _repair_undersized_blueprint_fallback(parsed_clean, brief, max_agents)
 
+                    # Clamp verbose local-model Stage 1 strings before Pydantic validation
+                    parsed_clean = normalize_stage1_blueprint_output(parsed_clean)
+
                     # Compatibility path: if a provider returned a complete TeamDesign, split cleanly
                     pre_split = _try_extract_full_design_into_stages(parsed_clean, max_agents, tools_map, brief)
                     if pre_split is not None:
@@ -1667,8 +1674,16 @@ def run_multistage_generation(
 
                     struct_errors = validate_blueprint_structure(bp_candidate, max_agents, exact_agents=exact_agents)
                     if struct_errors:
-                        repair_feedback = blueprint_repair_feedback(bp_candidate, struct_errors, max_agents, exact_agents)
-                        raise ValueError("; ".join(struct_errors))
+                        repaired_bp = repair_stage1_blueprint_topology(
+                            bp_candidate, max_agents=max_agents, exact_agents=exact_agents,
+                        )
+                        repaired_errors = validate_blueprint_structure(repaired_bp, max_agents, exact_agents=exact_agents)
+                        if not repaired_errors:
+                            bp_candidate = repaired_bp
+                            struct_errors = []
+                        else:
+                            repair_feedback = blueprint_repair_feedback(bp_candidate, struct_errors, max_agents, exact_agents)
+                            raise ValueError("; ".join(struct_errors))
 
                     blueprint_obj = bp_candidate
                     for ck, cv in pre_contracts.items():
@@ -1773,6 +1788,7 @@ def run_multistage_generation(
                     consolidated_brief=consolidated,
                     available_tools=compact_tools_list,
                     available_input_budget=max(512, s2_budget_probe.available_input_budget),
+                    installable_packages=installable_packages_list,
                 )
 
                 batch_requested = min(active_profile.max_output_tokens, max(768, 850 * len(current_batch_keys)))
@@ -1898,6 +1914,15 @@ def run_multistage_generation(
                         parsed_dict, _ = normalize_decision_output(cleaned_raw, unwrap_wrappers=False)
                         if "agents" not in parsed_dict and "key" in parsed_dict:
                             parsed_dict = {"agents": [parsed_dict]}
+                        parsed_dict = normalize_stage2_batch_output(
+                            parsed_dict,
+                            current_batch_keys,
+                            slot_by_key,
+                            normalized_brief=normalized_brief,
+                            allowed_tool_ids=set(tools_map),
+                            catalog_tools=tools_map,
+                            backfill_missing_fields=(batch_retries > 0),
+                        )
                         batch_out = Stage2AgentBatchOutput.model_validate(sanitize_value(parsed_dict, redact))
                         returned_by_key = {a.key: a for a in batch_out.agents}
                         validation_errors: list[str] = []
@@ -1949,7 +1974,7 @@ def run_multistage_generation(
                             ),
                             attempt_num=total_attempts,
                         )
-                        if batch_retries > repairs_limit:
+                        if batch_retries > max(1, repairs_limit):
                             _update_stage(
                                 "agent_definition", "failed",
                                 summary=f"Agent Definition failed validation for {current_batch_keys}.",
@@ -1958,6 +1983,11 @@ def run_multistage_generation(
                                 attempt_num=total_attempts,
                             )
                             raise RunRequestError("ARCHITECT_REPAIR_EXHAUSTED", f"Agent Definition failed for {current_batch_keys}: {err}")
+                        # Shrink to single-agent retry so local models focus on one missing key at a time
+                        if len(current_batch_keys) > 1:
+                            batch_size = 1
+                            current_batch_keys = current_batch_keys[:1]
+                            stage2_schema = _build_stage2_schema(1)
                         # Target only the remaining invalid keys
                         s2_payload = assemble_progressive_agent_context(
                             global_objective=pipeline_bp.team_objective,
@@ -2023,7 +2053,7 @@ def run_multistage_generation(
                     provider_connection_id=chosen.provider_connection_id,
                     model_id=chosen.model_id,
                     roles=[r.value if hasattr(r, "value") else str(r) for r in chosen.roles],
-                    supports_tools=(chosen.tools == "supported"),
+                    supports_tools=(chosen.tools != "unsupported"),
                 )
                 if chosen
                 else None
@@ -2329,6 +2359,19 @@ def run_multistage_generation(
             attempt_num=total_attempts,
         )
 
+        from backend.services.team_pipeline import build_proposed_tools
+
+        proposed_tools = build_proposed_tools(
+            agent_proposals=details,
+            agent_ids_by_key=agent_ids,
+            assignments=assignments,
+            catalog_tools=tools_map,
+            installable_packages=available.installable_packages or [],
+            brief=brief,
+            knowledge_package=knowledge_package,
+            no_external_tools=brief_forbids_external_tools(brief),
+        )
+
         proposal = TeamProposal(
             id=proposal_id,
             requirements=brief,
@@ -2340,6 +2383,7 @@ def run_multistage_generation(
             draft=draft,
             validation=tree_validation,
             learning=recommendation.evidence if recommendation else None,
+            proposed_tools=proposed_tools,
             provenance=GenerationProvenance(
                 provider_connection_id=active_architect.provider_connection_id,
                 provider_type=active_architect.provider_type,

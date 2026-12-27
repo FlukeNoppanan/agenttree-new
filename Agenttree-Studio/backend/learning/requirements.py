@@ -154,9 +154,11 @@ _WORKFLOW_RE = re.compile(
 )
 _QUALITY_CONSTRAINT_RE = re.compile(
     r"\b(?:clarity|consistency|accuracy|non-?redundant|no duplicate|concise|auditab\w*|"
-    r"readab\w*|actionable|natural\s+tone|faithful\s+translation|maintainab\w*|code\s+quality)\b|"
+    r"readab\w*|actionable|natural\s+tone|faithful\s+translation|maintainab\w*|code\s+quality|"
+    r"general\s+recommendations?\s+only|official\s+or\s+academic\s+sources?|no\s+actual\s+implementation|"
+    r"public-?reference\s+checklist)\b|"
     r"ความถูกต้องและความสอดคล้อง|ความสอดคล้อง|คุณภาพผลลัพธ์|ตรวจสอบย้อนกลับได้|ไม่ซ้ำซ้อน|"
-    r"อ่านง่าย|เป็นธรรมชาติ|ถูกต้องแม่นยำ",
+    r"อ่านง่าย|เป็นธรรมชาติ|ถูกต้องแม่นยำ|อ้างอิงแหล่งวิชาการ|หน่วยงานรัฐ|เน้นคำแนะนำทั่วไป|ไม่ลงมือปฏิบัติจริง",
     re.I,
 )
 _RUNTIME_REQUIREMENT_RE = re.compile(
@@ -206,6 +208,7 @@ def unwrap_structured_brief(value: str) -> str:
             ("deliverables", "Deliverables"),
             ("constraints", "Constraints"),
             ("capabilities", "Capabilities"),
+            ("tools", "Tools"),
             ("verification", "Verification"),
         ):
             items = spec.get(field)
@@ -215,7 +218,7 @@ def unwrap_structured_brief(value: str) -> str:
                     lines.append(f"{label}: " + "; ".join(cleaned))
             elif isinstance(items, str) and items.strip():
                 lines.append(f"{label}: {items.strip()}")
-        for field, label in (("audience", "Audience"), ("domain", "Domain"), ("language", "Language")):
+        for field, label in (("output_format", "Output format"), ("audience", "Audience"), ("domain", "Domain"), ("language", "Language")):
             val = spec.get(field)
             if isinstance(val, str) and val.strip():
                 lines.append(f"{label}: {val.strip()}")

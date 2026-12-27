@@ -152,15 +152,18 @@ def resolve_design(db, request, architect, available, policy):
     return DesignSettings(config, models, requested_provider, strategy, limit, suggested, scope_count, architect.id)
 
 
+def _pick_candidates(models, role, *, needs_tool, needs_stream, fits_context, allow_unknown_tools=False):
+    return [
+        model for model in models
+        if (
+            matches_model(model, role, tools=False if allow_unknown_tools else needs_tool, streaming=needs_stream)
+            and (not allow_unknown_tools or not needs_tool or model.tools != "unsupported")
+            and (fits_context is None or fits_context(model))
+        )
+    ]
+
+
 def pick_member(db, settings, role, *, needs_tool, needs_stream, preferred, suggested, fits_context=None):
-    candidates = [model for model in settings.models if matches_model(model, role, tools=needs_tool, streaming=needs_stream)
-                  and (fits_context is None or fits_context(model))]
-    by_id = {model.id: model for model in candidates}
-    if pinned := settings.requested.role_model_ids.get(role):
-        selected = by_id.get(pinned)
-        return selected, "manual_role" if selected else "missing"
-    if settings.requested.model_mode == "manual" and preferred in by_id:
-        return by_id[preferred], "preferred"
     # Provider prices are not in the registry. A remote model must be explicitly
     # selected (via role_model_ids, preferred model, or an explicit Team Provider
     # choice in automatic mode) before it can become a new binding.
@@ -169,25 +172,49 @@ def pick_member(db, settings, role, *, needs_tool, needs_stream, preferred, sugg
         if settings.requested.model_mode == "automatic"
         else None
     )
-    candidates = [
-        model for model in candidates
-        if model.local_endpoint
-        or model.id == settings.architect_model_id
-        or (explicit_team_provider and model.provider_connection_id == explicit_team_provider)
-    ]
-    if not candidates:
-        return None, "missing"
 
-    def score(model):
-        storage = db.get(ProviderModel, model.id)
-        policy = provider_policy(db, model.provider_connection_id, model.id)
-        profile = discover_model_context(model_id=model.model_id, provider_type=model.provider_type,
-                                         metadata_json=storage.metadata_json if storage else None, policy=policy)
-        context = profile.effective_context_limit
-        floor = 8192 if role == "specialist" and settings.scope_topics < 4 else 16384
-        minute_ceiling = min((limits["provider_tpm"] for _, limits in policy["_traffic_layers"]
-                              if limits.get("provider_tpm", 0) > 0), default=floor)
-        return (context >= floor, model.qualification_status == "qualified", minute_ceiling >= floor, model.id == suggested,
-                context if settings.strategy == "quality" else min(context, floor))
+    def _select(allow_unknown_tools: bool):
+        candidates = _pick_candidates(
+            settings.models,
+            role,
+            needs_tool=needs_tool,
+            needs_stream=needs_stream,
+            fits_context=fits_context,
+            allow_unknown_tools=allow_unknown_tools,
+        )
+        by_id = {model.id: model for model in candidates}
+        if pinned := settings.requested.role_model_ids.get(role):
+            selected = by_id.get(pinned)
+            return (selected, "manual_role") if selected else (None, "missing")
+        if settings.requested.model_mode == "manual" and preferred in by_id:
+            return by_id[preferred], "preferred"
+        eligible = [
+            model for model in candidates
+            if model.local_endpoint
+            or model.id == settings.architect_model_id
+            or (explicit_team_provider and model.provider_connection_id == explicit_team_provider)
+        ]
+        if not eligible:
+            return None, "missing"
 
-    return max(candidates, key=score), "qualified_fit"
+        def score(model):
+            storage = db.get(ProviderModel, model.id)
+            policy = provider_policy(db, model.provider_connection_id, model.id)
+            profile = discover_model_context(model_id=model.model_id, provider_type=model.provider_type,
+                                             metadata_json=storage.metadata_json if storage else None, policy=policy)
+            context = profile.effective_context_limit
+            floor = 8192 if role == "specialist" and settings.scope_topics < 4 else 16384
+            minute_ceiling = min((limits["provider_tpm"] for _, limits in policy["_traffic_layers"]
+                                  if limits.get("provider_tpm", 0) > 0), default=floor)
+            return (context >= floor, model.qualification_status == "qualified", minute_ceiling >= floor, model.id == suggested,
+                    context if settings.strategy == "quality" else min(context, floor))
+
+        return max(eligible, key=score), "qualified_fit"
+
+    selected, reason = _select(allow_unknown_tools=False)
+    if selected is None and needs_tool:
+        # Local models (e.g. Ollama) often qualify with tools="unknown" before
+        # an explicit tool probe. Fall back to non-"unsupported" models only
+        # when zero strictly "supported" models are eligible.
+        selected, reason = _select(allow_unknown_tools=True)
+    return selected, reason

@@ -5,13 +5,14 @@ from __future__ import annotations
 from copy import deepcopy
 import re
 from typing import Any, Mapping
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import httpx
 from agenttree.tools import BaseTool, ToolResult
 from agenttree.tools.mcp import normalize_mcp_input_schema
 
 from backend.core.sanitization import sanitize_value
+from backend.core.url_safety import validate_outbound_url
 
 
 _PLACEHOLDER = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
@@ -29,13 +30,15 @@ class HTTPAPITool(BaseTool):
         configuration: Mapping[str, Any],
         credential: str | None = None,
         transport: httpx.BaseTransport | None = None,
+        allow_private_network: bool | None = None,
     ) -> None:
         config = deepcopy(dict(configuration))
         method = str(config.get("method", "GET")).upper()
         if method not in _METHODS:
             raise ValueError("HTTP Tool method is unsupported")
         url = config.get("url")
-        self._validate_url(url)
+        self._allow_private_network = allow_private_network
+        self._validate_url(url, allow_private_network=allow_private_network)
         timeout = config.get("timeout", 30)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 120:
             raise ValueError("HTTP Tool timeout must be between 0 and 120 seconds")
@@ -74,25 +77,13 @@ class HTTPAPITool(BaseTool):
         )
 
     @staticmethod
-    def _validate_url(url: Any) -> None:
-        if not isinstance(url, str) or not url or any(
-            character.isspace() or ord(character) < 32 for character in url
-        ):
-            raise ValueError("HTTP Tool URL is invalid")
-        try:
-            parsed = urlsplit(url)
-            valid = (
-                parsed.scheme in {"http", "https"}
-                and parsed.hostname
-                and not parsed.username
-                and not parsed.password
-                and not parsed.fragment
-            )
-            parsed.port
-        except ValueError as error:
-            raise ValueError("HTTP Tool URL is invalid") from error
-        if not valid:
-            raise ValueError("HTTP Tool URL must be HTTP(S) without credentials or fragment")
+    def _validate_url(url: Any, *, allow_private_network: bool | None = None, require_dns: bool = False) -> None:
+        validate_outbound_url(
+            url,
+            allow_private_network=allow_private_network,
+            require_dns=require_dns,
+            label="HTTP Tool URL",
+        )
 
     def _replace(
         self,
@@ -134,6 +125,11 @@ class HTTPAPITool(BaseTool):
         used: set[str] = set()
         try:
             url = self._replace(self._url, prepared, used, encode=True)
+            self._validate_url(
+                url,
+                allow_private_network=self._allow_private_network,
+                require_dns=(self._transport is None),
+            )
             query = {
                 key: self._replace(value, prepared, used, encode=False)
                 for key, value in self._query.items()

@@ -581,6 +581,39 @@ def chunk_and_consolidate_brief(
     )
 
 
+def rank_tools_for_context(
+    tools: list[dict[str, Any]],
+    query_text: str,
+) -> list[dict[str, Any]]:
+    """Rank available tools by relevance to the brief/agent context (replaces alphabetical slicing)."""
+    if not tools:
+        return []
+    query_tokens = set(re.findall(r"[a-z0-9\u0E00-\u0E7F]{2,}", (query_text or "").casefold()))
+    if not query_tokens:
+        return list(tools)
+
+    scored: list[tuple[int, str, str, dict[str, Any]]] = []
+    for item in tools:
+        name = str(item.get("name") or "")
+        desc = str(item.get("description") or "")
+        caps = " ".join(str(c) for c in (item.get("capabilities") or []))
+        schema_sum = str(item.get("input_schema_summary") or "")
+        pkg = str(item.get("catalog_package_id") or "")
+        ttype = str(item.get("type") or "")
+        name_toks = set(re.findall(r"[a-z0-9\u0E00-\u0E7F]{2,}", f"{name} {caps} {pkg}".casefold()))
+        body_toks = set(re.findall(r"[a-z0-9\u0E00-\u0E7F]{2,}", f"{desc} {schema_sum} {ttype}".casefold()))
+        score = len(query_tokens & name_toks) * 3 + len(query_tokens & (body_toks - name_toks))
+        # Direct substring boost for multi-char Thai/domain keywords
+        haystack = f"{name} {desc} {caps}".casefold()
+        for tok in query_tokens:
+            if len(tok) >= 4 and tok in haystack:
+                score += 1
+        scored.append((score, name.casefold(), str(item.get("id") or ""), item))
+
+    scored.sort(key=lambda row: (-row[0], row[1], row[2]))
+    return [row[3] for row in scored]
+
+
 def assemble_progressive_agent_context(
     *,
     global_objective: str,
@@ -590,6 +623,7 @@ def assemble_progressive_agent_context(
     consolidated_brief: ConsolidatedBrief,
     available_tools: list[dict[str, Any]],
     available_input_budget: int,
+    installable_packages: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build focused per-agent/batch context without dumping unrelated agents or full raw briefs."""
     target_tokens = set(
@@ -658,6 +692,23 @@ def assemble_progressive_agent_context(
         for s in all_slots
     ]
 
+    ranking_query = " ".join([
+        global_objective,
+        *(f"{s.name} {s.task_summary} {' '.join(s.responsibilities)}" for s in target_slots),
+        *relevant_constraints,
+    ])
+    ranked_tools = rank_tools_for_context(available_tools, ranking_query)
+    compact_packages = [
+        {
+            "id": pkg.get("id"),
+            "name": pkg.get("name"),
+            "tool_type": pkg.get("tool_type"),
+            "one_click": bool(pkg.get("one_click", False)),
+            "operations": (pkg.get("operations") or [])[:4],
+        }
+        for pkg in (installable_packages or [])[:8]
+    ]
+
     payload: dict[str, Any] = {
         "global_objective": global_objective[:1000],
         "team_hierarchy": team_outline,
@@ -675,7 +726,8 @@ def assemble_progressive_agent_context(
         "relevant_constraints": relevant_constraints,
         "relevant_brief_excerpts": relevant_chunks_clean,
         "confirmed_knowledge_facts": confirmed_facts,
-        "available_tools": available_tools[:20],
+        "available_tools": ranked_tools[:20],
+        **({"installable_catalog_packages": compact_packages} if compact_packages else {}),
     }
 
     # Trim progressively if tight local model budget is still exceeded
@@ -688,6 +740,7 @@ def assemble_progressive_agent_context(
         payload["confirmed_knowledge_facts"] = payload["confirmed_knowledge_facts"][:3]
     if estimate_tokens(payload).tokens > available_input_budget:
         payload["available_tools"] = payload["available_tools"][:8]
+        payload.pop("installable_catalog_packages", None)
     return payload
 
 
@@ -1383,6 +1436,158 @@ def validate_blueprint_structure(bp: Stage1BlueprintOutput, max_agents: int, *, 
     return errors
 
 
+def normalize_stage1_blueprint_output(raw_dict: Any) -> Any:
+    """Clamp verbose local-model Stage 1 string fields before Pydantic validation.
+
+    Preserves agent topology and user intent while preventing avoidable
+    ``string_too_long`` / whitespace failures from small local models.
+    """
+    if not isinstance(raw_dict, dict):
+        return raw_dict
+    cleaned = deepcopy(raw_dict)
+
+    def _clamp_str(val: Any, limit: int, fallback: str = "") -> str:
+        text = " ".join(str(val or "").split()).strip()
+        if not text:
+            return fallback
+        return text[:limit]
+
+    if "name" in cleaned:
+        cleaned["name"] = _clamp_str(cleaned.get("name"), 120, "Multi-Agent Team")
+    if "description" in cleaned:
+        cleaned["description"] = _clamp_str(cleaned.get("description"), 400, "Structured multi-agent team.")
+    for list_field, item_limit, max_items in (
+        ("objectives", 240, 8),
+        ("assumptions", 380, 12),
+        ("clarifications", 380, 12),
+    ):
+        raw_list = cleaned.get(list_field)
+        if isinstance(raw_list, list):
+            cleaned[list_field] = [
+                _clamp_str(item, item_limit)
+                for item in raw_list[:max_items]
+                if _clamp_str(item, item_limit)
+            ]
+    raw_agents = cleaned.get("agents")
+    if isinstance(raw_agents, list):
+        seen_keys: set[str] = set()
+        norm_agents = []
+        for idx, item in enumerate(raw_agents):
+            if not isinstance(item, dict):
+                continue
+            entry = dict(item)
+            raw_key = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(entry.get("key") or f"agent_{idx + 1}").strip()).strip("_")[:48] or f"agent_{idx + 1}"
+            if raw_key in seen_keys:
+                raw_key = f"{raw_key[:42]}_{idx + 1}"
+            seen_keys.add(raw_key)
+            entry["key"] = raw_key
+            if "name" in entry:
+                entry["name"] = _clamp_str(entry.get("name"), 120, raw_key)
+            if "description" in entry:
+                entry["description"] = _clamp_str(entry.get("description"), 400, entry.get("name") or raw_key)
+            if "task_summary" in entry and entry["task_summary"] is not None:
+                entry["task_summary"] = _clamp_str(entry.get("task_summary"), 240)
+            resps = entry.get("responsibilities")
+            if isinstance(resps, str) and resps.strip():
+                resps = [resps.strip()]
+            if isinstance(resps, list):
+                norm_resps = [_clamp_str(r, 240) for r in resps[:6] if _clamp_str(r, 240)]
+                entry["responsibilities"] = norm_resps or [_clamp_str(entry.get("description") or entry.get("name"), 240, "Execute assigned responsibilities.")]
+            norm_agents.append(entry)
+        cleaned["agents"] = norm_agents
+    return cleaned
+
+
+def repair_stage1_blueprint_topology(
+    bp: Stage1BlueprintOutput,
+    *,
+    max_agents: int,
+    exact_agents: int | None = None,
+) -> Stage1BlueprintOutput:
+    """Deterministically repair Stage 1 hierarchy wiring defects (e.g. orphan Managers).
+
+    Preserves total agent count, keys, names, and responsibilities so exact team
+    sizing and warm/cold local-Ollama drafts never fail on ``Manager '...' must
+    manage at least one Specialist`` or parent-key mismatches.
+    """
+    agents = list(bp.agents)
+    if len(agents) < 3:
+        return bp
+    # 1. Ensure exactly one Root with parent=None
+    roots = [i for i, a in enumerate(agents) if a.role == AgentType.ROOT]
+    if not roots:
+        agents[0] = agents[0].model_copy(update={"role": AgentType.ROOT, "parent": None})
+        root_idx = 0
+    else:
+        root_idx = roots[0]
+        agents[root_idx] = agents[root_idx].model_copy(update={"parent": None})
+        for extra_idx in roots[1:]:
+            agents[extra_idx] = agents[extra_idx].model_copy(update={"role": AgentType.MANAGER, "parent": agents[root_idx].key})
+    root_key = agents[root_idx].key
+
+    # 2. Ensure at least one Manager exists
+    mgr_indices = [i for i, a in enumerate(agents) if a.role == AgentType.MANAGER]
+    if not mgr_indices:
+        candidate_idx = next((i for i in range(len(agents)) if i != root_idx), None)
+        if candidate_idx is not None:
+            agents[candidate_idx] = agents[candidate_idx].model_copy(update={"role": AgentType.MANAGER, "parent": root_key})
+            mgr_indices = [candidate_idx]
+
+    # Ensure every Manager reports to Root
+    for idx in mgr_indices:
+        if agents[idx].parent != root_key:
+            agents[idx] = agents[idx].model_copy(update={"parent": root_key})
+
+    # 3. Ensure every Specialist reports to an existing Manager
+    mgr_keys = [agents[i].key for i in mgr_indices]
+    mgr_key_set = set(mgr_keys)
+    spec_counts = {k: 0 for k in mgr_keys}
+    for i, a in enumerate(agents):
+        if a.role == AgentType.SPECIALIST:
+            if a.parent not in mgr_key_set:
+                target_mgr = min(mgr_keys, key=lambda k: spec_counts[k])
+                agents[i] = a.model_copy(update={"parent": target_mgr})
+                spec_counts[target_mgr] += 1
+            else:
+                spec_counts[a.parent] += 1
+
+    # 4. Repair orphan Managers (Managers with 0 Specialists) without altering agent count
+    orphan_indices = [i for i in mgr_indices if spec_counts.get(agents[i].key, 0) == 0]
+    if orphan_indices:
+        active_mgr_keys = [k for k in mgr_keys if spec_counts.get(k, 0) > 0]
+        if active_mgr_keys:
+            # First redistribute a specialist from any manager owning >= 2 specialists,
+            # otherwise demote the orphan manager into a specialist under the primary manager.
+            for o_idx in orphan_indices:
+                donor_mgr = next((k for k in active_mgr_keys if spec_counts.get(k, 0) >= 2), None)
+                if donor_mgr is not None:
+                    moved = False
+                    for s_idx, sa in enumerate(agents):
+                        if sa.role == AgentType.SPECIALIST and sa.parent == donor_mgr:
+                            agents[s_idx] = sa.model_copy(update={"parent": agents[o_idx].key})
+                            spec_counts[donor_mgr] -= 1
+                            spec_counts[agents[o_idx].key] += 1
+                            active_mgr_keys.append(agents[o_idx].key)
+                            moved = True
+                            break
+                    if moved:
+                        continue
+                target_mgr = min(active_mgr_keys, key=lambda k: spec_counts[k])
+                agents[o_idx] = agents[o_idx].model_copy(update={"role": AgentType.SPECIALIST, "parent": target_mgr})
+                spec_counts[target_mgr] += 1
+        elif len(mgr_indices) >= 2:
+            # All managers are orphans (e.g. 1 Root + 2 Managers, 0 Specialists):
+            # keep the first Manager and turn the remaining orphan Managers into Specialists under it.
+            primary_mgr_key = agents[mgr_indices[0]].key
+            for o_idx in mgr_indices[1:]:
+                agents[o_idx] = agents[o_idx].model_copy(update={"role": AgentType.SPECIALIST, "parent": primary_mgr_key})
+
+    repaired = bp.model_copy(update={"agents": agents})
+    if not validate_blueprint_structure(repaired, max_agents, exact_agents=exact_agents):
+        return repaired
+    return bp
+
+
 def blueprint_repair_feedback(bp: Stage1BlueprintOutput, errors: list[str], max_agents: int,
                               exact_agents: int | None = None) -> str:
     """Supply the actual rejected topology and preserve unaffected responsibilities."""
@@ -1484,3 +1689,269 @@ def validate_agent_contract(
         if len(excerpt) < 8 or excerpt not in normalized_brief:
             errors.append(f"Agent '{contract.key}' streaming_excerpt must appear verbatim in the brief.")
     return errors
+
+
+_THAI_CAPABILITY_MAP: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"คำนวณ|คิดเลข|สูตร|ตัวเลข|ต้นทุน|เปอร์เซ็นต์", re.I), "perform-calculations"),
+    (re.compile(r"สร้างไฟล์|ส่งออกไฟล์|บันทึกไฟล์|รายงาน|เอกสารสรุป", re.I), "generate-file-artifacts"),
+    (re.compile(r"ตรวจสอบ|ทบทวน|พิสูจน์|ยืนยัน|ประเมินคุณภาพ", re.I), "verify-outputs"),
+    (re.compile(r"วิเคราะห์|สำรวจ|วิจัย|ประเมิน", re.I), "analyze-domain-data"),
+    (re.compile(r"วางแผน|ประสานงาน|มอบหมาย|กำกับดูแล|จัดการทีม", re.I), "coordinate-workflow"),
+    (re.compile(r"สรุป|สังเคราะห์|จัดทำตาราง|จัดรูปแบบ", re.I), "synthesize-report"),
+    (re.compile(r"ค้นหา|สืบค้น|อ้างอิง", re.I), "research-references"),
+)
+_ROLE_DEFAULT_CAPABILITY = {
+    "root": "coordinate-team-strategy",
+    "manager": "manage-review-workflow",
+    "specialist": "execute-domain-analysis",
+}
+_STAGE2_ALLOWED_KEYS = frozenset(Stage2AgentContract.model_fields)
+
+
+def _normalize_capability_list(
+    raw_caps: Any,
+    *,
+    role: str,
+    slot_key: str,
+    slot_summary: str,
+    normalized_brief: str,
+) -> list[str]:
+    items = [raw_caps] if isinstance(raw_caps, str) else (list(raw_caps) if isinstance(raw_caps, list) else [])
+    clean: list[str] = []
+    seen: set[str] = set()
+    off_domain = set(off_domain_capabilities([str(c) for c in items if isinstance(c, str)], normalized_brief))
+
+    def _add(slug: str) -> None:
+        try:
+            norm = normalize_capability(slug)
+        except ValueError:
+            return
+        if norm and norm not in seen and norm not in off_domain:
+            seen.add(norm)
+            clean.append(norm)
+
+    for raw in items:
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if not text:
+            continue
+        if any(ord(ch) > 127 for ch in text):
+            for pat, mapped in _THAI_CAPABILITY_MAP:
+                if pat.search(text):
+                    _add(mapped)
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")[:48]
+        if slug:
+            _add(slug)
+
+    if not clean:
+        for pat, mapped in _THAI_CAPABILITY_MAP:
+            if pat.search(slot_summary or ""):
+                _add(mapped)
+        fallback = _ROLE_DEFAULT_CAPABILITY.get(role, "execute-domain-task")
+        _add(fallback)
+        if not clean:
+            key_slug = re.sub(r"[^a-z0-9]+", "-", (slot_key or "agent").casefold()).strip("-")[:32] or "agent"
+            clean.append(f"handle-{key_slug}")
+    return clean[:8]
+
+
+def _key_stem(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (value or "").casefold())
+
+
+def normalize_stage2_batch_output(
+    raw_dict: dict[str, Any],
+    expected_keys: list[str],
+    slot_by_key: dict[str, Any],
+    *,
+    normalized_brief: str,
+    allowed_tool_ids: set[str],
+    catalog_tools: dict[str, Any] | None = None,
+    backfill_missing_fields: bool = True,
+) -> dict[str, Any]:
+    """Deterministically normalize & repair local-model Stage 2 batch JSON before Pydantic validation.
+
+    Reconciles minor key renames (e.g. 'specialist_1' -> 'spec'), strips disallowed extra fields,
+    backfills missing/empty instructions, review, or non-ASCII capabilities from the validated
+    Stage-1 blueprint slot without weakening role hierarchy or tool safety rules.
+    """
+    if not isinstance(raw_dict, dict):
+        return raw_dict
+    raw_agents: Any = raw_dict.get("agents")
+    if raw_agents is None:
+        for alt in ("agent_contracts", "definitions", "members"):
+            if isinstance(raw_dict.get(alt), list):
+                raw_agents = raw_dict[alt]
+                break
+        if raw_agents is None and any(k in raw_dict for k in ("key", "agent_id", "instructions")):
+            raw_agents = [raw_dict]
+    if not isinstance(raw_agents, list):
+        return raw_dict
+
+    agent_dicts = [dict(item) for item in raw_agents if isinstance(item, dict)]
+    if not agent_dicts:
+        return {"agents": []}
+
+    # Step 1: Reconcile returned agent keys against expected_keys from Stage-1 Blueprint
+    assigned: dict[str, dict[str, Any]] = {}
+    unmatched_items: list[dict[str, Any]] = []
+    expected_set = set(expected_keys)
+    by_stem = {_key_stem(k): k for k in expected_keys}
+
+    for item in agent_dicts:
+        raw_key = str(item.get("key") or item.get("agent_id") or item.get("id") or "").strip()
+        if raw_key in expected_set and raw_key not in assigned:
+            assigned[raw_key] = item
+        elif (mapped := by_stem.get(_key_stem(raw_key))) and mapped not in assigned:
+            assigned[mapped] = item
+        else:
+            unmatched_items.append(item)
+
+    unmatched_keys = [k for k in expected_keys if k not in assigned]
+    if unmatched_items and unmatched_keys:
+        # Match by role cue in key/role field (e.g. 'specialist_1' -> 'spec', 'manager_1' -> 'mgr')
+        role_cues = {
+            "root": ("root", "lead", "orchestrator"),
+            "manager": ("manager", "mgr", "supervisor", "reviewer"),
+            "specialist": ("specialist", "spec", "worker", "analyst", "calc", "writer"),
+        }
+        still_unmatched: list[dict[str, Any]] = []
+        for item in unmatched_items:
+            hint = f"{item.get('key', '')} {item.get('agent_id', '')} {item.get('role', '')}".casefold()
+            matched_k = None
+            for k in list(unmatched_keys):
+                slot = slot_by_key.get(k)
+                slot_role = str(getattr(slot, "role", "") or "").casefold()
+                if slot_role and any(cue in hint for cue in role_cues.get(slot_role, (slot_role,))):
+                    matched_k = k
+                    break
+            if matched_k is not None:
+                assigned[matched_k] = item
+                unmatched_keys.remove(matched_k)
+            else:
+                still_unmatched.append(item)
+        # Final 1-to-1 positional match when counts align (e.g. single-agent batch ['spec'])
+        if still_unmatched and len(still_unmatched) == len(unmatched_keys):
+            for k, item in zip(unmatched_keys, still_unmatched):
+                assigned[k] = item
+            unmatched_keys = []
+            still_unmatched = []
+
+    # Step 2: Normalize each matched contract into strict Stage2AgentContract fields
+    normalized_agents: list[dict[str, Any]] = []
+    for k in expected_keys:
+        if k not in assigned:
+            continue
+        raw = assigned[k]
+        slot = slot_by_key.get(k)
+        slot_role = str(getattr(slot, "role", "specialist") or "specialist")
+        slot_name = str(getattr(slot, "name", k) or k)
+        slot_summary = str(getattr(slot, "task_summary", "") or "")
+        slot_resps = list(getattr(slot, "responsibilities", ()) or ())
+
+        instr = raw.get("instructions") or raw.get("system_instructions") or raw.get("prompt") or ""
+        if isinstance(instr, list):
+            instr = "\n".join(str(x).strip() for x in instr if str(x).strip())
+        instr = str(instr).strip()
+        if len(instr) < 10 and backfill_missing_fields:
+            resp_text = "; ".join(str(r) for r in slot_resps[:3])
+            instr = f"Act as {slot_name} ({slot_role}). {slot_summary} {resp_text}".strip()[:2400] or f"Execute {slot_role} responsibilities for {k}."
+
+        review_present = "review" in raw and isinstance(raw.get("review"), str) and len(raw.get("review", "").strip()) >= 3
+        review = str(raw.get("review") or "").strip()
+        if not review_present and backfill_missing_fields:
+            review = f"Verify {slot_name} deliverables against explicit brief requirements and handoff contracts."
+        review = review[:240]
+
+        caps = _normalize_capability_list(
+            raw.get("capabilities"),
+            role=slot_role,
+            slot_key=k,
+            slot_summary=f"{slot_name} {slot_summary} {' '.join(str(r) for r in slot_resps)}",
+            normalized_brief=normalized_brief,
+        )
+
+        in_contract = raw.get("input_contract")
+        if not isinstance(in_contract, dict) or not in_contract:
+            in_contract = {"task": "string"}
+        out_contract = raw.get("output_contract")
+        if not isinstance(out_contract, dict) or not out_contract:
+            out_contract = {"result": "string"}
+
+        model_req = str(raw.get("model_requirement") or "Qualified for assigned role").strip()[:240] or "Qualified for assigned role"
+        model_ref = raw.get("model_ref") if isinstance(raw.get("model_ref"), str) and raw.get("model_ref").strip() else None
+
+        # Sanitize tool_need & streaming_excerpt so malformed LLM objects don't trigger schema crash
+        tool_need = raw.get("tool_need")
+        if isinstance(tool_need, dict):
+            ex = " ".join(str(tool_need.get("brief_excerpt") or "").casefold().split())
+            if len(ex) < 8 or ex not in normalized_brief or tool_need.get("kind") not in {"http_api", "mcp", "artifact", "builtin"}:
+                tool_need = None
+        else:
+            tool_need = None
+
+        streaming_excerpt = raw.get("streaming_excerpt")
+        if isinstance(streaming_excerpt, str):
+            ex = " ".join(streaming_excerpt.casefold().split())
+            if len(ex) < 8 or ex not in normalized_brief:
+                streaming_excerpt = None
+        else:
+            streaming_excerpt = None
+
+        # Build deterministic alias -> real tool_id lookup strictly within allowed_tool_ids
+        alias_to_tool_id: dict[str, str] = {}
+        if catalog_tools:
+            candidates_by_alias: dict[str, set[str]] = {}
+            for tid, tool_obj in catalog_tools.items():
+                if tid not in allowed_tool_ids:
+                    continue
+                aliases = [
+                    str(getattr(tool_obj, "name", "") or ""),
+                    str(getattr(tool_obj, "catalog_package_id", "") or ""),
+                    str(getattr(tool_obj, "type", "") or ""),
+                    *(str(c) for c in (getattr(tool_obj, "capabilities", None) or ())),
+                ]
+                for alias in aliases:
+                    norm_alias = re.sub(r"[^a-z0-9]+", "_", alias.casefold()).strip("_")
+                    if norm_alias:
+                        candidates_by_alias.setdefault(norm_alias, set()).add(tid)
+            for alias_key, matched_ids in candidates_by_alias.items():
+                if len(matched_ids) == 1:
+                    alias_to_tool_id[alias_key] = next(iter(matched_ids))
+
+        clean_tools: list[dict[str, Any]] = []
+        seen_tids: set[str] = set()
+        raw_tools = raw.get("tools")
+        if isinstance(raw_tools, list):
+            for t in raw_tools:
+                if isinstance(t, dict):
+                    raw_tid = str(t.get("tool_id") or t.get("id") or t.get("name") or "").strip()
+                    tid = raw_tid if raw_tid in allowed_tool_ids else ""
+                    if not tid and raw_tid and alias_to_tool_id:
+                        norm_raw = re.sub(r"[^a-z0-9]+", "_", raw_tid.casefold()).strip("_")
+                        tid = alias_to_tool_id.get(norm_raw, "")
+                    if tid in allowed_tool_ids and tid not in seen_tids:
+                        seen_tids.add(tid)
+                        clean_tools.append({
+                            "tool_id": tid,
+                            "reason": str(t.get("reason") or "Assigned tool from catalog").strip()[:240] or "Assigned tool from catalog",
+                        })
+
+        cleaned_entry = {
+            "key": k,
+            "instructions": instr[:2400],
+            "review": review,
+            "capabilities": caps,
+            "input_contract": in_contract,
+            "output_contract": out_contract,
+            "model_requirement": model_req,
+            "model_ref": model_ref,
+            "tool_need": tool_need,
+            "streaming_excerpt": streaming_excerpt,
+            "tools": clean_tools[:4],
+        }
+        normalized_agents.append({fk: fv for fk, fv in cleaned_entry.items() if fk in _STAGE2_ALLOWED_KEYS})
+
+    return {"agents": normalized_agents}

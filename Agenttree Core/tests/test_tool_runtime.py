@@ -444,3 +444,102 @@ def test_mcp_nested_schema_is_validated_before_transport():
                                   {"query": {"term": "x"}}, "execution"))
     assert bad.error_type == "ToolArgumentValidationError"
     assert not client.calls
+
+
+class _FakeOllamaChatClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def chat(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.responses.pop(0)
+
+
+def test_ollama_recovers_raw_and_fenced_text_tool_calls_for_bound_tools():
+    from agenttree.providers.ollama import OllamaProvider
+
+    client = _FakeOllamaChatClient([
+        {"model": "qwen3-fast-32k", "done_reason": "stop", "message": {
+            "content": '{"name": "create_artifact", "arguments": {"title": "Report", "type": "text", "content": "391", "operation": "none"}}',
+            "tool_calls": [],
+        }},
+        {"model": "qwen3-fast-32k", "done_reason": "stop", "message": {
+            "content": '<think>create file</think>\n```json\n{"name": "create_artifact", "arguments": {"title": "Summary", "type": "text", "content": "ok", "operation": "none"}}\n```',
+            "tool_calls": [],
+        }},
+        {"model": "qwen3-fast-32k", "done_reason": "stop", "message": {
+            "content": '<tool_call>{"name": "create_artifact", "arguments": {"title": "Tag", "type": "text", "content": "tag", "operation": "none"}}</tool_call>',
+            "tool_calls": [],
+        }},
+    ])
+    provider = OllamaProvider(ProviderConfig("ollama", model="qwen3-fast-32k"), client=client)
+    req = ProviderRequest(
+        prompt="Create report",
+        tools=({"name": "create_artifact", "description": "Create artifact", "parameters": {"type": "object"}},),
+    )
+    for expected_title in ("Report", "Summary", "Tag"):
+        res = provider.generate(req)
+        assert res.content == ""
+        assert len(res.tool_calls) == 1
+        assert res.tool_calls[0]["function"]["name"] == "create_artifact"
+        assert res.tool_calls[0]["function"]["arguments"]["title"] == expected_title
+        assert res.metadata.get("recovered_text_tool_calls") == 1
+
+
+def test_ollama_text_tool_call_recovery_is_fail_closed_for_unbound_tools_and_structured_output():
+    from agenttree.providers.ollama import OllamaProvider
+    from agenttree.tools.runtime import recover_text_tool_calls
+
+    # Unbound tool name is never recovered
+    assert recover_text_tool_calls('{"name": "shell_exec", "arguments": {"cmd": "ls"}}', {"create_artifact"}) == ()
+    # Normal prose with embedded JSON is never recovered
+    assert recover_text_tool_calls('Here is an example: {"name": "create_artifact", "arguments": {"title": "x"}}', {"create_artifact"}) == ()
+    # Random JSON object without arguments key is never recovered
+    assert recover_text_tool_calls('{"name": "create_artifact"}', {"create_artifact"}) == ()
+
+    client = _FakeOllamaChatClient([
+        {"model": "qwen3-fast-32k", "done_reason": "stop", "message": {
+            "content": '{"name": "unbound_tool", "arguments": {"x": 1}}',
+            "tool_calls": [],
+        }},
+        {"model": "qwen3-fast-32k", "done_reason": "stop", "message": {
+            "content": '{"name": "create_artifact", "arguments": {"title": "ShouldStayJson"}}',
+            "tool_calls": [],
+        }},
+    ])
+    provider = OllamaProvider(ProviderConfig("ollama", model="qwen3-fast-32k"), client=client)
+    # Unbound tool -> stays plain content, zero tool_calls
+    res_unbound = provider.generate(ProviderRequest(
+        prompt="Test",
+        tools=({"name": "create_artifact", "description": "Create artifact", "parameters": {"type": "object"}},),
+    ))
+    assert not res_unbound.tool_calls
+    assert "unbound_tool" in res_unbound.content
+    # Structured output (response_format set) -> never hijacked as a tool call
+    res_structured = provider.generate(ProviderRequest(
+        prompt="Test",
+        tools=({"name": "create_artifact", "description": "Create artifact", "parameters": {"type": "object"}},),
+        response_format={"type": "json_object"},
+    ))
+    assert not res_structured.tool_calls
+    assert "ShouldStayJson" in res_structured.content
+
+
+def test_tool_session_executes_recovered_text_encoded_tool_call_end_to_end():
+    from agenttree.core.artifacts import create_artifact_tool
+
+    artifact_tool = create_artifact_tool()
+    provider = ScriptProvider([
+        ('```json\n{"name": "create_artifact", "arguments": {"name": "calc-summary.md", "type": "text", "content": "23 * 17 = 391", "operation": "none", "media_type": "text/markdown"}}\n```',),
+        ('{"delegate":false,"direct_output":"Created calc-summary.md with result 391."}',),
+    ])
+    target = tree(root_planner=ProviderRootPlanner(provider))
+    bind(target, target.root_agent, provider, artifact_tool)
+    result = target.run(Task(objective="Calculate and save"))
+    assert result.success
+    assert result.final_output == "Created calc-summary.md with result 391."
+    assert len(result.artifacts) == 1
+    assert result.artifacts[0].name == "calc-summary.md"
+    assert result.metadata["tool_metrics"]["completed"] == 1
+    assert any(ev.event_type == "root.tool.completed" for ev in result.trace.events)

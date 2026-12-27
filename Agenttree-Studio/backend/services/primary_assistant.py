@@ -18,7 +18,11 @@ from agenttree.providers.exceptions import (
     MalformedProviderResponseError,
     ProviderError,
     ProviderInvalidRequestError,
+    ProviderNetworkError,
     ProviderRateLimitError,
+    ProviderRuntimeError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
 )
 from agenttree.providers.token_budget import TokenBudgetError
 from agenttree.providers.traffic import traffic_context
@@ -366,28 +370,56 @@ def _operation(candidates, recovery, control, payload, progress, metrics, *, cla
                 metrics["native_preview"] = True
                 progress(value, model.id)
 
-        try:
-            progress("", model.id)
-            result = _CALLS.call(lambda: _generate(model, payload, limits, credential, control, attempts,
-                                                    recovery.run_budget, publish, metrics, classify=classify),
-                                 timeout=control.remaining())
-        except (ProviderError, DecisionOutputError, TokenBudgetError, ServiceConfigurationError) as error:
-            circuits.finish(selected, error, recovery)
-            last_error = error
-            if isinstance(error, ProviderRateLimitError) or getattr(error, "status_code", None) == 429:
-                ra = getattr(error, "retry_after", None)
-                if isinstance(ra, (int, float)) and ra > 0:
-                    retry_after_hint = min(retry_after_hint, float(ra)) if retry_after_hint else float(ra)
-                else:
-                    retry_after_hint = retry_after_hint or float(recovery.cooldown or 30)
-            if emitted:
+        local_retry_done = False
+        while True:
+            try:
+                progress("", model.id)
+                result = _CALLS.call(lambda: _generate(model, payload, limits, credential, control, attempts,
+                                                        recovery.run_budget, publish, metrics, classify=classify),
+                                     timeout=control.remaining())
+            except (ProviderError, DecisionOutputError, TokenBudgetError, ServiceConfigurationError) as error:
+                transient_local_swap = (
+                    _private_local(model)
+                    and not emitted
+                    and not local_retry_done
+                    and isinstance(
+                        error,
+                        (
+                            ProviderTimeoutError,
+                            ProviderNetworkError,
+                            ProviderUnavailableError,
+                            MalformedProviderResponseError,
+                            DecisionOutputError,
+                        ),
+                    )
+                    and control.remaining() > 15.0
+                )
+                if transient_local_swap:
+                    local_retry_done = True
+                    metrics["local_retry_count"] = metrics.get("local_retry_count", 0) + 1
+                    from time import sleep as _local_retry_sleep
+                    _local_retry_sleep(min(1.5, max(0.2, control.remaining() / 20.0)))
+                    control.check()
+                    continue
+                circuits.finish(selected, error, recovery)
+                last_error = error
+                if isinstance(error, ProviderRateLimitError) or getattr(error, "status_code", None) == 429:
+                    ra = getattr(error, "retry_after", None)
+                    if isinstance(ra, (int, float)) and ra > 0:
+                        retry_after_hint = min(retry_after_hint, float(ra)) if retry_after_hint else float(ra)
+                    else:
+                        retry_after_hint = retry_after_hint or float(recovery.cooldown or 30)
+                if emitted:
+                    break
                 break
-        except (ExecutionCancelled, TimeoutError, ExternalCallCapacityError) as error:
-            circuits.finish(selected, error, recovery)
-            raise
-        else:
-            circuits.finish(selected, None, recovery)
-            return result, selected
+            except (ExecutionCancelled, TimeoutError, ExternalCallCapacityError) as error:
+                circuits.finish(selected, error, recovery)
+                raise
+            else:
+                circuits.finish(selected, None, recovery)
+                return result, selected
+        if emitted:
+            break
     code = "ASSISTANT_CONTEXT_LIMIT" if isinstance(last_error, TokenBudgetError) else "ASSISTANT_PROVIDER_FAILED"
     raise AssistantFailure(code, retry_after=retry_after_hint)
 

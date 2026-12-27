@@ -296,7 +296,9 @@
 .cf-history-group ul { display: flex; flex-direction: column; gap: 2px; }
 .cf-history-row { position: relative; display: flex; align-items: center; gap: 2px; border-radius: .5rem; }
 .cf-history-row:hover, .cf-history-row[data-current="true"] { background: var(--cf-wash); }
-.cf-history-item { flex: 1; min-width: 0; padding: .38rem .5rem; text-align: start; font-size: .81rem; color: var(--cf-text); border-radius: .5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-history-item { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .38rem .5rem; text-align: start; font-size: .81rem; color: var(--cf-text); border-radius: .5rem; }
+.cf-history-item-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-history-item-date { flex: 0 0 auto; flex-shrink: 0; white-space: nowrap; font-size: .65rem; font-weight: 400; color: var(--cf-muted); }
 .cf-history-row[data-current="true"] .cf-history-item { color: var(--cf-accent); font-weight: 650; }
 .cf-history-menu-wrap { position: relative; flex: none; }
 .cf-history-more { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: .4rem; color: var(--cf-muted); opacity: .7; }

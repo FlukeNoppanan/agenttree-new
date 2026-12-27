@@ -26,6 +26,52 @@ class MCPTransportType(str, Enum):
     STREAMABLE_HTTP = "streamable_http"
 
 
+class ToolRiskLevel(str, Enum):
+    READ_ONLY = "read_only"
+    WRITE = "write"
+    EXTERNAL_NETWORK = "external_network"
+
+
+TOOL_METADATA_KEYS: frozenset[str] = frozenset({
+    "risk_level",
+    "auto_created",
+    "created_by_architect_job_id",
+    "source_url",
+})
+
+
+def compute_tool_risk_level(
+    tool_type: str,
+    config_json: dict[str, Any] | None = None,
+    transport_type: str | None = None,
+) -> ToolRiskLevel:
+    """Compute a deterministic risk_level for a ToolConnection (honoring valid explicit metadata)."""
+    config = config_json or {}
+    explicit = config.get("risk_level")
+    if isinstance(explicit, str):
+        try:
+            return ToolRiskLevel(explicit)
+        except ValueError:
+            pass
+    if tool_type in {"builtin", "artifact"}:
+        return ToolRiskLevel.READ_ONLY
+    if tool_type == "http_api":
+        method = str(config.get("method", "GET")).upper()
+        if method in {"GET", "HEAD"}:
+            return ToolRiskLevel.EXTERNAL_NETWORK
+        return ToolRiskLevel.WRITE
+    if tool_type == "mcp":
+        pkg = config.get("catalog_package_id")
+        if pkg == "mcp-sequential-thinking":
+            return ToolRiskLevel.READ_ONLY
+        if pkg in {"filesystem-workspace", "mcp-memory"}:
+            return ToolRiskLevel.WRITE
+        if transport_type == "streamable_http":
+            return ToolRiskLevel.EXTERNAL_NETWORK
+        return ToolRiskLevel.WRITE
+    return ToolRiskLevel.EXTERNAL_NETWORK
+
+
 class DiscoveredToolRead(BaseModel):
     name: str
     description: str = ""
@@ -80,6 +126,10 @@ class ToolConnectionRead(BaseModel):
     last_error: str | None
     created_at: datetime
     updated_at: datetime
+    risk_level: ToolRiskLevel = ToolRiskLevel.EXTERNAL_NETWORK
+    auto_created: bool = False
+    created_by_architect_job_id: str | None = None
+    source_url: str | None = None
 
 
 class ToolTestResponse(BaseModel):

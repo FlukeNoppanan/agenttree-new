@@ -18,7 +18,13 @@ from backend.models.run import Run
 from backend.models.runtime_policy import ArchitectJob
 from backend.models.tool import ToolConnection
 from backend.models.tree import Tree
-from backend.schemas.architect import ApprovedTool, ArchitectConfiguration, ArchitectRequest, SignedProposal
+from backend.schemas.architect import (
+    ApprovedTool,
+    ApprovedToolCreation,
+    ArchitectConfiguration,
+    ArchitectRequest,
+    SignedProposal,
+)
 from backend.schemas.conversation import LifecycleAuthorization
 from backend.schemas.run import InvocationRequest
 from backend.services import architect_jobs, conversations
@@ -166,19 +172,51 @@ def _design_request(db, room, user, scope, frozen, files):
     )
 
 
-def _allowed_tool(db, user, scope, tool_id, files):
+def _explicit_tool_ids(record) -> set[str]:
+    if not record or not isinstance(record.details, dict):
+        return set()
+    raw = record.details.get("_explicitly_approved_tool_ids")
+    if not isinstance(raw, list):
+        return set()
+    return {str(item) for item in raw if isinstance(item, str) and item}
+
+
+def _allowed_tool(db, user, scope, tool_id, files, *, explicit_approved_ids: set[str] | None = None):
     from backend.tools.builtin import BUILTIN_SPECS
 
     tool = db.scalar(select(ToolConnection).where(ToolConnection.id == tool_id).with_for_update())
     config = tool.config_json or {} if tool else {}
-    # Arbitrary MCP or write-capable tools require their existing setup and
-    # review flow. A lifecycle scope can approve specific read-only HTTP tools
-    # or deterministic pure built-in reference tools (e.g. calculator).
     if not (
-        tool_id in {str(item) for item in scope.approved_tool_ids}
-        and AuthService.has_permission(user, "manage_tools_mcp")
+        AuthService.has_permission(user, "manage_tools_mcp")
         and tool and tool.enabled and tool.status == "connected"
     ):
+        return False
+
+    # Explicit User Approval Gate: tools explicitly approved during AWAITING_APPROVAL
+    # (including newly provisioned builtin, artifact, managed MCP, streamable_http MCP,
+    # and HTTP API tools of any method) are authorized for binding and execution.
+    if explicit_approved_ids and str(tool_id) in explicit_approved_ids:
+        if tool.tool_type == "mcp":
+            has_selected = any(
+                isinstance(item, dict) and item.get("selected") is True
+                for item in (tool.discovered_tools_json or [])
+            )
+            if not has_selected:
+                return False
+            if tool.transport_type == "streamable_http" and files and not scope.allow_external_files:
+                return False
+            return True
+        if tool.tool_type == "http_api":
+            return not files or scope.allow_external_files
+        if tool.tool_type == "artifact":
+            return True
+        if tool.tool_type == "builtin":
+            return str(config.get("builtin_kind") or "").strip() in BUILTIN_SPECS
+        return False
+
+    # Pre-design LifecycleAuthorization scope (backward-compatible default):
+    # read-only HTTP tools or deterministic pure built-in reference tools.
+    if str(tool_id) not in {str(item) for item in scope.approved_tool_ids}:
         return False
     if tool.tool_type == "builtin":
         return str(config.get("builtin_kind") or "").strip() in BUILTIN_SPECS
@@ -189,7 +227,7 @@ def _allowed_tool(db, user, scope, tool_id, files):
     )
 
 
-def _version_scope(db, user, scope, tree, version, files):
+def _version_scope(db, user, scope, tree, version, files, *, explicit_approved_ids: set[str] | None = None):
     if not tree or not version or not AuthService(db).can_use_tree(user, tree.id):
         problem("LIFECYCLE_RUN_PERMISSION", "You no longer have permission to execute this Team.", 403)
     for agent in version.agents:
@@ -198,7 +236,8 @@ def _version_scope(db, user, scope, tree, version, files):
             ProviderModel.model_id == agent.model_id,
         ))
         _model_access(db, scope, model, files)
-    if any(not _allowed_tool(db, user, scope, assignment.tool_connection_id, files)
+    if any(not _allowed_tool(db, user, scope, assignment.tool_connection_id, files,
+                             explicit_approved_ids=explicit_approved_ids)
            for assignment in version.tool_assignments):
         problem("LIFECYCLE_TOOL_SCOPE", "A Team tool is outside the authorized read-only scope.")
     if any(destination.enabled and destination.destination_type not in {"store_in_studio", "api_response"}
@@ -264,25 +303,86 @@ def authorize(db, room, scope, *, api_token_id=None):
     return record
 
 
+def _has_resolvable_tool_approval(blueprint) -> bool:
+    covered_agents = {
+        aid for item in (blueprint.proposed_tools or []) for aid in item.target_agent_ids
+    } | {
+        agent.agent_id for agent in blueprint.agents if any(t.can_bind for t in agent.tools)
+    }
+    agents_by_id = {agent.agent_id: agent for agent in blueprint.agents}
+
+    def _is_resolvable_local_tool_feature_error(err) -> bool:
+        if err.code != "architect_model_feature_required" or not err.agent_id:
+            return False
+        agent = agents_by_id.get(err.agent_id)
+        if agent is None or agent.model is None or agent.requires_streaming:
+            return False
+        # Strictly fail-closed for models that explicitly disallow tools ("unsupported");
+        # only allow user-approved tool binding on models with tools="unknown" (e.g. local Ollama).
+        return agent.model.tools != "unsupported" and err.agent_id in covered_agents
+
+    non_tool_errors = [
+        err for err in blueprint.validation.errors
+        if err.code != "architect_tool_approval_required" and not _is_resolvable_local_tool_feature_error(err)
+    ]
+    if non_tool_errors:
+        return False
+    tool_error_agents = {
+        err.agent_id for err in blueprint.validation.errors
+        if (err.code == "architect_tool_approval_required" or _is_resolvable_local_tool_feature_error(err))
+        and err.agent_id
+    }
+    if not tool_error_agents:
+        return False
+    return tool_error_agents <= covered_agents
+
+
+def _requires_explicit_tool_approval(blueprint) -> bool:
+    if _has_resolvable_tool_approval(blueprint):
+        return True
+    return any(item.action != "bind_existing" for item in (blueprint.proposed_tools or []))
+
+
 def _proposal(job, scope):
     signed = SignedProposal.model_validate(architect_jobs.final_proposal(job))
     blueprint = signed.proposal
     if scope.knowledge != "off" and (blueprint.knowledge_sufficiency not in {"READY", "NOT_REQUIRED"}
                                     or blueprint.learning_gate_override):
         problem("LIFECYCLE_KNOWLEDGE_GATE", "The knowledge gate has not passed.")
-    if not blueprint.backend_confirmed or not blueprint.validation.valid or blueprint.draft_status != "validated":
+    validation_ok = blueprint.validation.valid or _has_resolvable_tool_approval(blueprint)
+    if not blueprint.backend_confirmed or not validation_ok or blueprint.draft_status != "validated":
         problem("LIFECYCLE_BLUEPRINT_INVALID", "The Blueprint has unresolved validation issues.")
     if len(blueprint.draft.agents) > scope.max_agents:
         problem("LIFECYCLE_TEAM_LIMIT", "The Blueprint exceeds the authorized team size.")
     return signed
 
 
-def _proposal_tools(db, user, scope, signed, files):
-    approved = []
+def _proposal_tools(db, user, scope, signed, files, *, explicit_approved_ids: set[str] | None = None):
+    approved: list[ApprovedTool] = []
+    seen: set[tuple[str, str]] = set()
     for agent in signed.proposal.agents:
         for item in agent.tools:
-            if item.can_bind and _allowed_tool(db, user, scope, item.tool_id, files):
+            pair = (agent.agent_id, item.tool_id)
+            if pair in seen:
+                continue
+            if item.can_bind and _allowed_tool(
+                db, user, scope, item.tool_id, files,
+                explicit_approved_ids=explicit_approved_ids,
+            ):
+                seen.add(pair)
                 approved.append(ApprovedTool(agent_id=agent.agent_id, tool_id=item.tool_id))
+    if explicit_approved_ids:
+        for proposed in signed.proposal.proposed_tools or []:
+            if proposed.action == "bind_existing" and proposed.existing_tool_id in explicit_approved_ids:
+                if _allowed_tool(
+                    db, user, scope, proposed.existing_tool_id, files,
+                    explicit_approved_ids=explicit_approved_ids,
+                ):
+                    for agent_id in proposed.target_agent_ids:
+                        pair = (agent_id, proposed.existing_tool_id)
+                        if pair not in seen:
+                            seen.add(pair)
+                            approved.append(ApprovedTool(agent_id=agent_id, tool_id=proposed.existing_tool_id))
     return approved
 
 
@@ -300,9 +400,20 @@ def _set(db, record, state, *, error=None, details=None, commit=True):
 
     if record.state != state:
         lifecycle_event(db, record, state, error)
+    preserved = (
+        {k: v for k, v in record.details.items() if k.startswith("_")}
+        if isinstance(record.details, dict)
+        else {}
+    )
+    if details is None:
+        merged_details = preserved or None
+    elif isinstance(details, dict):
+        merged_details = {**preserved, **details}
+    else:
+        merged_details = details
     record.state = state
     record.error_code = error
-    record.details = details
+    record.details = merged_details
     record.updated_at = conversations.now()
     if commit:
         db.commit()
@@ -316,7 +427,8 @@ def _bind(db, room, record, team):
     # Team access and consent again when attaching the approved version.
     user = _permission(db, room, design=False)
     _version_scope(db, user, _scope(record), team, team.current_version,
-                   any(message.get("upload_ids") for message in room.messages_json))
+                   any(message.get("upload_ids") for message in room.messages_json),
+                   explicit_approved_ids=_explicit_tool_ids(record))
     room.tree_id = team.id
     state = dict(room.assistant_json or conversations.NEW)
     state.update(bound_version_id=team.current_version_id, state="TEAM_BOUND", questions=[])
@@ -337,7 +449,8 @@ def _start(db, room, record, team, user, scope, files):
     if (room.assistant_json or {}).get("active") or (room.active_run_id and room.active_run_id != record.run_id):
         problem("LIFECYCLE_CHAT_BUSY", "The conversation already has active work.")
     _version_scope(db, user, scope, team, team.current_version,
-                   files or any(message.get("upload_ids") for message in room.messages_json))
+                   files or any(message.get("upload_ids") for message in room.messages_json),
+                   explicit_approved_ids=_explicit_tool_ids(record))
     agents = team.current_version.agents
     managers = {agent.id for agent in agents if agent.agent_type == "manager"}
     hierarchy = any(agent.agent_type == "specialist" and agent.parent_agent_id in managers for agent in agents)
@@ -416,7 +529,8 @@ def _run_policy(db, room, record, run):
     if not record.execute_authorized or record.run_id != run.id or room.tree_id != run.tree_id:
         problem("LIFECYCLE_STALE_RUN", "Run authorization does not match the conversation.", 403)
     _version_scope(db, user, scope, run.tree, run.tree_version,
-                   files or any(message.get("upload_ids") for message in room.messages_json))
+                   files or any(message.get("upload_ids") for message in room.messages_json),
+                   explicit_approved_ids=_explicit_tool_ids(record))
 
 
 def check_run(db, run):
@@ -499,7 +613,8 @@ def _advance(db, record, room):
         if job.state == "completed":
             signed = _proposal(job, scope)
             record.team_id = str(signed.proposal.id)
-            _set(db, record, "SAVING" if scope.mode == "automatic" else "AWAITING_APPROVAL")
+            must_approve = scope.mode != "automatic" or _requires_explicit_tool_approval(signed.proposal)
+            _set(db, record, "AWAITING_APPROVAL" if must_approve else "SAVING")
         elif job.state in architect_jobs.TERMINAL:
             status = architect_jobs.status(job)
             next_state = "BLOCKED" if job.state == "blocked" else "CANCELLED" if job.state == "cancelled" else "FAILED"
@@ -519,10 +634,32 @@ def _advance(db, record, room):
             _set(db, record, next_state, error=code, details=failure_details)
     elif record.state == "SAVING":
         signed = _proposal(job, scope)
-        if scope.mode == "manual" and record.approved_proposal_id != str(signed.proposal.id):
+        if (scope.mode == "manual" or _requires_explicit_tool_approval(signed.proposal)) and record.approved_proposal_id != str(signed.proposal.id):
             problem("LIFECYCLE_APPROVAL_STALE", "Approve the current Blueprint before saving.")
-        approved = _proposal_tools(db, user, scope, signed, files)
-        tree = TeamArchitect(db, user).save_conversation_proposal(job, approved)
+        approval_tools = (record.details or {}).get("_approval_tools") if isinstance(record.details, dict) else None
+        raw_creations = (approval_tools or {}).get("creations") if isinstance(approval_tools, dict) else None
+        raw_bindings = (approval_tools or {}).get("bindings") if isinstance(approval_tools, dict) else None
+        creations = [ApprovedToolCreation.model_validate(item) for item in (raw_creations or [])]
+        explicit_binding_ids = {str(item) for item in (raw_bindings or []) if isinstance(item, str) and item}
+        approved = _proposal_tools(
+            db, user, scope, signed, files,
+            explicit_approved_ids=explicit_binding_ids or None,
+        )
+        architect = TeamArchitect(db, user)
+        tree = architect.save_conversation_proposal(
+            job,
+            approved,
+            approved_tool_creations=creations,
+        )
+        prov = getattr(architect, "last_provisioning_result", None)
+        explicit_all = sorted(explicit_binding_ids | (prov.all_bound_tool_ids() if prov else set()))
+        if explicit_all or prov is not None:
+            details_map = dict(record.details) if isinstance(record.details, dict) else {}
+            if explicit_all:
+                details_map["_explicitly_approved_tool_ids"] = explicit_all
+            if prov is not None:
+                details_map["_provisioning_summary"] = prov.summary()
+            record.details = details_map
         version = _tree(db, tree.id).current_version
         provenance = version.architect_provenance_json or {}
         if (version.version_number != 1 or provenance.get("proposal_id") != str(signed.proposal.id)
@@ -552,19 +689,47 @@ def _advance(db, record, room):
         _start(db, room, record, _tree(db, record.team_id), user, scope, files)
 
 
-def approve(db, record, proposal_id, execute):
+def approve(
+    db,
+    record,
+    proposal_id,
+    execute,
+    *,
+    approved_tool_creations=None,
+    approved_tool_bindings=None,
+):
     record = _lock(db, record.id)
     room = _lock_room(db, record.session_id)
     user = _permission(db, room, design=True)
     _key_permission(db, room, record, execute=execute, approve=True)
-    if record.approved_proposal_id == proposal_id and record.execute_authorized == execute and not record.cancel_requested:
+    creations = list(approved_tool_creations or [])
+    bindings = [str(item) for item in (approved_tool_bindings or []) if item]
+    if (
+        record.approved_proposal_id == proposal_id
+        and record.execute_authorized == execute
+        and not creations
+        and not bindings
+        and not record.cancel_requested
+    ):
         return record
     if record.state != "AWAITING_APPROVAL" or record.team_id != proposal_id or record.cancel_requested:
         problem("LIFECYCLE_APPROVAL_STALE", "Reload and approve the current Blueprint.")
     if execute and not AuthService.has_permission(user, "use_trees"):
         problem("LIFECYCLE_RUN_PERMISSION", "Team execution requires permission to use Teams.", 403)
+    if (creations or bindings) and not AuthService.has_permission(user, "manage_tools_mcp"):
+        problem("LIFECYCLE_TOOL_PERMISSION", "Approving Tool provisioning or bindings requires manage_tools_mcp permission.", 403)
     if record.api_token_id:
         conversation_access.admit(db, room.user_id, record.api_token_id)
+    if creations or bindings:
+        details_map = dict(record.details) if isinstance(record.details, dict) else {}
+        details_map["_approval_tools"] = {
+            "creations": [
+                item.model_dump(mode="json") if hasattr(item, "model_dump") else dict(item)
+                for item in creations
+            ],
+            "bindings": bindings,
+        }
+        record.details = details_map
     record.approved_proposal_id = proposal_id
     record.execute_authorized = execute
     _set(db, record, "SAVING")
@@ -635,7 +800,8 @@ def retry(db, record, *, continue_research=False, disable_knowledge=False, reque
         if not tree or room.tree_id != tree.id or tree.current_version_id != record.team_version_id:
             problem("LIFECYCLE_TEAM_CHANGED", "The authorized Team Version is no longer current.")
         _version_scope(db, user, scope, tree, tree.current_version,
-                       _files(db, room, record.requirements) or any(m.get("upload_ids") for m in room.messages_json))
+                       _files(db, room, record.requirements) or any(m.get("upload_ids") for m in room.messages_json),
+                       explicit_approved_ids=_explicit_tool_ids(record))
         room.assistant_json = {**data, "team_run_retries": {**receipts, request_id: receipt}}
         room.version += 1
         record.run_id = None
@@ -726,6 +892,22 @@ def snapshot(db, record):
     preview = None
     team_version = None
     team_validated = False
+    provisioning_summary = (
+        record.details.get("_provisioning_summary")
+        if isinstance(record.details, dict)
+        else None
+    )
+    proposal_dict = (job.result or {}).get("proposal", {}) if job and job.result else {}
+    proposal_proposed_tools = list(proposal_dict.get("proposed_tools") or [])
+    proposal_missing_caps: list[dict] = []
+    raw_res_assignments = proposal_dict.get("resource_assignments")
+    if isinstance(raw_res_assignments, dict):
+        for entry in raw_res_assignments.values():
+            if isinstance(entry, dict) and isinstance(entry.get("missing_capabilities"), list):
+                proposal_missing_caps.extend(
+                    item for item in entry["missing_capabilities"] if isinstance(item, dict)
+                )
+
     if record.team_id and record.team_version_id:
         from backend.models.tree import TreeVersion
 
@@ -733,22 +915,63 @@ def snapshot(db, record):
         if frozen_version and frozen_version.tree_id == record.team_id:
             team_version = frozen_version.version_number
             team_validated = frozen_version.status in {"ready", "published"}
-            preview = {"id": None, "name": frozen_version.tree.name,
-                       "agents": [{"name": agent.name, "role": agent.agent_type, "model": agent.model_id}
-                                  for agent in frozen_version.agents]}
+            tools_by_agent: dict[str, list[dict]] = {}
+            for binding in frozen_version.tool_assignments:
+                conn = binding.tool_connection
+                identity = binding.tool_identity_json or {}
+                tools_by_agent.setdefault(binding.agent_config_id, []).append({
+                    "tool_id": binding.tool_connection_id or identity.get("id"),
+                    "name": conn.name if conn else identity.get("name"),
+                    "tool_type": conn.tool_type if conn else identity.get("resource_type"),
+                })
+            preview = {
+                "id": None,
+                "name": frozen_version.tree.name,
+                "agents": [
+                    {
+                        "id": agent.id,
+                        "name": agent.name,
+                        "role": agent.agent_type,
+                        "model": agent.model_id,
+                        "tools": tools_by_agent.get(agent.id, []),
+                    }
+                    for agent in frozen_version.agents
+                ],
+                "proposed_tools": proposal_proposed_tools,
+                "missing_capabilities": proposal_missing_caps,
+                "provisioning_summary": provisioning_summary,
+            }
     if not preview and job and job.result and record.team_id:
-        proposal = (job.result or {}).get("proposal", {})
+        proposal = proposal_dict
         draft = proposal.get("draft") or {}
-        models = {a.get("agent_id"): (a.get("model") or {}).get("label") for a in proposal.get("agents", [])}
-        preview = {"id": proposal.get("id"), "name": draft.get("name"),
-                   "agents": [{"name": a.get("name"), "role": a.get("agent_type"), "model": models.get(a.get("id"))}
-                              for a in draft.get("agents", [])]}
+        agent_meta = {a.get("agent_id"): a for a in proposal.get("agents", []) if isinstance(a, dict)}
+        preview = {
+            "id": proposal.get("id"),
+            "name": draft.get("name"),
+            "agents": [
+                {
+                    "id": a.get("id"),
+                    "name": a.get("name"),
+                    "role": a.get("agent_type"),
+                    "model": (agent_meta.get(a.get("id"), {}).get("model") or {}).get("label"),
+                    "tools": list(agent_meta.get(a.get("id"), {}).get("tools") or []),
+                }
+                for a in draft.get("agents", [])
+            ],
+            "proposed_tools": proposal_proposed_tools,
+            "missing_capabilities": proposal_missing_caps,
+            "provisioning_summary": provisioning_summary,
+        }
     knowledge_status = status.get("sufficiency_detail_status")
     if _scope(record).knowledge == "off":
         knowledge_status = "DISABLED"
     elif knowledge_status in (None, "DISABLED"):
         knowledge_status = "PENDING" if record.state not in TERMINAL else "UNAVAILABLE"
-    details = record.details
+    if isinstance(record.details, dict):
+        public_details = {k: v for k, v in record.details.items() if not k.startswith("_")} or None
+    else:
+        public_details = record.details
+    details = public_details
     if record.state == "FAILED" and not details and (record.error_code or "").startswith("ARCHITECT_"):
         details = architect_jobs.build_architect_failure_payload(
             record.error_code,

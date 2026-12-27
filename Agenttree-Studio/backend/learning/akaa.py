@@ -2272,7 +2272,22 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
             )
             stage("verifying", 0, None)
             unavailable = {row.requirement_id for row in decision.requirements if row.score < 1}
-            semantic.extend(run_verifier(new_records, min(round_deadline - 1, deadline - 3), unavailable))
+            verify_until = min(round_deadline - 1, deadline - 3)
+            # Verify up to 2 newly fetched unreviewed sources per round while requirements
+            # remain incomplete and time budget permits, rather than abandoning 2nd/3rd sources.
+            pending_verify = list(new_records)
+            for _vpass in range(min(2, len(pending_verify))):
+                if not unavailable or monotonic() >= verify_until - 4:
+                    break
+                batch_claims = run_verifier(pending_verify, verify_until, unavailable)
+                if not batch_claims:
+                    break
+                semantic.extend(batch_claims)
+                verified_eids = {c.evidence_id for c in batch_claims} | {eid for _, eid in reviewed}
+                pending_verify = [item for item in pending_verify if item.id not in verified_eids]
+                probe_mappings = verify(spec, [*evidence, *new_records], semantic, reviewed=reviewed, require_semantic=bool(verifier))
+                probe_dec = evaluate(spec, probe_mappings, effective.sufficiency_threshold)
+                unavailable = {row.requirement_id for row in probe_dec.requirements if row.score < 1}
             evidence.extend(new_records)
             mappings = verify(spec, evidence, semantic, reviewed=reviewed, require_semantic=bool(verifier))
             _emit_learning(
@@ -2511,7 +2526,9 @@ def prepare(db, user, requirement, analysis, options, effective, deadline, check
     for (rid, eid) in set(supported_by_req_ev) | set(partial_by_req_ev):
         crits = supported_by_req_ev.get((rid, eid), set()) | partial_by_req_ev.get((rid, eid), set())
         if crits:
-            item = evidence_index[eid]
+            item = evidence_index.get(eid)
+            if item is None:
+                continue
             origins = []
             if item.kind == "knowledge" and isinstance(item.source,list):
                 origins = [src.get("url","") for src in item.source if isinstance(src,dict)]

@@ -20,6 +20,10 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { useTranslation } from "react-i18next"
 
 import { IntelligenceCore } from "@/components/intelligence-core"
+import {
+  ProposedToolsApprovalPanel,
+  type ProposedToolDecision,
+} from "@/components/tools/proposed-tools-approval-panel"
 import { AgentAvatar } from "@/components/tree/agent-detail-drawer"
 import { ArchitectAdvancedDetails } from "@/components/tree/architect-advanced-details"
 import { ArchitectBlueprint } from "@/components/tree/architect-blueprint"
@@ -33,6 +37,7 @@ import type {
   ArchitectJob,
   ArchitectProposal,
   ArchitectToolApproval,
+  ProvisioningSummary,
   TreeValidation,
 } from "@/lib/api"
 import "./architect-proposal-review.css"
@@ -84,6 +89,9 @@ interface ReviewProps {
   issues?: ReactNode
   diagnostics?: ReactNode
   learning?: ReactNode
+  toolCreationDecisions?: Record<string, ProposedToolDecision>
+  onToolCreationDecisionChange?: (proposalToolId: string, patch: Partial<ProposedToolDecision>) => void
+  provisioningSummary?: ProvisioningSummary | null
 }
 
 function TextList({ values }: { values: string[] }) {
@@ -457,6 +465,9 @@ export function ArchitectProposalReview({
   issues,
   diagnostics,
   learning,
+  toolCreationDecisions,
+  onToolCreationDecisionChange,
+  provisioningSummary,
 }: ReviewProps) {
   const { t, i18n } = useTranslation()
   const isThai = i18n.language.startsWith("th")
@@ -778,6 +789,19 @@ export function ArchitectProposalReview({
             <summary>{t("architect.validationIssues")} ({validationErrors.length})</summary>
             <div tabIndex={0} role="region" aria-label={t("architect.validationIssues")}>{issues}</div>
           </details>}
+
+          {((proposal.proposed_tools?.length ?? 0) > 0 || provisioningSummary) && (
+            <div className="mb-3">
+              <ProposedToolsApprovalPanel
+                proposedTools={proposal.proposed_tools ?? []}
+                agents={proposal.draft.agents.map(a => ({ id: a.id, name: a.name, role: a.agent_type }))}
+                decisions={toolCreationDecisions ?? {}}
+                onDecisionChange={(id, patch) => onToolCreationDecisionChange?.(id, patch)}
+                provisioningSummary={provisioningSummary ?? null}
+                disabled={busy || Boolean(saved)}
+              />
+            </div>
+          )}
 
           <div ref={setWorkspace} className="architect-proposal-workspace" data-inspector={inspectorOpen && !compact ? "open" : "closed"}>
             <ArchitectBlueprint

@@ -360,6 +360,7 @@ def test_real_http_stack_and_shutdown() -> None:
     client = StreamableHttpMCPClient(
         server_id="http-local", url=f"http://127.0.0.1:{port}/mcp",
         headers={"X-Test": "private-header"}, timeout=10,
+        allow_private_network=True,
     )
     try:
         assert ready.wait(10), "Local HTTP server did not start"
@@ -376,3 +377,62 @@ def test_real_http_stack_and_shutdown() -> None:
         worker.join(10)
         sock.close()
     assert not worker.is_alive() and not client.is_connected
+
+
+@real_sdk
+@pytest.mark.parametrize("blocked_url", [
+    "http://127.0.0.1:8080/mcp",
+    "http://127.0.0.2/mcp",
+    "http://localhost:8080/mcp",
+    "https://sub.localhost/mcp",
+    "http://10.0.0.1/mcp",
+    "http://172.16.0.5/mcp",
+    "http://192.168.1.10/mcp",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://0.0.0.0:8080/mcp",
+    "http://[::1]:8080/mcp",
+    "http://[::ffff:127.0.0.1]:8080/mcp",
+    "http://[fc00::1]/mcp",
+    "http://[fe80::1]/mcp",
+    "http://metadata.google.internal/computeMetadata/v1/",
+    "http://host.docker.internal:8000/mcp",
+    "http://100.64.0.1/mcp",
+])
+def test_streamable_http_ssrf_blocks_private_loopback_and_metadata(blocked_url: str) -> None:
+    with pytest.raises(MCPConfigurationError, match="blocked"):
+        StreamableHttpMCPClient(server_id="ssrf", url=blocked_url)
+
+
+@real_sdk
+def test_streamable_http_ssrf_blocks_dns_resolving_to_private_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.42", int(port or 443)))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(MCPConfigurationError, match="resolves to a blocked"):
+        StreamableHttpMCPClient(server_id="dns-private", url="https://internal-alias.example.com/mcp")
+
+
+@real_sdk
+def test_streamable_http_ssrf_blocks_dns_rebinding_at_connect_and_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agenttree.tools.mcp.transports.streamable_http import validate_http_endpoint_url
+
+    calls = {"count": 0}
+
+    def rebinding_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any):
+        calls["count"] += 1
+        ip = "93.184.216.34" if calls["count"] == 1 else "169.254.169.254"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, int(port or 443)))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", rebinding_getaddrinfo)
+    # Initial validation succeeds with public IP
+    client = StreamableHttpMCPClient(server_id="rebind", url="https://rebind.example.com/mcp", timeout=2)
+    assert calls["count"] == 1
+
+    # Second resolution (connect / request time) flips to cloud metadata IP -> blocked!
+    with pytest.raises((MCPConfigurationError, MCPConnectionError)):
+        client.connect()
+    assert calls["count"] >= 2
+    with pytest.raises(MCPConfigurationError, match="resolves to a blocked"):
+        validate_http_endpoint_url("https://rebind.example.com/mcp", require_dns=True)
+

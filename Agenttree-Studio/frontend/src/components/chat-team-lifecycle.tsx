@@ -1,10 +1,17 @@
 import { ArrowUpRight } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { api, ApiError, type ArchitectCatalog, type ArchitectKnowledge, type ExecutionMode, type TeamLifecycle, type TeamLifecycleScope } from "@/lib/api"
+import { api, ApiError, type ArchitectCatalog, type ArchitectKnowledge, type ExecutionMode, type LifecycleApproval, type TeamLifecycle, type TeamLifecycleScope } from "@/lib/api"
 import { summarizeFiveStepProgress } from "@/lib/chat-activity"
 import { FiveStepProgressList } from "@/components/chat-run-activity"
+import {
+  buildInitialToolDecisions,
+  extractApprovalPayloads,
+  ProposedToolsApprovalPanel,
+  type ProposedToolDecision,
+} from "@/components/tools/proposed-tools-approval-panel"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/select"
 import { useChatFirstBridge } from "@/components/chat-first/context"
@@ -15,7 +22,30 @@ export function lifecycleBusy(state?: string) {
 
 type Scope = Omit<TeamLifecycleScope, "request_id"|"requirement_version">
 
-export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles, ready, mode, busy, lifecycle, authorize, update, preferences }: {
+export function isLocalArchitectModel(item: ArchitectCatalog["models"][number] | undefined): boolean {
+  if (!item) return false
+  return item.local_endpoint === true || item.provider_type === "ollama"
+}
+
+export function pickDefaultArchitectModel(
+  choices: ArchitectCatalog["models"],
+  preferredModelId?: string,
+  allowExternal = false,
+): string {
+  if (!choices.length) return ""
+  const localChoices = choices.filter(isLocalArchitectModel)
+  const preferred = preferredModelId ? choices.find(item => item.id === preferredModelId) : undefined
+  if (!allowExternal) {
+    if (preferred && isLocalArchitectModel(preferred)) return preferred.id
+    if (localChoices.length > 0) return localChoices[0].id
+    return choices[0].id
+  }
+  if (preferred) return preferred.id
+  if (localChoices.length > 0) return localChoices[0].id
+  return choices[0].id
+}
+
+export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles, ready, mode, busy, lifecycle, authorize, update, preferences, preferredModelId }: {
   version: number | undefined
   canCreate: boolean
   boundTeam: boolean
@@ -24,9 +54,10 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   mode: ExecutionMode
   busy: boolean
   lifecycle: TeamLifecycle | null | undefined
+  preferredModelId?: string
   preferences?: { approval: Scope["mode"]; knowledge: ArchitectKnowledge }
   authorize: (scope: Scope) => Promise<void>
-  update: (action: "approve"|"execute"|"retry"|"cancel", approval?:{proposal_id:string;execute:boolean}, research?:boolean, disableKnowledge?:boolean) => Promise<void>
+  update: (action: "approve"|"execute"|"retry"|"cancel", approval?:LifecycleApproval, research?:boolean, disableKnowledge?:boolean) => Promise<void>
 }) {
   const { t } = useTranslation()
   const { openSettings } = useChatFirstBridge()
@@ -44,6 +75,14 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
   const operation = useRef(false)
   const [error, setError] = useState("")
   const [errorCode, setErrorCode] = useState<string | undefined>()
+  const [toolDecisions, setToolDecisions] = useState<Record<string, ProposedToolDecision>>({})
+  const previewProposalId = lifecycle?.preview?.id ?? null
+  const proposedTools = lifecycle?.preview?.proposed_tools ?? []
+  const proposedKey = `${previewProposalId ?? ""}:${proposedTools.map(item => item.proposal_tool_id).join(",")}`
+  useEffect(() => {
+    setToolDecisions(buildInitialToolDecisions(proposedTools))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposedKey])
   const eligible = catalog?.models.filter(item=>item.architect_eligible) || []
   const existing = lifecycle?.requirement_version === version ? lifecycle : undefined
 
@@ -77,7 +116,16 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
       const result = await api.architectCatalog()
       setCatalog(result)
       const choices = result.models.filter(item=>item.architect_eligible)
-      if (choices.length >= 1) setModel(current => current || choices[0].id)
+      if (choices.length >= 1) {
+        const picked = pickDefaultArchitectModel(choices, preferredModelId, allowModels)
+        setModel(current => {
+          if (current && choices.some(item => item.id === current)) {
+            const currentObj = choices.find(item => item.id === current)
+            if (allowModels || isLocalArchitectModel(currentObj)) return current
+          }
+          return picked
+        })
+      }
     })
   }
 
@@ -116,8 +164,41 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
       {lifecycle.objective && <p>{lifecycle.objective}</p>}
       {lifecycle.preview?.agents.length ? <details open={lifecycle.state==="AWAITING_APPROVAL"}>
         <summary>{lifecycle.preview.name || t("teamLifecycle.preview")}</summary>
-        <ul>{lifecycle.preview.agents.map((agent,index)=><li key={index}>{agent.name} · {t(`architect.roles.${agent.role}`)}{agent.model? ` · ${agent.model}`:""}</li>)}</ul>
+        <ul>{lifecycle.preview.agents.map((agent,index)=><li key={agent.id ?? index}>
+          <span>{agent.name} · {t(`architect.roles.${agent.role}`)}{agent.model? ` · ${agent.model}`:""}</span>
+          {!!agent.tools?.length && <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">
+            {agent.tools.map((tool, tIdx) => (
+              <Badge key={tool.tool_id ?? tIdx} variant="secondary" className="text-[10px]">
+                {tool.name || tool.tool_id}
+              </Badge>
+            ))}
+          </span>}
+        </li>)}</ul>
       </details> : null}
+      {lifecycle.state === "AWAITING_APPROVAL" && (proposedTools.length > 0 || (lifecycle.preview?.missing_capabilities?.length ?? 0) > 0) && (
+        <ProposedToolsApprovalPanel
+          compact
+          proposedTools={proposedTools}
+          agents={lifecycle.preview?.agents ?? []}
+          decisions={toolDecisions}
+          onDecisionChange={(id, patch) => setToolDecisions(prev => ({
+            ...prev,
+            [id]: { ...(prev[id] ?? { enabled: true, secret_id: null }), ...patch },
+          }))}
+          missingCapabilities={lifecycle.preview?.missing_capabilities ?? []}
+          disabled={pending || lifecycle.cancel_requested}
+        />
+      )}
+      {lifecycle.state !== "AWAITING_APPROVAL" && lifecycle.preview?.provisioning_summary && (
+        <ProposedToolsApprovalPanel
+          compact
+          proposedTools={[]}
+          decisions={{}}
+          onDecisionChange={() => {}}
+          provisioningSummary={lifecycle.preview.provisioning_summary}
+          disabled
+        />
+      )}
       {lifecycle.state==="BLOCKED" && lifecycle.gate_reason && <p>{lifecycle.gate_reason}</p>}
       {!!lifecycle.missing_requirements?.length && <details open={lifecycle.state==="BLOCKED"}>
         <summary>{t("teamLifecycle.knowledgeGaps")}</summary>
@@ -127,8 +208,20 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
       {lifecycle.team_version_id && lifecycle.team_id && <Link to={`/trees/${encodeURIComponent(lifecycle.team_id)}`}>{t("teamLifecycle.teamDetails")}</Link>}
       <div className="chat-assistant-selection">
         {lifecycle.state==="AWAITING_APPROVAL" && lifecycle.preview?.id && <>
-          <Button size="sm" disabled={pending||lifecycle.cancel_requested} onClick={()=>void work(()=>update("approve",{proposal_id:lifecycle.preview!.id!,execute:false}))}>{t("teamLifecycle.approve")}</Button>
-          <Button size="sm" disabled={pending||lifecycle.cancel_requested} onClick={()=>void work(()=>update("approve",{proposal_id:lifecycle.preview!.id!,execute:true}))}>{t("teamLifecycle.approveRun")}</Button>
+          <Button size="sm" disabled={pending||lifecycle.cancel_requested} onClick={()=>{
+            const extracted = proposedTools.length > 0 ? extractApprovalPayloads(proposedTools, toolDecisions) : null
+            const payload: LifecycleApproval = extracted
+              ? { proposal_id: lifecycle.preview!.id!, execute: false, ...extracted }
+              : { proposal_id: lifecycle.preview!.id!, execute: false }
+            void work(()=>update("approve", payload))
+          }}>{t("teamLifecycle.approve")}</Button>
+          <Button size="sm" disabled={pending||lifecycle.cancel_requested} onClick={()=>{
+            const extracted = proposedTools.length > 0 ? extractApprovalPayloads(proposedTools, toolDecisions) : null
+            const payload: LifecycleApproval = extracted
+              ? { proposal_id: lifecycle.preview!.id!, execute: true, ...extracted }
+              : { proposal_id: lifecycle.preview!.id!, execute: true }
+            void work(()=>update("approve", payload))
+          }}>{t("teamLifecycle.approveRun")}</Button>
         </>}
         {lifecycle.state==="TEAM_READY" && existing && <Button size="sm" disabled={pending||busy||lifecycle.cancel_requested} onClick={()=>void work(()=>update("execute"))}>{t("teamLifecycle.execute")}</Button>}
         {lifecycle.can_retry && <Button size="sm" variant="outline" disabled={pending||busy}
@@ -182,12 +275,26 @@ export function ChatTeamLifecycle({ version, canCreate, boundTeam, privateFiles,
         {knowledge!=="off" && <label><input type="checkbox" checked={retain} onChange={event=>setRetain(event.target.checked)}/>{t("teamLifecycle.retain")}</label>}
       </>}
       {(approvalMode==="automatic"||action==="use_bound_team") && <label><input type="checkbox" checked={execute} onChange={event=>setExecute(event.target.checked)}/>{t("teamLifecycle.startImmediately")}</label>}
-      <label><input type="checkbox" checked={allowModels} onChange={event=>setAllowModels(event.target.checked)}/>{t("teamLifecycle.externalModels")}</label>
+      <label><input type="checkbox" checked={allowModels} onChange={event=>{
+        const nextAllow = event.target.checked
+        setAllowModels(nextAllow)
+        if (!nextAllow && eligible.length > 0) {
+          const currentObj = eligible.find(item => item.id === model)
+          if (currentObj && !isLocalArchitectModel(currentObj)) {
+            setModel(pickDefaultArchitectModel(eligible, preferredModelId, false))
+          }
+        }
+      }}/>{t("teamLifecycle.externalModels")}</label>
       {allowModels && <label><input type="checkbox" checked={allowFiles} onChange={event=>setAllowFiles(event.target.checked)}/>{t("teamLifecycle.externalFiles")}</label>}
-      {!!catalog?.tools.some(tool=>tool.type==="http_api") && <details><summary>{t("teamLifecycle.toolScope")}</summary>
-        {catalog.tools.filter(tool=>tool.type==="http_api").map(tool=><label key={tool.id}>
+      {!!catalog?.tools.length && <details><summary>{t("teamLifecycle.toolScope")}</summary>
+        {catalog.tools.map(tool=><label key={tool.id} className="flex items-center gap-2 text-xs">
           <input type="checkbox" checked={tools.includes(tool.id)} disabled={!tools.includes(tool.id)&&tools.length>=8}
-            onChange={event=>setTools(previous=>event.target.checked?[...previous,tool.id]:previous.filter(id=>id!==tool.id))}/>{tool.name}</label>)}
+            onChange={event=>setTools(previous=>event.target.checked?[...previous,tool.id]:previous.filter(id=>id!==tool.id))}/>
+          <span>{tool.name}</span>
+          <Badge variant="secondary" className="text-[10px]">
+            {t(`globalProduct.toolTypes.${tool.type}`, { defaultValue: tool.type })}
+          </Badge>
+        </label>)}
       </details>}
       <p className="chat-compose-note">{t("teamLifecycle.budget")}</p>
       <Button type="submit" size="sm" disabled={pending||busy||(action==="create_team"&&!model)}>{t("teamLifecycle.authorize")}</Button>

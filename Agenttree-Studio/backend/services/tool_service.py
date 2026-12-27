@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import os
 import re
 from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
@@ -24,6 +25,7 @@ from backend.models.secret import Secret
 from backend.models.tool import ToolAssignment, ToolConnection
 from backend.models.tree import AgentConfig, TreeVersion, Tree
 from backend.schemas.tool import (
+    TOOL_METADATA_KEYS,
     DiscoveredToolRead,
     MCPDiscoveryResponse,
     ToolAssignmentRead,
@@ -36,6 +38,7 @@ from backend.schemas.tool import (
     ToolTestResponse,
     ToolTraceEventRead,
     ToolUpdate,
+    compute_tool_risk_level,
 )
 from backend.services.errors import (
     ResourceConflictError,
@@ -50,6 +53,10 @@ from backend.tools.factory import ToolAdapterFactory
 
 
 _SENSITIVE_NAME = re.compile(r"authorization|api.?key|token|secret|password", re.I)
+_BLOCKED_STDIO_SHELLS = frozenset({
+    "sh", "bash", "zsh", "dash", "ksh", "csh", "fish",
+    "cmd", "cmd.exe", "powershell", "pwsh",
+})
 
 
 class ToolService:
@@ -99,8 +106,20 @@ class ToolService:
                 if _SENSITIVE_NAME.search(key) and "{{secret}}" not in value:
                     raise ServiceError("Credentials must use a Secret reference and {{secret}} placeholder")
 
+    @staticmethod
+    def _reject_shell_stdio_command(tool: ToolConnection) -> None:
+        if tool.tool_type != "mcp" or tool.transport_type != "stdio":
+            return
+        raw_command = str((tool.config_json or {}).get("command") or "").strip()
+        if not raw_command:
+            return
+        base = os.path.basename(raw_command.replace("\\", "/")).strip().casefold()
+        if base in _BLOCKED_STDIO_SHELLS or base.removesuffix(".exe") in _BLOCKED_STDIO_SHELLS:
+            raise ServiceError("Tool configuration is invalid")
+
     def _validate_configuration(self, tool: ToolConnection) -> None:
         self._reject_embedded_secrets(tool.config_json or {})
+        self._reject_shell_stdio_command(tool)
         try:
             if tool.tool_type == "http_api":
                 self._factory.build_http(tool)
@@ -109,7 +128,8 @@ class ToolService:
             elif tool.tool_type == "mcp":
                 self._factory.create_mcp_client(tool)
             elif tool.tool_type == "artifact":
-                if tool.secret_id or tool.transport_type or tool.config_json:
+                extra_keys = set((tool.config_json or {}).keys()) - TOOL_METADATA_KEYS
+                if tool.secret_id or tool.transport_type or extra_keys:
                     raise ServiceError("Artifact Tool does not accept connection configuration")
             else:
                 raise ServiceError("Unsupported Tool type")
@@ -119,6 +139,12 @@ class ToolService:
             raise ServiceError("Tool configuration is invalid") from error
 
     def _read(self, tool: ToolConnection) -> ToolConnectionRead:
+        raw_config = tool.config_json or {}
+        sanitized_config = sanitize_value(raw_config)
+        risk_level = compute_tool_risk_level(tool.tool_type, raw_config, tool.transport_type)
+        auto_created = bool(raw_config.get("auto_created", False))
+        architect_job_id = raw_config.get("created_by_architect_job_id")
+        source_url = raw_config.get("source_url")
         return ToolConnectionRead(
             id=tool.id,
             name=tool.name,
@@ -128,13 +154,17 @@ class ToolService:
             secret_id=tool.secret_id,
             transport_type=tool.transport_type,
             status=tool.status,
-            configuration=sanitize_value(tool.config_json or {}),
+            configuration=sanitized_config,
             discovered_tools=[DiscoveredToolRead.model_validate(item) for item in (tool.discovered_tools_json or [])],
             assigned_agents_count=len(self.assignments(tool.id).assignments),
             last_checked_at=tool.last_checked_at,
             last_error=tool.last_error,
             created_at=tool.created_at,
             updated_at=tool.updated_at,
+            risk_level=risk_level,
+            auto_created=auto_created,
+            created_by_architect_job_id=str(architect_job_id) if isinstance(architect_job_id, str) and architect_job_id else None,
+            source_url=str(source_url) if isinstance(source_url, str) and source_url else None,
         )
 
     def list(self) -> list[ToolConnectionRead]:

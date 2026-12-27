@@ -1,7 +1,7 @@
 """Typed contracts for proposing a team and explicitly saving it as a Draft."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -14,7 +14,16 @@ MAX_AGENTS = 12
 ShortLine = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 AgentKey = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 ResourceKey = Annotated[str, StringConstraints(min_length=1, max_length=80)]
-ToolKind = Literal["http_api", "mcp", "artifact"]
+ToolKind = Literal["http_api", "mcp", "artifact", "builtin"]
+ToolRisk = Literal["read_only", "write", "external_network"]
+ProposedToolAction = Literal[
+    "bind_existing",
+    "install_catalog_package",
+    "create_builtin",
+    "create_artifact",
+    "create_http_api",
+    "create_streamable_http_mcp",
+]
 
 _PLACEHOLDER_OVERRIDES = frozenset({
     "test", "testing", "asdf", "asdfg", "asdfgh", "qwerty", "qwert", "zxcvb",
@@ -122,6 +131,23 @@ class ArchitectTool(ArchitectContract):
     name: str
     type: str
     capabilities: list[str]
+    description: str = ""
+    input_schema_summary: str = ""
+    catalog_package_id: str | None = None
+    risk_level: ToolRisk = "external_network"
+
+
+class ArchitectCatalogPackage(ArchitectContract):
+    id: str
+    name: str
+    description: str = ""
+    tool_type: str
+    transport_type: str | None = None
+    status: str
+    one_click: bool = False
+    operations: list[str] = Field(default_factory=list)
+    required_secrets: list[str] = Field(default_factory=list)
+    risk_level: ToolRisk = "external_network"
 
 
 class ArchitectCatalog(ArchitectContract):
@@ -129,6 +155,35 @@ class ArchitectCatalog(ArchitectContract):
     tools: list[ArchitectTool]
     can_view_models: bool
     can_view_tools: bool
+    installable_packages: list[ArchitectCatalogPackage] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
+
+
+class ProposedToolCreation(ArchitectContract):
+    proposal_tool_id: str = Field(min_length=1, max_length=120)
+    action: ProposedToolAction
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    tool_type: ToolKind
+    description: str = Field(default="", max_length=1000)
+    reason: ShortLine
+    risk_level: ToolRisk = "external_network"
+    target_agent_ids: list[str] = Field(default_factory=list, max_length=MAX_AGENTS)
+    existing_tool_id: str | None = None
+    catalog_package_id: str | None = None
+    draft_config: dict[str, Any] = Field(default_factory=dict)
+    requires_secret: bool = False
+    secret_hint: str | None = None
+    needs_setup: bool = False
+    source_url: str | None = None
+
+
+class ApprovedToolCreation(ArchitectContract):
+    proposal_tool_id: str = Field(min_length=1, max_length=120)
+    secret_id: str | None = None
+    config_overrides: dict[str, Any] | None = None
+    enabled: bool = True
 
 
 class ProposedTool(ArchitectContract):
@@ -232,6 +287,7 @@ class TeamProposal(ArchitectContract):
     pipeline_trace: list[dict] | None = None
     dependency_dag: dict | None = None
     resource_assignments: dict | None = None
+    proposed_tools: list[ProposedToolCreation] = Field(default_factory=list)
     backend_confirmed: bool = True
     draft_status: Literal["validated", "draft_with_gaps", "draft_with_unresolved_gaps"] = "validated"
     knowledge_sufficiency: Literal["READY", "READY_WITH_GAPS", "NOT_REQUIRED", "BLOCKED", "DISABLED"] = "DISABLED"
@@ -251,6 +307,7 @@ class ApprovedTool(ArchitectContract):
 
 class SaveArchitectDraft(SignedProposal):
     approved_tools: list[ApprovedTool] = Field(default_factory=list, max_length=MAX_AGENTS * 4)
+    approved_tool_creations: list[ApprovedToolCreation] = Field(default_factory=list, max_length=MAX_AGENTS * 4)
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)] | None = None
 
 

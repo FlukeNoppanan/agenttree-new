@@ -223,7 +223,7 @@ export function ToolsPage() {
         {tab === "tools" && <>
           <Select aria-label={t("toolUx.type")} value={category} onChange={event => setCategory(event.target.value)}>
             <option value="">{t("globalProduct.allToolTypes")}</option>
-            {["builtin", "http", "mcp", "artifact"].map(value => <option key={value} value={value}>{t(`globalProduct.toolTypes.${value}`)}</option>)}
+            {["builtin", "http_api", "mcp", "artifact"].map(value => <option key={value} value={value}>{t(`globalProduct.toolTypes.${value}`)}</option>)}
           </Select>
           <Select aria-label={t("learningUx.statusFilter")} value={state} onChange={event => setState(event.target.value)}>
             <option value="">{t("learningUx.allStatuses")}</option>

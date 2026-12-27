@@ -289,11 +289,77 @@ export interface ArchitectModel {
   streaming: "supported" | "unsupported" | "unknown"
 }
 
+export type ToolRiskLevel = "read_only" | "write" | "external_network"
+export type ProposedToolAction =
+  | "bind_existing"
+  | "install_catalog_package"
+  | "create_builtin"
+  | "create_artifact"
+  | "create_http_api"
+  | "create_streamable_http_mcp"
+
+export interface ArchitectCatalogPackage {
+  id: string
+  name: string
+  description: string
+  tool_type: string
+  transport_type: string | null
+  status: string
+  one_click: boolean
+  operations: string[]
+  required_secrets: string[]
+  risk_level: ToolRiskLevel
+}
+
+export interface ProposedToolCreation {
+  proposal_tool_id: string
+  action: ProposedToolAction
+  name: string
+  tool_type: "http_api" | "mcp" | "artifact" | "builtin"
+  description: string
+  reason: string
+  risk_level: ToolRiskLevel
+  target_agent_ids: string[]
+  existing_tool_id?: string | null
+  catalog_package_id?: string | null
+  draft_config: Record<string, unknown>
+  requires_secret: boolean
+  secret_hint?: string | null
+  needs_setup: boolean
+  source_url?: string | null
+}
+
+export interface ApprovedToolCreation {
+  proposal_tool_id: string
+  secret_id?: string | null
+  config_overrides?: Record<string, unknown> | null
+  enabled?: boolean
+}
+
+export interface ProvisioningSummary {
+  resolved_bindings: Record<string, string[]>
+  created_tool_ids: string[]
+  reused_tool_ids: string[]
+  needs_setup_tool_ids: string[]
+  failed_items: Array<{ proposal_tool_id: string; name: string; reason: string }>
+  warnings: string[]
+}
+
 export interface ArchitectCatalog {
   models: ArchitectModel[]
-  tools: { id: string; name: string; type: string; capabilities: string[] }[]
+  tools: {
+    id: string
+    name: string
+    type: string
+    capabilities: string[]
+    description?: string
+    input_schema_summary?: string
+    catalog_package_id?: string | null
+    risk_level?: ToolRiskLevel
+  }[]
   can_view_models: boolean
   can_view_tools: boolean
+  installable_packages?: ArchitectCatalogPackage[]
 }
 
 export type SearchProviderKind = "searxng" | "brave"
@@ -527,11 +593,17 @@ export interface ArchitectProposal {
   pipeline_trace?: PipelineStageCheckpoint[] | null
   dependency_dag?: Record<string, unknown> | null
   resource_assignments?: Record<string, unknown> | null
+  proposed_tools?: ProposedToolCreation[]
   effective_configuration?: EffectiveArchitectConfiguration | null
 }
 
 export interface SignedArchitectProposal { proposal: ArchitectProposal; receipt: string }
 export interface ArchitectToolApproval { agent_id: string; tool_id: string }
+export interface SaveArchitectDraft extends SignedArchitectProposal {
+  name?: string
+  approved_tools?: ArchitectToolApproval[]
+  approved_tool_creations?: ApprovedToolCreation[]
+}
 
 export interface TreeListItem {
   id: string
@@ -585,6 +657,10 @@ export interface ToolConnection {
   last_error: string | null
   created_at: string
   updated_at: string
+  risk_level?: ToolRiskLevel
+  auto_created?: boolean
+  created_by_architect_job_id?: string | null
+  source_url?: string | null
 }
 
 export interface DiscoveredTool {
@@ -652,11 +728,37 @@ export interface ConversationState {
   questions?:ClarificationQuestion[]; rounds_remaining?:number; local_only?:boolean;
 }
 export interface ChatMessage { id:string; role:"user"|"assistant"; text:string; status:string; run_id:string|null; mode?:ExecutionMode; share?:boolean; in_reply_to?:string; model_id?:string|null; input_coverage?:Array<ChatUpload & {coverage:string; provided_characters:number}>; attachments?:ChatAttachment[];uploads?:ChatUpload[];failure_code?:string|null;retry_after_seconds?:number|null;review_status?:string|null;delivery_warning?:{message?:string;review_feedback?:string;reason?:string}|null;partial_delivery?:PartialDelivery }
+export interface LifecycleApproval {
+  proposal_id: string
+  execute: boolean
+  approved_tool_creations?: ApprovedToolCreation[]
+  approved_tool_bindings?: string[]
+}
+
 export interface TeamLifecycle {
   id:string; requirement_version:number; state:string; phase:string; architect_job_id:string|null; architect_stage:string|null;
   team_id:string|null; team_version_id:string|null; run_id:string|null; knowledge_status:string|null; gate_reason:string|null;
   team_version_number?:number|null; team_validated?:boolean; objective?:string|null;
-  preview:{id:string|null;name:string;agents:Array<{name:string;role:string;model:string|null}>}|null;
+  preview:{
+    id:string|null
+    name:string
+    agents:Array<{
+      id?:string
+      name:string
+      role:string
+      model:string|null
+      tools?:Array<{ tool_id?:string; name?:string; tool_type?:string; reason?:string; can_bind?:boolean }>
+    }>
+    proposed_tools?:ProposedToolCreation[]
+    missing_capabilities?:Array<{
+      agent_id?:string
+      requested_capability:string
+      kind:string
+      reason:string
+      recommended_action?:string
+    }>
+    provisioning_summary?:ProvisioningSummary|null
+  }|null;
   error_code:string|null; details?:{issues?:string[]}|null;
   missing_requirements:Array<{ id?:string; label?:string; requirement?:string; summary?:string; title?:string }>;
   can_retry:boolean; can_continue_research:boolean; cancel_requested:boolean
@@ -1243,8 +1345,21 @@ export const api = {
   architectCatalog: () => request<ArchitectCatalog>("/api/architect/catalog"),
   generateTeam: (payload: ArchitectInput, signal: AbortSignal) =>
     request<SignedArchitectProposal>("/api/architect/proposals", { method: "POST", body: JSON.stringify(payload), signal }),
-  saveArchitectDraft: (signed: SignedArchitectProposal, name: string, approved_tools: ArchitectToolApproval[]) =>
-    request<TreeDetail>("/api/architect/drafts", { method: "POST", body: JSON.stringify({ ...signed, name, approved_tools }) }),
+  saveArchitectDraft: (
+    signed: SignedArchitectProposal,
+    name: string,
+    approved_tools: ArchitectToolApproval[],
+    approved_tool_creations?: ApprovedToolCreation[],
+  ) =>
+    request<TreeDetail>("/api/architect/drafts", {
+      method: "POST",
+      body: JSON.stringify({
+        ...signed,
+        name,
+        approved_tools,
+        ...(approved_tool_creations?.length ? { approved_tool_creations } : {}),
+      }),
+    }),
   approveArchitectDraft: (tree: TreeDetail) =>
     request<TreeValidation>(`/api/architect/drafts/${encodeURIComponent(tree.id)}/approve`, {
       method: "POST", body: JSON.stringify({ expected_version_id: tree.current_version_id, expected_updated_at: tree.updated_at, reviewed: true }),
@@ -1269,7 +1384,7 @@ export const api = {
     request<TeamLifecycle>(`/api/workspace/chats/${session}/lifecycle`,{method:"POST",body:JSON.stringify(scope)}),
   getTeamLifecycle: (session:string,id:string) =>
     request<TeamLifecycle>(`/api/workspace/chats/${session}/lifecycle/${id}`),
-  changeTeamLifecycle: (session:string,id:string,action:"approve"|"execute"|"cancel"|"retry",body?:{proposal_id:string;execute:boolean},research=false,retryId?:string,disableKnowledge=false) =>
+  changeTeamLifecycle: (session:string,id:string,action:"approve"|"execute"|"cancel"|"retry",body?:LifecycleApproval,research=false,retryId?:string,disableKnowledge=false) =>
     request<TeamLifecycle>(`/api/workspace/chats/${session}/lifecycle/${id}/${action}?${new URLSearchParams({
       ...(research ? {continue_research:"true"} : {}),
       ...(disableKnowledge ? {disable_knowledge:"true"} : {}),

@@ -1,4 +1,4 @@
-import { api, ApiError, type AgentDraft, type ArchitectToolApproval, type SignedArchitectProposal, type TreeDetail, type TreeValidation } from "@/lib/api"
+import { api, ApiError, type AgentDraft, type ApprovedToolCreation, type ArchitectToolApproval, type SignedArchitectProposal, type TreeDetail, type TreeValidation } from "@/lib/api"
 
 export type TeamDestination = "teams" | "overview" | "builder" | "playground" | "chat"
 export type SaveIntent = "draft" | "ready"
@@ -49,11 +49,24 @@ function graph(agents: AgentDraft[]) {
 }
 const bindings = (items: ArchitectToolApproval[]) => items.map(item => JSON.stringify([item.agent_id,item.tool_id])).sort().join("\n")
 
-function matchesProposal(tree: TreeDetail, signed: SignedArchitectProposal, name: string, approvals: ArchitectToolApproval[]) {
-  return tree.id === signed.proposal.id && tree.version_number === 1 &&
+function matchesProposal(
+  tree: TreeDetail,
+  signed: SignedArchitectProposal,
+  name: string,
+  approvals: ArchitectToolApproval[],
+  approvedToolCreations?: ApprovedToolCreation[],
+) {
+  const baseMatch = tree.id === signed.proposal.id && tree.version_number === 1 &&
     tree.version.architect_provenance?.proposal_id === signed.proposal.id &&
-    tree.name === name &&
-    graph(tree.version.agents) === graph(signed.proposal.draft.agents) &&
+    tree.name === name
+  if (!baseMatch) return false
+  if (approvedToolCreations && approvedToolCreations.length > 0) {
+    const actualPairs = new Set(
+      tree.version.tool_assignments.map(item => JSON.stringify([item.agent_config_id, item.tool_connection_id])),
+    )
+    return approvals.every(item => actualPairs.has(JSON.stringify([item.agent_id, item.tool_id])))
+  }
+  return graph(tree.version.agents) === graph(signed.proposal.draft.agents) &&
     bindings(tree.version.tool_assignments.map(item => ({agent_id: item.agent_config_id, tool_id: item.tool_connection_id}))) === bindings(approvals)
 }
 
@@ -62,6 +75,7 @@ function matchesProposal(tree: TreeDetail, signed: SignedArchitectProposal, name
 export async function saveArchitectTeam(
   signed: SignedArchitectProposal, name: string, approvals: ArchitectToolApproval[], intent: SaveIntent,
   publish: (state: SaveState) => void, previous?: SaveState,
+  approvedToolCreations?: ApprovedToolCreation[],
 ): Promise<SaveState> {
   let tree: TreeDetail | undefined
   try {
@@ -72,15 +86,19 @@ export async function saveArchitectTeam(
     }
     if (!tree) {
       publish({ stage: "saving" })
-      try { tree = await api.saveArchitectDraft(signed, name, approvals) }
+      try {
+        tree = approvedToolCreations?.length
+          ? await api.saveArchitectDraft(signed, name, approvals, approvedToolCreations)
+          : await api.saveArchitectDraft(signed, name, approvals)
+      }
       catch (error) {
         if (!uncertain(error) && !(error instanceof ApiError && error.status === 409)) return { stage: "error", error: failureText(error) }
         tree = await findTree(signed.proposal.id)
         if (!tree) return { stage: uncertain(error) ? "uncertain" : "error", error: failureText(error) }
       }
     }
-    if (isReady(tree)) return matchesProposal(tree,signed,name,approvals) ? { stage: "ready", tree } : { stage: "changed", tree }
-    if (tree.status !== "draft" || tree.version.status !== "draft" || !matchesProposal(tree,signed,name,approvals)) return { stage: "changed", tree }
+    if (isReady(tree)) return matchesProposal(tree,signed,name,approvals,approvedToolCreations) ? { stage: "ready", tree } : { stage: "changed", tree }
+    if (tree.status !== "draft" || tree.version.status !== "draft" || !matchesProposal(tree,signed,name,approvals,approvedToolCreations)) return { stage: "changed", tree }
     if (intent === "draft") return { stage: "draft", tree }
     publish({ stage: "validating", tree })
     const validation = await api.reviewArchitectDraft(tree.id)

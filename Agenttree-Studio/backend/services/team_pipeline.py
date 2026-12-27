@@ -121,12 +121,15 @@ class AgentResourceAssignment(PipelineContract):
 
 # Intent keywords that genuinely require an executable Tool vs pure reasoning
 _TOOL_NEED_PATTERNS: list[tuple[str, re.Pattern[str], tuple[str, ...]]] = [
-    ("pdf_generation", re.compile(r"\b(pdf|export pdf|generate pdf|create pdf)\b|สร้างไฟล์\s*pdf|เอกสาร\s*pdf", re.I), ("pdf", "document_export", "file_export")),
-    ("file_artifact", re.compile(r"\b(create file|write file|export file|generate report file|artifact)\b|สร้างไฟล์|บันทึกไฟล์", re.I), ("artifact", "file", "filesystem", "pdf")),
-    ("calculation", re.compile(r"\b(calculat\w*|arithmetic|formula\w*|compute math|sizing calculation)\b|คำนวณ", re.I), ("calculator", "math", "arithmetic")),
-    ("data_lookup", re.compile(r"\b(lookup|inventory|database query|fetch record|external api|http api)\b|ค้นข้อมูลจากระบบ|ดึงข้อมูล\s*api", re.I), ("local_data_lookup", "lookup", "http_api", "search_nodes", "read_graph")),
-    ("knowledge_graph", re.compile(r"\b(knowledge graph|graph memory|mcp memory|entity graph)\b|กราฟความรู้", re.I), ("knowledge_graph", "knowledge graph", "read_graph", "create_entities", "search_nodes", "server-memory")),
-    ("data_formatting", re.compile(r"\b(format table|markdown table|json format|data formatter)\b|จัดรูปแบบตาราง", re.I), ("data_formatter", "formatter", "text_stats")),
+    ("pdf_generation", re.compile(r"\b(pdf|export pdf|generate pdf|create pdf|pdf report)\b|สร้างไฟล์\s*pdf|ส่งออก(?:ไฟล์)?\s*pdf|เอกสาร\s*pdf|รายงาน\s*pdf", re.I), ("pdf", "document_export", "file_export")),
+    ("file_artifact", re.compile(r"\b(create file|write file|export file|generate report file|markdown\s+artifact|markdown\s+report|csv\s+report|json\s+report|artifact)\b|สร้างไฟล์|ส่งออกไฟล์|ไฟล์สรุป|เอกสารสรุป|รายงานเป็นไฟล์|บันทึกไฟล์|แนบไฟล์|ไฟล์\s*(?:markdown|csv|json|pdf)", re.I), ("artifact", "file", "filesystem", "pdf")),
+    ("calculation", re.compile(r"\b(calculat\w*|arithmetic|formula\w*|compute math|sizing calculation)\b|คำนวณ|เครื่องคิดเลข|สูตรคำนวณ|ต้นทุน|ผลรวม|เปอร์เซ็นต์|ตัวเลขแม่นยำ|คิดเลข", re.I), ("calculator", "math", "arithmetic")),
+    ("text_stats", re.compile(r"\b(text[ _-]?stats|text statistics|word count|character count)\b|สถิติข้อความ|นับจำนวนคำ|นับคำ", re.I), ("text_stats", "word_count", "text")),
+    ("data_lookup", re.compile(r"\b(lookup|inventory|database query|fetch record|external api|http api|rest api)\b|ค้นข้อมูลจากระบบ|ค้นข้อมูลอ้างอิง|ดึงข้อมูล(?:จาก)?\s*api|เรียก\s*api|เชื่อมต่อ\s*(?:rest|http)\s*api", re.I), ("local_data_lookup", "lookup", "http_api", "search_nodes", "read_graph")),
+    ("knowledge_graph", re.compile(r"\b(knowledge graph|graph memory|mcp[ _-]?memory|entity graph|persistent memory|long[- ]term memory|memory graph)\b|กราฟความรู้|ความจำระยะยาว|หน่วยความจำถาวร", re.I), ("knowledge_graph", "knowledge graph", "read_graph", "create_entities", "search_nodes", "server-memory", "mcp-memory")),
+    ("sequential_thinking", re.compile(r"\b(sequential[ _-]?thinking|mcp[ _-]?sequential[ _-]?thinking|structured multi[- ]step(?: reasoning| thinking| analysis)?|step[- ]by[- ]step reasoning tool)\b|คิดวิเคราะห์เป็นขั้นตอน|คิดวิเคราะห์เป็นลำดับขั้น|การคิดเชิงลำดับขั้น", re.I), ("sequential_thinking", "sequentialthinking", "mcp-sequential-thinking", "server-sequential-thinking")),
+    ("filesystem_workspace", re.compile(r"\b(filesystem[ _-]?workspace|filesystem mcp|local workspace files?|workspace file operations?|read and write files? in (?:the )?workspace)\b|จัดการไฟล์ใน\s*(?:workspace|โปรเจกต์|เวิร์กสเปซ)|อ่านเขียนไฟล์ในโฟลเดอร์", re.I), ("filesystem", "filesystem-workspace", "read_file", "write_file", "list_directory", "server-filesystem")),
+    ("data_formatting", re.compile(r"\b(format table|markdown table|json format|data formatter)\b|จัดรูปแบบตาราง|แปลงข้อมูล", re.I), ("data_formatter", "formatter", "text_stats")),
 ]
 
 
@@ -330,6 +333,531 @@ def assign_capabilities_skills_tools(
         )
 
     return assignments, all_missing
+
+
+_HTTPS_URL_RE = re.compile(r"https://[^\s\"'<>()\[\]{}]+", re.I)
+_AUTH_HINT_RE = re.compile(r"\b(api[ _-]?key|bearer|token|auth(?:orization)?|oauth|secret|credential)\b|รหัสผ่าน|โทเค็น", re.I)
+_WRITE_METHOD_RE = re.compile(r"\b(post|put|patch|delete|create|update|send|submit|write|mutate)\b|ส่งข้อมูล|บันทึกข้อมูล|อัปเดต|ลบข้อมูล", re.I)
+_GITHUB_HINT_RE = re.compile(r"\bgithub\b", re.I)
+_FILESYSTEM_HINT_RE = re.compile(r"\b(filesystem(?:[ _-]?workspace)?|filesystem mcp|local workspace files?|workspace file operations?|read and write files?|directory)\b|จัดการไฟล์ใน\s*(?:workspace|โปรเจกต์|เวิร์กสเปซ)|ไฟล์ในเครื่อง|โฟลเดอร์", re.I)
+_SEQ_THINKING_HINT_RE = re.compile(r"\b(sequential[ _-]?thinking|mcp[ _-]?sequential[ _-]?thinking|structured multi[- ]step(?: reasoning| thinking| analysis)?|step[- ]by[- ]step reasoning tool)\b|คิดวิเคราะห์เป็นขั้นตอน|คิดวิเคราะห์เป็นลำดับขั้น|การคิดเชิงลำดับขั้น", re.I)
+_KNOWLEDGE_GRAPH_HINT_RE = re.compile(r"\b(knowledge graph|graph memory|mcp[ _-]?memory|entity graph|persistent memory|memory graph)\b|กราฟความรู้|ความจำระยะยาว|หน่วยความจำถาวร", re.I)
+_BRIEF_CALC_HINT_RE = re.compile(r"\b(calculator|builtin calculator|arithmetic|formula\w*|sizing calculation|math tool)\b|คำนวณ|เครื่องคิดเลข|สูตรคำนวณ|คิดเลข|ตัวเลขแม่นยำ", re.I)
+_BRIEF_ARTIFACT_HINT_RE = re.compile(r"\b(create file|write file|export file|generate report file|markdown\s+artifact|artifact\s+tool|csv\s+report|json\s+report|pdf\s+report)\b|สร้างไฟล์|ส่งออกไฟล์|ไฟล์สรุป|เอกสารสรุป|รายงานเป็นไฟล์|บันทึกไฟล์|แนบไฟล์|ไฟล์\s*(?:markdown|csv|json|pdf)", re.I)
+_BRIEF_FORMATTER_HINT_RE = re.compile(r"\b(data[ _-]?formatter|format table tool)\b|จัดรูปแบบตาราง|แปลงข้อมูลเป็นตาราง", re.I)
+_BRIEF_TEXT_STATS_HINT_RE = re.compile(r"\b(text[ _-]?stats|word count tool)\b|สถิติข้อความ|นับจำนวนคำ", re.I)
+_BRIEF_DATA_LOOKUP_HINT_RE = re.compile(r"\b(local[ _-]?data[ _-]?lookup|reference lookup tool)\b|ค้นข้อมูลอ้างอิง|ค้นข้อมูลจากระบบ", re.I)
+_BRIEF_EXTERNAL_API_HINT_RE = re.compile(r"\b(external api|http api|rest api)\b|ดึงข้อมูล(?:จาก)?\s*api|เรียก\s*api|เชื่อมต่อ\s*(?:rest|http)\s*api", re.I)
+
+
+def _expand_brief_for_tool_matching(brief: str) -> str:
+    """Combine raw brief text with unwrapped structured requirement fields (including specification.tools)."""
+    from backend.learning.requirements import unwrap_structured_brief
+
+    raw = brief or ""
+    unwrapped = unwrap_structured_brief(raw)
+    if unwrapped and unwrapped != raw:
+        return f"{unwrapped}\n{raw}"
+    return raw
+
+
+def _extract_safe_https_urls(text: str, knowledge_package: Any = None) -> list[str]:
+    from backend.core.url_safety import validate_outbound_url
+
+    candidates: list[str] = []
+    for match in _HTTPS_URL_RE.findall(text or ""):
+        cleaned = match.rstrip(".,;:!?)")
+        if cleaned not in candidates:
+            candidates.append(cleaned)
+    if knowledge_package is not None and getattr(knowledge_package, "accepted_evidence", None):
+        for ev in knowledge_package.accepted_evidence:
+            if not isinstance(ev, dict):
+                continue
+            src = str(ev.get("source_url") or "").strip()
+            if src.startswith("https://") and src not in candidates:
+                candidates.append(src)
+    safe: list[str] = []
+    for url in candidates:
+        try:
+            validate_outbound_url(url, require_https=True, require_dns=False, label="Proposed Tool URL")
+        except ValueError:
+            continue
+        safe.append(url)
+    return safe
+
+
+def _find_existing_by_builtin(catalog_tools: dict[str, Any], builtin_kind: str) -> Any | None:
+    for tool in catalog_tools.values():
+        if getattr(tool, "type", None) == "builtin" and builtin_kind in (getattr(tool, "capabilities", None) or []):
+            return tool
+    return None
+
+
+def _find_existing_by_package(catalog_tools: dict[str, Any], package_id: str) -> Any | None:
+    for tool in catalog_tools.values():
+        if getattr(tool, "catalog_package_id", None) == package_id:
+            return tool
+        if package_id == "artifact-output" and getattr(tool, "type", None) == "artifact":
+            return tool
+    return None
+
+
+def build_proposed_tools(
+    *,
+    agent_proposals: list[Any],
+    agent_ids_by_key: dict[str, str],
+    assignments: dict[str, AgentResourceAssignment],
+    catalog_tools: dict[str, Any],
+    installable_packages: list[Any],
+    brief: str,
+    knowledge_package: Any = None,
+    no_external_tools: bool = False,
+) -> list[Any]:
+    """Build structured, SSRF-safe ProposedToolCreation items for user approval.
+
+    Priority:
+      1. Existing connected user tools (`bind_existing`)
+      2. Built-in pure reference tools (`create_builtin`)
+      3. Pinned Managed / Installable Catalog packages (`install_catalog_package`)
+      4. SSRF-validated external HTTPS REST API or Streamable HTTP MCP
+    Never proposes custom arbitrary `mcp/stdio` commands.
+    """
+    from backend.schemas.architect import ProposedToolCreation
+    from backend.tools.builtin import BUILTIN_SPECS
+
+    packages_by_id = {getattr(pkg, "id", ""): pkg for pkg in (installable_packages or [])}
+    safe_urls = _extract_safe_https_urls(brief, knowledge_package)
+    proposals_by_key: dict[str, ProposedToolCreation] = {}
+
+    def _upsert(proposal_key: str, item: ProposedToolCreation, agent_id: str) -> None:
+        existing = proposals_by_key.get(proposal_key)
+        if existing is None:
+            if agent_id not in item.target_agent_ids:
+                item = item.model_copy(update={"target_agent_ids": [*item.target_agent_ids, agent_id]})
+            proposals_by_key[proposal_key] = item
+        elif agent_id not in existing.target_agent_ids:
+            proposals_by_key[proposal_key] = existing.model_copy(
+                update={"target_agent_ids": [*existing.target_agent_ids, agent_id]},
+            )
+
+    def _add_bind_existing(tool_obj: Any, agent_id: str, reason: str) -> None:
+        tid = str(getattr(tool_obj, "id"))
+        ttype = str(getattr(tool_obj, "type", "http_api"))
+        if ttype not in {"http_api", "mcp", "artifact", "builtin"}:
+            ttype = "mcp"
+        _upsert(
+            f"bind:{tid}",
+            ProposedToolCreation(
+                proposal_tool_id=f"bind:{tid}",
+                action="bind_existing",
+                name=str(getattr(tool_obj, "name", tid))[:160],
+                tool_type=ttype,  # type: ignore[arg-type]
+                description=str(getattr(tool_obj, "description", ""))[:1000],
+                reason=reason[:400],
+                risk_level=getattr(tool_obj, "risk_level", "external_network"),
+                target_agent_ids=[agent_id],
+                existing_tool_id=tid,
+                catalog_package_id=getattr(tool_obj, "catalog_package_id", None),
+                draft_config={},
+                requires_secret=False,
+                needs_setup=False,
+            ),
+            agent_id,
+        )
+
+    def _add_builtin(builtin_kind: str, agent_id: str, reason: str) -> None:
+        existing = _find_existing_by_builtin(catalog_tools, builtin_kind)
+        if existing is not None:
+            _add_bind_existing(existing, agent_id, reason)
+            return
+        spec = BUILTIN_SPECS.get(builtin_kind)
+        if spec is None:
+            return
+        _upsert(
+            f"builtin:{builtin_kind}",
+            ProposedToolCreation(
+                proposal_tool_id=f"create:builtin:{builtin_kind}",
+                action="create_builtin",
+                name=str(spec.get("label") or spec.get("name") or builtin_kind.replace("_", " ").title())[:160],
+                tool_type="builtin",
+                description=str(spec.get("description") or f"Built-in {builtin_kind} tool")[:1000],
+                reason=reason[:400],
+                risk_level="read_only",
+                target_agent_ids=[agent_id],
+                draft_config={"builtin_kind": builtin_kind},
+                requires_secret=False,
+                needs_setup=False,
+            ),
+            agent_id,
+        )
+
+    def _add_catalog_pkg(
+        package_id: str,
+        agent_id: str,
+        reason: str,
+        *,
+        needs_setup: bool | None = None,
+        requires_secret: bool | None = None,
+        secret_hint: str | None = None,
+        draft_config: dict[str, Any] | None = None,
+    ) -> bool:
+        existing = _find_existing_by_package(catalog_tools, package_id)
+        if existing is not None:
+            _add_bind_existing(existing, agent_id, reason)
+            return True
+        pkg = packages_by_id.get(package_id)
+        if pkg is None:
+            return False
+        ttype = str(pkg.tool_type)
+        if ttype not in {"http_api", "mcp", "artifact", "builtin"}:
+            return False
+        pkg_requires_secret = bool(pkg.required_secrets) if requires_secret is None else requires_secret
+        pkg_needs_setup = (not bool(pkg.one_click)) if needs_setup is None else needs_setup
+        hint = secret_hint or (pkg.required_secrets[0] if pkg.required_secrets else None)
+        _upsert(
+            f"pkg:{package_id}",
+            ProposedToolCreation(
+                proposal_tool_id=f"install:{package_id}",
+                action="install_catalog_package",
+                name=str(pkg.name)[:160],
+                tool_type=ttype,  # type: ignore[arg-type]
+                description=str(pkg.description or "")[:1000],
+                reason=reason[:400],
+                risk_level=pkg.risk_level,
+                target_agent_ids=[agent_id],
+                catalog_package_id=package_id,
+                draft_config=dict(draft_config or {}),
+                requires_secret=pkg_requires_secret,
+                secret_hint=hint,
+                needs_setup=pkg_needs_setup,
+            ),
+            agent_id,
+        )
+        return True
+
+    # 1. Existing bindable tools already matched on AgentProposals
+    bound_types_by_agent: dict[str, set[str]] = {}
+    for detail in agent_proposals:
+        aid = detail.agent_id
+        for suggestion in detail.tools:
+            if suggestion.can_bind and suggestion.tool_id in catalog_tools:
+                tool_obj = catalog_tools[suggestion.tool_id]
+                _add_bind_existing(tool_obj, aid, suggestion.reason)
+                bound_types_by_agent.setdefault(aid, set()).add(str(tool_obj.type))
+
+    if no_external_tools:
+        return list(proposals_by_key.values())
+
+    # 2. Resolve Stage 3 missing_capabilities per agent
+    for agent_key, assignment in assignments.items():
+        agent_id = agent_ids_by_key.get(agent_key)
+        if not agent_id:
+            continue
+        for mc in assignment.missing_capabilities:
+            if mc.kind != "tool":
+                continue
+            cap = mc.requested_capability
+            human_reasons = {
+                "calculation": "Performs exact arithmetic and numeric calculations for this team.",
+                "data_formatting": "Formats results into clean structured tables, JSON, or Markdown.",
+                "text_stats": "Computes word, character, and text statistics accurately.",
+                "file_artifact": "Creates downloadable report and summary files for the user.",
+                "knowledge_graph": "Stores and retrieves structured entities across tasks.",
+                "sequential_thinking": "Supports structured step-by-step multi-stage analysis.",
+                "filesystem_workspace": "Reads and writes project files inside the approved workspace.",
+                "data_lookup": "Looks up structured reference records or external API data.",
+            }
+            reason = human_reasons.get(cap, f"Provides {cap.replace('_', ' ')} capability needed by this team.")[:400]
+            if cap == "calculation":
+                _add_builtin("calculator", agent_id, reason)
+            elif cap == "data_formatting":
+                _add_builtin("data_formatter", agent_id, reason)
+            elif cap == "text_stats":
+                _add_builtin("text_stats", agent_id, reason)
+            elif cap == "file_artifact":
+                _add_catalog_pkg("artifact-output", agent_id, reason)
+            elif cap == "knowledge_graph":
+                _add_catalog_pkg("mcp-memory", agent_id, reason)
+            elif cap == "sequential_thinking":
+                _add_catalog_pkg("mcp-sequential-thinking", agent_id, reason)
+            elif cap == "filesystem_workspace":
+                _add_catalog_pkg("filesystem-workspace", agent_id, reason)
+            elif cap == "data_lookup":
+                if _BRIEF_EXTERNAL_API_HINT_RE.search(brief):
+                    if safe_urls:
+                        url = safe_urls[0]
+                        needs_auth = bool(_AUTH_HINT_RE.search(brief))
+                        _upsert(
+                            f"http:{url}",
+                            ProposedToolCreation(
+                                proposal_tool_id=f"create:http_api:{len(proposals_by_key) + 1}",
+                                action="create_http_api",
+                                name="External Data API",
+                                tool_type="http_api",
+                                description=f"HTTPS API lookup for {cap}"[:1000],
+                                reason=reason,
+                                risk_level="external_network",
+                                target_agent_ids=[agent_id],
+                                draft_config={
+                                    "url": url,
+                                    "method": "GET",
+                                    "headers": {"Authorization": "Bearer {{secret}}"} if needs_auth else {},
+                                    "input_schema": {"type": "object", "properties": {}},
+                                    "output_handling": "json",
+                                    "timeout": 30,
+                                },
+                                requires_secret=needs_auth,
+                                secret_hint="API key or Bearer token for target API" if needs_auth else None,
+                                needs_setup=needs_auth,
+                                source_url=url,
+                            ),
+                            agent_id,
+                        )
+                    else:
+                        _add_catalog_pkg("web-api-request", agent_id, reason, needs_setup=True)
+                else:
+                    _add_builtin("local_data_lookup", agent_id, reason)
+
+    # 3. Resolve explicit AgentProposal.tool_need items not yet satisfied
+    for detail in agent_proposals:
+        need = detail.tool_need
+        if need is None:
+            continue
+        aid = detail.agent_id
+        if need.kind in bound_types_by_agent.get(aid, set()):
+            continue
+        context_text = f"{need.operation} {need.brief_excerpt} {brief}"
+        reason = f"Required {need.kind} tool for: {need.operation}"[:400]
+        if need.kind == "builtin":
+            if re.search(r"calc|math|arithmetic|คำนวณ|เครื่องคิดเลข|สูตรคำนวณ|คิดเลข|ต้นทุน|ผลรวม|เปอร์เซ็นต์", context_text, re.I):
+                _add_builtin("calculator", aid, reason)
+            elif re.search(r"format|table|json|markdown|จัดรูปแบบตาราง|แปลงข้อมูล", context_text, re.I):
+                _add_builtin("data_formatter", aid, reason)
+            elif re.search(r"text|word|count|stat|สถิติข้อความ|นับคำ|นับจำนวนคำ", context_text, re.I):
+                _add_builtin("text_stats", aid, reason)
+            else:
+                _add_builtin("local_data_lookup", aid, reason)
+        elif need.kind == "artifact":
+            if not _add_catalog_pkg("artifact-output", aid, reason):
+                _upsert(
+                    "artifact:default",
+                    ProposedToolCreation(
+                        proposal_tool_id="create:artifact:default",
+                        action="create_artifact",
+                        name="Artifact Output",
+                        tool_type="artifact",
+                        description="Create and update run-scoped artifacts.",
+                        reason=reason,
+                        risk_level="read_only",
+                        target_agent_ids=[aid],
+                        draft_config={},
+                    ),
+                    aid,
+                )
+        elif need.kind == "mcp":
+            if _FILESYSTEM_HINT_RE.search(context_text) and _add_catalog_pkg("filesystem-workspace", aid, reason):
+                continue
+            if re.search(r"memory|knowledge graph|entity graph|กราฟความรู้", context_text, re.I) and _add_catalog_pkg("mcp-memory", aid, reason):
+                continue
+            if _SEQ_THINKING_HINT_RE.search(context_text) and _add_catalog_pkg("mcp-sequential-thinking", aid, reason):
+                continue
+            if safe_urls:
+                url = safe_urls[0]
+                needs_auth = bool(_AUTH_HINT_RE.search(context_text))
+                _upsert(
+                    f"mcp_http:{url}",
+                    ProposedToolCreation(
+                        proposal_tool_id=f"create:mcp_http:{len(proposals_by_key) + 1}",
+                        action="create_streamable_http_mcp",
+                        name=f"MCP Server ({need.operation[:40]})"[:160],
+                        tool_type="mcp",
+                        description=f"Streamable HTTP MCP server for: {need.operation}"[:1000],
+                        reason=reason,
+                        risk_level="external_network",
+                        target_agent_ids=[aid],
+                        draft_config={
+                            "url": url,
+                            "headers": {"Authorization": "Bearer {{secret}}"} if needs_auth else {},
+                            "timeout": 30,
+                        },
+                        requires_secret=needs_auth,
+                        secret_hint="Bearer token for MCP endpoint" if needs_auth else None,
+                        needs_setup=needs_auth,
+                        source_url=url,
+                    ),
+                    aid,
+                )
+            else:
+                _add_catalog_pkg("generic-mcp-http", aid, reason, needs_setup=True)
+        elif need.kind == "http_api":
+            if _GITHUB_HINT_RE.search(context_text) and _add_catalog_pkg("github-account-api", aid, reason):
+                continue
+            if safe_urls:
+                url = safe_urls[0]
+                method = "POST" if _WRITE_METHOD_RE.search(need.operation) else "GET"
+                needs_auth = bool(_AUTH_HINT_RE.search(context_text))
+                _upsert(
+                    f"http:{method}:{url}",
+                    ProposedToolCreation(
+                        proposal_tool_id=f"create:http_api:{len(proposals_by_key) + 1}",
+                        action="create_http_api",
+                        name=f"HTTP API ({need.operation[:40]})"[:160],
+                        tool_type="http_api",
+                        description=f"HTTPS API tool for: {need.operation}"[:1000],
+                        reason=reason,
+                        risk_level="write" if method != "GET" else "external_network",
+                        target_agent_ids=[aid],
+                        draft_config={
+                            "url": url,
+                            "method": method,
+                            "headers": {"Authorization": "Bearer {{secret}}"} if needs_auth else {},
+                            "input_schema": {"type": "object", "properties": {}},
+                            "output_handling": "json",
+                            "timeout": 30,
+                        },
+                        requires_secret=needs_auth,
+                        secret_hint="API key or Bearer token for target API" if needs_auth else None,
+                        needs_setup=needs_auth,
+                        source_url=url,
+                    ),
+                    aid,
+                )
+            else:
+                _add_catalog_pkg(
+                    "web-api-request",
+                    aid,
+                    reason,
+                    needs_setup=True,
+                    requires_secret=bool(_AUTH_HINT_RE.search(context_text)),
+                    secret_hint="API key or Bearer token" if _AUTH_HINT_RE.search(context_text) else None,
+                )
+
+    # 4. Brief & Structured Specification Fallback (covers Thai & English briefs where
+    # Stage 2 omitted tool_need or paraphrased specialist prose generically).
+    expanded_brief = _expand_brief_for_tool_matching(brief)
+    specialist_ids = [
+        agent_ids_by_key[key]
+        for key, a in assignments.items()
+        if getattr(a, "role", None) == "specialist" and key in agent_ids_by_key
+    ]
+    if not specialist_ids and agent_proposals:
+        specialist_ids = [agent_proposals[-1].agent_id]
+    if specialist_ids:
+        def _best_specialist_for(pattern: re.Pattern[str]) -> str:
+            for key, a in assignments.items():
+                if getattr(a, "role", None) != "specialist" or key not in agent_ids_by_key:
+                    continue
+                hay = f"{getattr(a, 'agent_name', '')} {getattr(a, 'tool_decision_reason', '')}"
+                if pattern.search(hay):
+                    return agent_ids_by_key[key]
+            return specialist_ids[0]
+
+        if _BRIEF_CALC_HINT_RE.search(expanded_brief):
+            _add_builtin(
+                "calculator",
+                _best_specialist_for(_BRIEF_CALC_HINT_RE),
+                "Brief/specification explicitly requests arithmetic calculation or calculator tool support.",
+            )
+        if _BRIEF_ARTIFACT_HINT_RE.search(expanded_brief):
+            if not _add_catalog_pkg(
+                "artifact-output",
+                _best_specialist_for(_BRIEF_ARTIFACT_HINT_RE),
+                "Brief/specification explicitly requests file/artifact report generation.",
+            ):
+                _upsert(
+                    "artifact:default",
+                    ProposedToolCreation(
+                        proposal_tool_id="create:artifact:default",
+                        action="create_artifact",
+                        name="Artifact Output",
+                        tool_type="artifact",
+                        description="Create and update run-scoped artifacts.",
+                        reason="Brief/specification explicitly requests file/artifact report generation.",
+                        risk_level="read_only",
+                        target_agent_ids=[_best_specialist_for(_BRIEF_ARTIFACT_HINT_RE)],
+                        draft_config={},
+                    ),
+                    _best_specialist_for(_BRIEF_ARTIFACT_HINT_RE),
+                )
+        if _BRIEF_FORMATTER_HINT_RE.search(expanded_brief):
+            _add_builtin(
+                "data_formatter",
+                _best_specialist_for(_BRIEF_FORMATTER_HINT_RE),
+                "Brief/specification explicitly requests structured table or data formatting tool support.",
+            )
+        if _BRIEF_TEXT_STATS_HINT_RE.search(expanded_brief):
+            _add_builtin(
+                "text_stats",
+                _best_specialist_for(_BRIEF_TEXT_STATS_HINT_RE),
+                "Brief/specification explicitly requests text statistics or word count tool support.",
+            )
+        if _BRIEF_DATA_LOOKUP_HINT_RE.search(expanded_brief):
+            _add_builtin(
+                "local_data_lookup",
+                _best_specialist_for(_BRIEF_DATA_LOOKUP_HINT_RE),
+                "Brief/specification explicitly requests reference data lookup tool support.",
+            )
+        if _BRIEF_EXTERNAL_API_HINT_RE.search(expanded_brief):
+            target_aid = _best_specialist_for(_BRIEF_EXTERNAL_API_HINT_RE)
+            if safe_urls:
+                url = safe_urls[0]
+                needs_auth = bool(_AUTH_HINT_RE.search(expanded_brief))
+                method = "POST" if _WRITE_METHOD_RE.search(expanded_brief) else "GET"
+                _upsert(
+                    f"http:{method}:{url}",
+                    ProposedToolCreation(
+                        proposal_tool_id=f"create:http_api:{len(proposals_by_key) + 1}",
+                        action="create_http_api",
+                        name="External HTTP API",
+                        tool_type="http_api",
+                        description="HTTPS REST API connection requested by brief.",
+                        reason="Brief/specification explicitly requests external HTTPS API integration.",
+                        risk_level="write" if method != "GET" else "external_network",
+                        target_agent_ids=[target_aid],
+                        draft_config={
+                            "url": url,
+                            "method": method,
+                            "headers": {"Authorization": "Bearer {{secret}}"} if needs_auth else {},
+                            "input_schema": {"type": "object", "properties": {}},
+                            "output_handling": "json",
+                            "timeout": 30,
+                        },
+                        requires_secret=needs_auth,
+                        secret_hint="API key or Bearer token for target API" if needs_auth else None,
+                        needs_setup=needs_auth,
+                        source_url=url,
+                    ),
+                    target_aid,
+                )
+            elif not any(item.tool_type == "http_api" for item in proposals_by_key.values()):
+                _add_catalog_pkg(
+                    "web-api-request",
+                    target_aid,
+                    "Brief/specification explicitly requests external REST/HTTP API integration.",
+                    needs_setup=True,
+                    requires_secret=bool(_AUTH_HINT_RE.search(expanded_brief)),
+                    secret_hint="API key or Bearer token" if _AUTH_HINT_RE.search(expanded_brief) else None,
+                )
+        if _SEQ_THINKING_HINT_RE.search(expanded_brief):
+            _add_catalog_pkg(
+                "mcp-sequential-thinking",
+                _best_specialist_for(_SEQ_THINKING_HINT_RE),
+                "Brief explicitly requests structured multi-step / sequential thinking MCP support.",
+            )
+        if _KNOWLEDGE_GRAPH_HINT_RE.search(expanded_brief):
+            _add_catalog_pkg(
+                "mcp-memory",
+                _best_specialist_for(_KNOWLEDGE_GRAPH_HINT_RE),
+                "Brief explicitly requests knowledge graph / persistent memory MCP support.",
+            )
+        if _FILESYSTEM_HINT_RE.search(expanded_brief):
+            _add_catalog_pkg(
+                "filesystem-workspace",
+                _best_specialist_for(_FILESYSTEM_HINT_RE),
+                "Brief explicitly requests local workspace filesystem MCP operations.",
+            )
+
+    return list(proposals_by_key.values())
 
 
 # ---------------------------------------------------------------------------

@@ -127,6 +127,20 @@ class OllamaProvider(BaseProvider):
                     "function": {"name": fn_name, "arguments": fn_args if fn_args is not None else {}},
                 })
             text = field(message, "content") if message is not None else None
+            recovered_meta: dict[str, Any] = {}
+            if not calls and request.tools and fmt is None and isinstance(text, str):
+                from agenttree.tools.runtime import recover_text_tool_calls
+
+                allowed_names = {
+                    str(item.get("name"))
+                    for item in request.tools
+                    if isinstance(item, dict) and isinstance(item.get("name"), str) and item.get("name")
+                }
+                recovered = recover_text_tool_calls(text, allowed_names, prefix="ollama_text")
+                if recovered:
+                    calls = list(recovered)
+                    text = ""
+                    recovered_meta = {"recovered_text_tool_calls": len(recovered)}
             if calls:
                 return ProviderResponse(
                     content=(text or "").strip() if isinstance(text, str) else "",
@@ -135,6 +149,7 @@ class OllamaProvider(BaseProvider):
                     usage=usage,
                     finish_reason=finish,
                     tool_calls=tuple(calls),
+                    metadata=recovered_meta,
                 )
             return response(text, field(raw, "model") or model, self.name, usage,
                             request, raw, self._keep_raw, finish_reason=finish)

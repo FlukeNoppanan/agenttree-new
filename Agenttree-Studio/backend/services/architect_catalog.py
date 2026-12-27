@@ -12,7 +12,13 @@ from backend.models.provider import ProviderConnection, ProviderModel
 from backend.models.tool import ToolConnection
 from backend.providers.generation import provider_supports_tool_calling
 from backend.providers.http import url_targets_loopback
-from backend.schemas.architect import ArchitectCatalog, ArchitectModel, ArchitectTool
+from backend.schemas.architect import (
+    ArchitectCatalog,
+    ArchitectCatalogPackage,
+    ArchitectModel,
+    ArchitectTool,
+)
+from backend.schemas.tool import compute_tool_risk_level
 from backend.schemas.tree import AgentType, ValidationIssue
 from backend.services.auth_service import AuthService
 from backend.services.model_capabilities import RESERVED_TEST_MODELS, model_disallows_tools, supports_agent_role
@@ -76,26 +82,110 @@ def is_local_ollama(connection: ProviderConnection) -> bool:
         return False
 
 
+def _summarize_input_schema(schema: dict | None) -> str:
+    if not isinstance(schema, dict):
+        return ""
+    props = schema.get("properties")
+    if not isinstance(props, dict) or not props:
+        return ""
+    required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
+    parts: list[str] = []
+    for key, spec in list(props.items())[:10]:
+        if not isinstance(key, str):
+            continue
+        raw_type = spec.get("type", "any") if isinstance(spec, dict) else "any"
+        if isinstance(raw_type, list):
+            raw_type = "|".join(str(item) for item in raw_type)
+        star = "*" if key in required else ""
+        parts.append(f"{key}:{raw_type}{star}")
+    return sanitize_value(", ".join(parts))[:240]
+
+
 def tool_summary(tool: ToolConnection) -> ArchitectTool | None:
+    config = tool.config_json or {}
     capabilities = [tool.tool_type]
+    schema_summary = ""
     if tool.tool_type == "mcp":
-        selected = [item.get("name") for item in tool.discovered_tools_json or []
-                    if isinstance(item, dict) and item.get("selected") is True and isinstance(item.get("name"), str)]
-        if not selected:
+        selected_items = [
+            item for item in (tool.discovered_tools_json or [])
+            if isinstance(item, dict) and item.get("selected") is True and isinstance(item.get("name"), str)
+        ]
+        if not selected_items:
             return None
-        capabilities.extend(sanitize_value(name[:100]) for name in selected[:8])
+        capabilities.extend(sanitize_value(item["name"][:100]) for item in selected_items[:8])
+        schema_parts = [
+            f"{item['name']}({_summarize_input_schema(item.get('input_schema'))})"
+            for item in selected_items[:4]
+            if _summarize_input_schema(item.get("input_schema"))
+        ]
+        schema_summary = "; ".join(schema_parts)[:240]
     elif tool.tool_type == "builtin":
-        builtin_kind = (tool.config_json or {}).get("builtin_kind")
+        from backend.tools.builtin import BUILTIN_SPECS
+
+        builtin_kind = config.get("builtin_kind")
         if isinstance(builtin_kind, str) and builtin_kind.strip():
-            capabilities.append(sanitize_value(builtin_kind.strip()[:100]))
-    return ArchitectTool(id=tool.id, name=sanitize_value(tool.name), type=tool.tool_type,
-                         capabilities=capabilities)
+            kind = builtin_kind.strip()[:100]
+            capabilities.append(sanitize_value(kind))
+            spec = BUILTIN_SPECS.get(kind)
+            if spec and isinstance(spec.get("input_schema"), dict):
+                schema_summary = _summarize_input_schema(spec["input_schema"])
+    elif tool.tool_type == "http_api":
+        method = str(config.get("method", "GET")).upper()
+        if method:
+            capabilities.append(method.lower())
+        schema_summary = _summarize_input_schema(config.get("input_schema"))
+    catalog_pkg = config.get("catalog_package_id")
+    risk = compute_tool_risk_level(tool.tool_type, config, tool.transport_type).value
+    return ArchitectTool(
+        id=tool.id,
+        name=sanitize_value(tool.name),
+        type=tool.tool_type,
+        capabilities=capabilities,
+        description=sanitize_value((tool.description or "")[:240]),
+        input_schema_summary=schema_summary,
+        catalog_package_id=str(catalog_pkg) if isinstance(catalog_pkg, str) and catalog_pkg else None,
+        risk_level=risk,
+    )
+
+
+def installable_catalog_packages() -> list[ArchitectCatalogPackage]:
+    from backend.schemas.template import ToolPackageStatus
+    from backend.tools.catalog import TOOL_PACKAGES
+
+    packages: list[ArchitectCatalogPackage] = []
+    for item in TOOL_PACKAGES:
+        status = item.get("status")
+        if status not in {ToolPackageStatus.READY, ToolPackageStatus.SETUP_REQUIRED}:
+            continue
+        tool_type = item.get("tool_type")
+        if not tool_type:
+            continue
+        transport = item.get("transport_type")
+        pkg_id = str(item["id"])
+        risk = compute_tool_risk_level(
+            str(tool_type),
+            {"catalog_package_id": pkg_id},
+            str(transport) if transport else None,
+        ).value
+        packages.append(ArchitectCatalogPackage(
+            id=pkg_id,
+            name=str(item.get("name") or pkg_id),
+            description=str(item.get("description") or "")[:300],
+            tool_type=str(tool_type),
+            transport_type=str(transport) if transport else None,
+            status=status.value if hasattr(status, "value") else str(status),
+            one_click=bool(item.get("one_click", False)),
+            operations=[str(op) for op in (item.get("operations") or [])[:6]],
+            required_secrets=[str(sec) for sec in (item.get("required_secrets") or [])[:4]],
+            risk_level=risk,
+        ))
+    return packages
 
 
 def available_catalog(database: Session, user: User) -> ArchitectCatalog:
     can_view_models = AuthService.has_permission(user, "manage_providers_models")
     can_view_tools = AuthService.has_permission(user, "manage_tools_mcp")
-    models, tools = [], []
+    models, tools, packages = [], [], []
     if can_view_models:
         rows = database.scalars(select(ProviderModel).join(ProviderModel.provider_connection).options(
             joinedload(ProviderModel.provider_connection),
@@ -117,7 +207,14 @@ def available_catalog(database: Session, user: User) -> ArchitectCatalog:
             ToolConnection.enabled.is_(True), ToolConnection.status == "connected",
         ).order_by(ToolConnection.name, ToolConnection.id))
         tools = [summary for row in rows if (summary := tool_summary(row)) is not None]
-    return ArchitectCatalog(models=models, tools=tools, can_view_models=can_view_models, can_view_tools=can_view_tools)
+        packages = installable_catalog_packages()
+    return ArchitectCatalog(
+        models=models,
+        tools=tools,
+        can_view_models=can_view_models,
+        can_view_tools=can_view_tools,
+        installable_packages=packages,
+    )
 
 
 def matches_model(model: ArchitectModel, role: AgentType | str, *, tools: bool, streaming: bool) -> bool:
@@ -158,6 +255,7 @@ def activation_issues(database: Session, version, user: User | None) -> list[Val
             assignments.setdefault(assignment.agent_config_id, set()).add(kind)
     root = next((agent for agent in version.agents if agent.agent_type == "root"), None)
     streaming_enabled = root is not None and bool((root.settings_json or {}).get("provider_streaming", True))
+    provisioned_agents = set(provenance.get("provisioned_tool_agent_ids") or [])
     for agent in version.agents:
         flags = requirements.get(agent.id, {})
         assigned_types = assignments.get(agent.id, set())
@@ -167,10 +265,21 @@ def activation_issues(database: Session, version, user: User | None) -> list[Val
         if model is None or agent.agent_type not in model.roles:
             issues.append(ValidationIssue(step="architect", code="architect_model_incompatible", agent_id=agent.id,
                 message=f"{agent.name} needs an authorized model qualified for its {agent.agent_type} role."))
-        elif not matches_model(model, agent.agent_type, tools=tools, streaming=streaming):
-            missing = "Tool calling" if tools and model.tools != "supported" else "streaming"
-            issues.append(ValidationIssue(step="architect", code="architect_model_feature_required", agent_id=agent.id,
-                message=f"{agent.name}'s model lacks verified {missing}. Choose a compatible model or revise the operation."))
+        else:
+            # When the user explicitly approved provisioning & binding tools on a
+            # tool-capable provider (e.g. local Ollama where tool_calling is "unknown"
+            # rather than "unsupported"), accept non-unsupported models consistently
+            # with RuntimeBuilder._validate_provider.
+            tools_ok = (
+                not tools
+                or model.tools == "supported"
+                or (agent.id in provisioned_agents and model.tools != "unsupported")
+            )
+            streaming_ok = not streaming or model.streaming == "supported"
+            if not (tools_ok and streaming_ok):
+                missing = "Tool calling" if not tools_ok else "streaming"
+                issues.append(ValidationIssue(step="architect", code="architect_model_feature_required", agent_id=agent.id,
+                    message=f"{agent.name}'s model lacks verified {missing}. Choose a compatible model or revise the operation."))
         required_kind = (flags.get("tool_need") or {}).get("kind")
         if flags.get("tools") and (not assigned_types or required_kind and required_kind not in assigned_types):
             description = {

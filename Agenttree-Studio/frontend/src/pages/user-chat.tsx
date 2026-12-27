@@ -17,7 +17,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { Link, useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { Plus, Copy, ArrowUp, Square, X, Paperclip, Search, Info, FileText, FileSpreadsheet, Image as ImageIcon, Globe, ListTree, Sparkles, ArrowUpRight, ArrowDown, Ellipsis, SlidersHorizontal, Bot, PanelRight, History, Users, Gauge, ShieldCheck, BookOpen } from "lucide-react"
-import { api, ApiError, type ExecutionMode, type ChatSession, type ChatHistory, type ChatUpload, type LiveEvent, type AssistantModels, type ClarificationAnswer, type TeamLifecycle, type TeamLifecycleScope, type AssistantTurn, type ArchitectKnowledge } from "@/lib/api"
+import { api, ApiError, type ExecutionMode, type ChatSession, type ChatHistory, type ChatUpload, type LiveEvent, type AssistantModels, type ClarificationAnswer, type LifecycleApproval, type TeamLifecycle, type TeamLifecycleScope, type AssistantTurn, type ArchitectKnowledge } from "@/lib/api"
 import { useWorkspaceCatalog } from "@/lib/workspace"
 import { ChatDictation } from "@/components/chat-dictation"
 import { ChatUploads } from "@/components/chat-uploads"
@@ -473,7 +473,7 @@ export function UserChatPage() {
   const snapshot=await api.authorizeTeamLifecycle(sessionId,{...scope,requirement_version:version,request_id:lifecycleSubmission.current.id})
   if(current===epoch.current) applyLifecycle(snapshot)
  }
- async function changeLifecycle(action:"approve"|"execute"|"cancel"|"retry", approval?:{proposal_id:string;execute:boolean}, research=false, disableKnowledge=false) {
+ async function changeLifecycle(action:"approve"|"execute"|"cancel"|"retry", approval?:LifecycleApproval, research=false, disableKnowledge=false) {
   if(!sessionId||!lifecycleId) throw new Error("Lifecycle unavailable")
   const current=epoch.current
   const key=JSON.stringify([sessionId,lifecycleId,session?.lifecycle?.run_id,research,disableKnowledge])
@@ -794,6 +794,7 @@ export function UserChatPage() {
            version={assistantState?.requirements?.version} boundTeam={Boolean(session.tree_id)} privateFiles={Boolean(assistantState?.local_only)}
            ready={Boolean(assistantState?.requirements?.status==="ready" && ["TEAM_REQUIRED","REQUIREMENTS_READY"].includes(assistantState.state))}
            mode={mode} busy={busy} lifecycle={session.lifecycle} authorize={authorizeTeam} update={changeLifecycle}
+           preferredModelId={preferredModel || undefined}
            preferences={{approval:approvalPreference,knowledge:learningPreference}}
            canCreate={Boolean(user?.is_admin || (user?.permissions?.includes("manage_trees_agents") && user?.permissions?.includes("manage_providers_models")))}/>}
          {sending&&!runId&&!assistantTurnId&&<ChatProgressStatus state="sending"/>}

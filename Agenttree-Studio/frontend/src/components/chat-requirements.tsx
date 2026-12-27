@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { ClarificationAnswer, ConversationState } from "@/lib/api"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 
 export function ChatRequirements({ state, busy, submit }: {
@@ -26,6 +27,22 @@ export function ChatRequirements({ state, busy, submit }: {
     {teamNeeded && <p>{t(`assistantChat.reasons.${state.requirements?.reason}`)}</p>}
     {specification.objective && <p>{specification.objective}</p>}
     {specification.deliverables.length > 0 && <ul>{specification.deliverables.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+    {specification.capabilities.length > 0 && (
+      <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label={t("assistantChat.fields.capabilities")}>
+        <span className="text-xs font-medium text-muted-foreground">{t("assistantChat.fields.capabilities")}:</span>
+        {specification.capabilities.map((cap, index) => (
+          <Badge key={`cap-${index}`} variant="secondary" className="text-[11px]">{cap}</Badge>
+        ))}
+      </div>
+    )}
+    {specification.tools.length > 0 && (
+      <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label={t("assistantChat.fields.tools")}>
+        <span className="text-xs font-medium text-muted-foreground">{t("assistantChat.fields.tools")}:</span>
+        {specification.tools.map((tool, index) => (
+          <Badge key={`tool-${index}`} variant="info" className="text-[11px]">{tool}</Badge>
+        ))}
+      </div>
+    )}
     {specification.conflicts.map((conflict, index) => <p key={index}>{conflict}</p>)}
     {specification.unresolved_assumptions.length > 0 && <>
       <h3>{t("assistantChat.assumptions")}</h3>

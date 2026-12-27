@@ -66,13 +66,80 @@ _QUERY_STOPWORDS = frozenset({
     "and", "the", "for", "with", "from", "into", "that", "this", "official", "guidelines",
     "best", "practices", "reference", "architecture", "validation", "review", "criteria",
     "design", "responsibilities", "methodology", "standards", "research", "study", "technical",
-    "guide", "framework", "system", "team", "agent", "agents", "using",
+    "guide", "framework", "system", "team", "teams", "agent", "agents", "using",
     "required", "requirement", "requirements", "must", "should", "include", "including", "provide", "ensure",
     "deliver", "build", "create", "test", "tests", "evidence", "please", "need", "general", "unknown",
-    "workflow", "roles", "monitoring", "protocol", "scientific", "quality", "assessment", "documentation",
+    "workflow", "roles", "role", "monitoring", "protocol", "scientific", "quality", "assessment", "documentation",
     "verify", "verifies", "confirm", "show", "explain",
     "are", "was", "will", "can", "which", "when", "where", "have", "has", "each", "all",
+    "root", "manager", "specialist", "specialists", "architect", "agenttree", "ollama", "local", "cloud",
+    "model", "models", "orchestration", "multi-agent", "multiagent", "cto", "ctos", "define", "defined",
+    "specify", "consists", "composition", "structure", "three", "exactly", "name", "named", "public",
+    "sources", "runtime", "execution", "deliverable", "format", "constraints", "operational", "contract",
+    "capability", "capabilities", "team_structure", "runtime_requirement", "output_contract", "domain_knowledge",
+    "dot-sleep", "dot_sleep", "dot-long", "dot_long", "fix-verify", "fix_verify", "final-fix", "final_fix", "e2e-fix", "e2e_fix",
+    "three-role", "four-role", "five-role", "recommendations", "recommendation", "implementation", "actual",
+    "public-reference", "evidence-based", "checklist", "academic", "expert",
 })
+
+_QUERY_BRACKET_TAG_RE = re.compile(r"\[[A-Za-z0-9][A-Za-z0-9_\- ]{1,40}\]")
+_QUERY_TEST_CODE_RE = re.compile(r"\b(?:QA|TEST|RUN|CASE|BENCH|CHK|E2E)[-_]\d+(?:[-_][A-Za-z0-9]+)*\b", re.I)
+_QUERY_META_LEAK_RE = re.compile(
+    r"(?:\[[A-Za-z0-9_\- ]{2,40}\]|"
+    r"\b(?:QA|TEST|RUN|CASE|BENCH|CHK|E2E)[-_]\d+(?:[-_][A-Za-z0-9]+)*\b|"
+    r"\b(?:agenttree|dot[-_ ]?sleep|dot[-_ ]?long|fix[-_ ]?verify|final[-_ ]?fix|e2e[-_ ]?fix|"
+    r"team_structure|runtime_requirement|output_contract|domain_knowledge|"
+    r"multi[- ]?agent\s+orchestration|ai\s+team\s+(?:design|evaluation)|"
+    r"team\s+evaluation|for\s+ctos?|\bctos?\b|root\s+manager\s+specialist|root\s+management\s+app|"
+    r"three[- ]role|four[- ]role|five[- ]role|general\s+recommendations?\s+only|recommendations?\s+only|"
+    r"no\s+actual\s+implementation|local\s+ollama(?:\s+models?)?|ollama\s+models?)\b|"
+    r"ออกแบบทีม|จัดทำเช็กลิสต์จากหลักฐานสาธารณะ|อ้างอิงแหล่งวิชาการหรือหน่วยงานรัฐ|เน้นคำแนะนำทั่วไป|ไม่ลงมือปฏิบัติจริง)",
+    re.I,
+)
+_QUERY_STRIP_META_PHRASES_RE = re.compile(
+    r"(?:\[[A-Za-z0-9_\- ]{2,40}\]|"
+    r"\b(?:QA|TEST|RUN|CASE|BENCH|CHK|E2E)[-_]\d+(?:[-_][A-Za-z0-9]+)*\b|"
+    r"design\s+an?\s+(?:(?:three|four|five|six|\d+)[- ]role\s+)?(?:expert\s+)?team(?:\s+of\s+\d+\s*\w*)?\s+to\s+(?:produce|create|build|develop|prepare)\s+(?:an?\s+)?(?:evidence[- ]based\s+)?(?:public[- ]reference\s+)?(?:checklist|guide|report|framework|plan)\s+(?:for|on|about)\s*|"
+    r"ออกแบบทีมผู้เชี่ยวชาญ(?:\s*\d+\s*(?:คน|ตัว|บทบาท))?(?:\s*เพื่อ(?:จัดทำ|สร้าง|วางแผน)(?:เช็กลิสต์|คู่มือ|รายงาน|แนวทาง)(?:จากหลักฐานสาธารณะ)?(?:\s*(?:เรื่อง|เกี่ยวกับ|สำหรับ))?)?|"
+    r"จัดทำเช็กลิสต์จากหลักฐานสาธารณะ(?:\s*(?:เรื่อง|เกี่ยวกับ|สำหรับ))?|"
+    r"use\s+official\s+or\s+academic\s+sources?(?:\s*,?\s*general\s+recommendations?\s+only)?|"
+    r"general\s+recommendations?\s+only|recommendations?\s+only|no\s+actual\s+implementation|"
+    r"อ้างอิงแหล่ง(?:วิชาการ|ข้อมูล)(?:หรือหน่วยงานรัฐ)?|เน้นคำแนะนำทั่วไป|ไม่ลงมือปฏิบัติจริง|"
+    r"\b(?:agenttree|dot[-_ ]?sleep|dot[-_ ]?long|fix[-_ ]?verify|final[-_ ]?fix|e2e[-_ ]?fix|"
+    r"team_structure|runtime_requirement|output_contract|domain_knowledge|multi[- ]?agent|orchestration|"
+    r"ai\s+team|team\s+evaluation|for\s+ctos?|ctos?|local\s+ollama|ollama|root\s+manager\s+specialist|"
+    r"three[- ]role|four[- ]role|five[- ]role)\b|"
+    r"\b(?:architect)\s*\d*\b)",
+    re.I,
+)
+# Standalone internal role tokens that should be stripped unless part of a legitimate domain phrase
+# (e.g., "password manager", "plant root", "root canal", "root cause").
+_PROTECTED_ROLE_PHRASE_RE = re.compile(
+    r"\b(?:password\s+manager|package\s+manager|window\s+manager|plant\s+root|tree\s+root|"
+    r"root\s+cause|root\s+canal|root\s+zone|root\s+system|square\s+root)\b",
+    re.I,
+)
+_STANDALONE_ROLE_RE = re.compile(r"\b(?:root|manager|specialist|specialists)\b", re.I)
+
+
+def sanitize_search_query(value: str, limit: int = 160) -> str:
+    """Deterministically strip AgentTree orchestration/meta terms and test tags from outbound search queries."""
+    text = _QUERY_BRACKET_TAG_RE.sub(" ", value or "")
+    text = _QUERY_STRIP_META_PHRASES_RE.sub(" ", text)
+    # Protect legitimate domain phrases containing 'root' or 'manager' before stripping AgentTree role words
+    placeholders: list[tuple[str, str]] = []
+
+    def _stash(match: re.Match[str]) -> str:
+        token = f"__DOMPHRASE{len(placeholders)}__"
+        placeholders.append((token, match.group(0)))
+        return token
+
+    text = _PROTECTED_ROLE_PHRASE_RE.sub(_stash, text)
+    text = _STANDALONE_ROLE_RE.sub(" ", text)
+    for token, original in placeholders:
+        text = text.replace(token, original)
+    cleaned = " ".join(text.split()).strip()
+    return private_text(cleaned, limit).strip()
 
 
 class ResearchPlan(Contract):
@@ -261,7 +328,8 @@ def resolve_research_budget(
 
 
 def _clean_phrase(value: str, limit: int = 120) -> str:
-    cleaned = re.sub(r"[^\w\s\-\u0e00-\u0e7f]", " ", value or "")
+    base = sanitize_search_query(value or "", limit=limit + 40)
+    cleaned = re.sub(r"[^\w\s\-\u0e00-\u0e7f]", " ", base)
     cleaned = " ".join(cleaned.split())
     return cleaned[:limit].strip()
 
@@ -328,13 +396,29 @@ def _concept_seeds(req: Any, intent: dict[str, Any] | None) -> list[str]:
         grounded.append(fallback)
     grounded.sort(key=lambda seed: -len(_topic_terms(seed) & relevant))
     references = re.findall(r"\b(?:IETF|NIST|ISO|RFC\s*\d+|IEEE|NASA)\b", anchor)
-    if intent and intent.get("classification_source") == "learning_model" and not references:
-        # Prefer technical search concepts over translated copies of the brief.
-        # The dispatch validator still checks domain alignment and privacy.
-        model_phrases = [_clean_phrase(term, 80) for term in getattr(req, "search_concepts", ())]
-        model_phrases = [phrase for phrase in model_phrases if len(_topic_terms(phrase)) >= 2]
-        if model_phrases:
-            return list(dict.fromkeys([*model_phrases, *grounded, *seeds]))
+    has_non_ascii_desc = bool(re.search(r"[^\x00-\x7f]", anchor))
+    raw_english_sources: list[str] = list(getattr(req, "search_concepts", ()) or ())
+    if isinstance(intent, dict):
+        pd = intent.get("primary_domain")
+        if isinstance(pd, dict):
+            raw_english_sources.extend(str(t) for t in (pd.get("search_concepts") or ()))
+        for sd in (intent.get("secondary_domains") or ()):
+            if isinstance(sd, dict) and sd.get("domain_name") == req.domain:
+                raw_english_sources.extend(str(t) for t in (sd.get("search_concepts") or ()))
+    english_concepts = [
+        _clean_phrase(term, 80)
+        for term in raw_english_sources
+        if re.search(r"[A-Za-z]", str(term)) and not re.search(r"[\u0e00-\u0e7f]", str(term))
+    ]
+    english_concepts = list(dict.fromkeys(phrase for phrase in english_concepts if len(_topic_terms(phrase)) >= 2))
+    if english_concepts and (
+        (intent and intent.get("classification_source") == "learning_model" and not references)
+        or (has_non_ascii_desc and not references)
+    ):
+        # Prefer authoritative English technical search concepts over raw Thai brief fragments
+        # or translated copies. The dispatch validator still checks domain alignment and privacy.
+        clean_non_thai_seeds = [s for s in seeds if s and not re.search(r"[\u0e00-\u0e7f]", s)]
+        return list(dict.fromkeys([*english_concepts, *clean_non_thai_seeds, *grounded, *seeds]))
     if references and grounded:
         grounded.insert(0, " ".join(dict.fromkeys([*grounded[0].split(), *references]))[:120])
     return list(dict.fromkeys(seed for seed in [*grounded, *seeds] if seed))
@@ -400,10 +484,12 @@ def build_research_plan(
             source_seed = " ".join(latin[:7])
 
     # Distinct progressive strategies (Part 5.4 Query Reformulation)
+    # Never append English "documentation" to a raw Thai/non-ASCII fragment; prefer clean technical suffix.
+    initial_suffix = "guidelines standards" if re.search(r"[\u0e00-\u0e7f]", primary_seed) else "documentation"
     strategies: list[tuple[str, str, str]] = [
         (
             "initial_targeted",
-            f"{primary_seed} documentation",
+            f"{primary_seed} {initial_suffix}".strip(),
             f"Targeted initial search for '{getattr(req, 'title', req.topic)}' using core domain concepts.",
         ),
         (
@@ -448,12 +534,12 @@ def build_research_plan(
     for offset in range(len(strategies)):
         idx = (chosen_idx + offset) % len(strategies)
         sname, raw_q, sreason = strategies[idx]
-        q_clean = private_text(" ".join(raw_q.split()), 160).strip()
+        q_clean = sanitize_search_query(" ".join(raw_q.split()), 160)
         if q_clean and q_clean not in tried:
             candidates.append((sname, q_clean, sreason))
     if not candidates:
         sname, raw_q, sreason = strategies[chosen_idx]
-        candidates.append((sname, private_text(" ".join(raw_q.split()), 160).strip(), sreason))
+        candidates.append((sname, sanitize_search_query(" ".join(raw_q.split()), 160), sreason))
 
     best_strategy, best_query, best_reason = candidates[0]
     alternatives = [q for _, q, _ in candidates[1:4]]
@@ -503,6 +589,22 @@ def validate_search_query(
         return QueryValidationDecision(valid=False, query=q, reason="Query is empty or too short.", rejection_code="empty_query")
     if private_text(q, 160) != q or "[redacted]" in q.casefold():
         return QueryValidationDecision(valid=False, query="[redacted]", reason="Search terms contain private data.", rejection_code="private_query")
+
+    if _QUERY_META_LEAK_RE.search(q):
+        return QueryValidationDecision(
+            valid=False,
+            query=q,
+            reason=f"Query '{q}' contains internal team-orchestration or harness meta terms.",
+            rejection_code="meta_team_leak",
+        )
+    q_without_protected = _PROTECTED_ROLE_PHRASE_RE.sub(" ", q)
+    if _STANDALONE_ROLE_RE.search(q_without_protected):
+        return QueryValidationDecision(
+            valid=False,
+            query=q,
+            reason=f"Query '{q}' leaks internal AgentTree role terms (root/manager/specialist).",
+            rejection_code="meta_team_leak",
+        )
 
     tried = already_queried or set()
     if q in tried:

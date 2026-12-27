@@ -37,11 +37,15 @@ frontend/dist/
 *.pfx
 .aws/
 
-# Local reports, logs, traces, and temporary files
+# Local reports, logs, traces, screenshots, and temporary files
 /reports/
+reports/
 /audit_report.md
+**/dot_*screenshots/
 *.jsonl
 /tmp/
+tmp_*
+*.bak
 *.log
 
 # Local databases, runtime data, and release artifacts
@@ -51,6 +55,10 @@ frontend/dist/
 *.sqlite3-*
 data/
 .release/
+!Agenttree-Studio/.release/
+!Agenttree-Studio/.release/core/
+!Agenttree-Studio/.release/core/agenttree-0.2.3rc3-py3-none-any.whl
+!Agenttree-Studio/.release/core/SHA256SUMS
 Agenttree-Studio/workspace/*
 !Agenttree-Studio/workspace/.gitkeep
 

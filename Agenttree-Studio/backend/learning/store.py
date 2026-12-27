@@ -253,14 +253,23 @@ def _version_blueprint(tree, version):
         {"root": 0, "manager": 1, "specialist": 2}.get(agent.agent_type, 3), agent.id,
     ))[:12]
     positions = {agent.id: str(i) for i, agent in enumerate(selected)}
-    external = {binding.agent_config_id for binding in version.tool_assignments}
+    agent_tool_kind: dict[str, str] = {}
+    for binding in version.tool_assignments:
+        conn = getattr(binding, "tool_connection", None)
+        identity = getattr(binding, "tool_identity_json", None) or {}
+        kind = (
+            getattr(conn, "tool_type", None)
+            or identity.get("resource_type")
+            or "http_api"
+        )
+        agent_tool_kind.setdefault(binding.agent_config_id, str(kind))
     return {
         "title": private_text(tree.name, 160), "summary": private_text(tree.description, 400),
         "agents": [
             {"key": positions[agent.id], "parent": positions.get(agent.parent_agent_id),
              "role": agent.agent_type, "name": private_text(agent.name, 120), "responsibilities": [private_text(agent.description, 300)],
              "capabilities": [private_text(value, 100) for value in agent.capabilities_json[:8]],
-             "tool_kind": "http_api" if agent.id in external else None}
+             "tool_kind": agent_tool_kind.get(agent.id)}
             for agent in selected
         ],
     }

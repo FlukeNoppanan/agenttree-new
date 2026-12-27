@@ -650,7 +650,17 @@ def team_status(session_id: str, lifecycle_id: UUID, request: Request, database:
 def approve_team(session_id: str, lifecycle_id: UUID, payload: LifecycleApproval, request: Request,
                  database: Session = Depends(get_db)):
     _, record = _owned_lifecycle(database, current_user(request, database), session_id, lifecycle_id)
-    return team_lifecycle.snapshot(database, team_lifecycle.approve(database, record, str(payload.proposal_id), payload.execute))
+    return team_lifecycle.snapshot(
+        database,
+        team_lifecycle.approve(
+            database,
+            record,
+            str(payload.proposal_id),
+            payload.execute,
+            approved_tool_creations=payload.approved_tool_creations,
+            approved_tool_bindings=payload.approved_tool_bindings,
+        ),
+    )
 
 
 @router.post("/{session_id}/lifecycle/{lifecycle_id}/execute", status_code=202)

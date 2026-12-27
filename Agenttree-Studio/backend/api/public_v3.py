@@ -3,6 +3,7 @@
 import asyncio
 import re
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import anyio
@@ -158,15 +159,20 @@ class ModelPage(BaseModel):
 
 
 class BlueprintAgent(BaseModel):
+    id: str | None = None
     name: str
     role: str
     model: str | None = None
+    tools: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class Blueprint(BaseModel):
     id: UUID | None = None
     name: str | None = None
     agents: list[BlueprintAgent]
+    proposed_tools: list[dict[str, Any]] = Field(default_factory=list)
+    missing_capabilities: list[dict[str, Any]] = Field(default_factory=list)
+    provisioning_summary: dict[str, Any] | None = None
 
 
 class Lifecycle(BaseModel):
@@ -438,7 +444,17 @@ def approve(conversation_id: UUID, lifecycle_id: UUID, payload: LifecycleApprova
     scopes = ["team:approve"] + (["team:execute"] if payload.execute else [])
     user, token = access(request, db, READ, WRITE, *scopes)
     _, record = lifecycle_for(db, user, conversation_id, lifecycle_id, token=token)
-    return team_lifecycle.snapshot(db, team_lifecycle.approve(db, record, str(payload.proposal_id), payload.execute))
+    return team_lifecycle.snapshot(
+        db,
+        team_lifecycle.approve(
+            db,
+            record,
+            str(payload.proposal_id),
+            payload.execute,
+            approved_tool_creations=payload.approved_tool_creations,
+            approved_tool_bindings=payload.approved_tool_bindings,
+        ),
+    )
 
 
 @router.post("/conversations/{conversation_id}/lifecycle/{lifecycle_id}/execute", response_model=Lifecycle, status_code=202)

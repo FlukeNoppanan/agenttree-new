@@ -4,8 +4,8 @@ Hierarchical Multi-Agent Orchestration Platform (`Root → Manager → Specialis
 
 ## Repository Structure
 
-- **[`Agenttree Core/`](Agenttree%20Core/)** (`v0.2.3rc3`) — Python SDK and domain-agnostic hierarchical multi-agent orchestration framework featuring capability-based routing, bounded review/revision loops, dependency scheduling, context budgeting, provider failover/traffic governance, and Tool/MCP runtime.
-- **[`Agenttree-Studio/`](Agenttree-Studio/)** (`v0.1.0`) — Full-stack FastAPI + React/TypeScript web application featuring Chat-First Workspace, Primary Assistant, AI Team Architect, Visual Builder, Guided Wizard, Provider/Model Qualification, Self-Learning Center (AKAA/RKSA + pluggable SearXNG/Brave Search), PostgreSQL + pgvector migrations, and Public APIs `v1` / `v2` / `v3`.
+- **[`Agenttree Core/`](Agenttree%20Core/)** (`v0.2.3rc3`) — Python SDK and domain-agnostic hierarchical multi-agent orchestration framework featuring capability-based routing, bounded review/revision loops, dependency scheduling, context budgeting, provider failover/traffic governance, SSRF-hardened Streamable HTTP MCP transport, and fail-closed text-encoded tool-call recovery.
+- **[`Agenttree-Studio/`](Agenttree-Studio/)** (`v0.1.0`) — Full-stack FastAPI + React/TypeScript web application featuring Chat-First Workspace, Primary Assistant, Standalone & Chat AI Team Architect, **Auto-Create & Bind Tool** provisioning (Built-in, Artifact, Managed MCP, SSRF-checked HTTPS API / Streamable HTTP MCP), **Adaptive Learning Engine (AKAA/RKSA)** with pluggable SearXNG / Brave Search, Local Ollama stability hardening, Visual Builder, Provider/Model Qualification, PostgreSQL + pgvector migrations, and Public APIs `v1` / `v2` / `v3`.
 
 ## Quick Start
 
@@ -16,6 +16,8 @@ cd Agenttree-Studio
 cp .env.example .env
 # Edit .env with your encryption key, database password, and optional provider keys
 docker compose up -d --build
+# Or with SearXNG web research enabled for Adaptive Learning:
+# docker compose -f compose.yaml -f compose.learning.yaml up -d --build
 ```
 
 - Frontend UI: `http://127.0.0.1:5173`

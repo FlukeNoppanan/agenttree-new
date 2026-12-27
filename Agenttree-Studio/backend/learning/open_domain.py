@@ -261,7 +261,145 @@ _DISCIPLINE_CUES: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...], tuple[
         ("clinical monitoring standards", "patient safety triage", "biomedical validation"),
         ("network_infrastructure", "enterprise_it_networking"),
     ),
+    (
+        "water_infrastructure_engineering",
+        "Rainwater Harvesting & Building Water Engineering",
+        (
+            "rainwater harvesting", "rainwater", "stormwater", "catchment", "cistern", "first-flush",
+            "greywater", "building water", "drainage engineering", "water storage", "water filtration",
+            "เก็บน้ำฝน", "ระบบเก็บน้ำฝน", "กักเก็บน้ำฝน", "ระบายน้ำฝน", "น้ำฝนของอาคาร", "วิศวกรรมสาธารณะ", "ระบบน้ำอาคาร",
+        ),
+        ("rainwater harvesting building engineering design", "rainwater catchment filtration storage standards", "rainwater harvesting maintenance guidelines"),
+        ("network_infrastructure", "enterprise_it_networking", "software_deployment"),
+    ),
+    (
+        "urban_climate_mitigation",
+        "Urban Heat Mitigation & Microclimate Planning",
+        (
+            "urban heat", "heat island", "heat mitigation", "urban cooling", "urban shade", "cool roof",
+            "cool pavement", "urban canopy", "heat stress", "thermal comfort", "microclimate",
+            "เกาะความร้อน", "ลดความร้อนในเมือง", "ความร้อนในเมือง", "ร่มเงาในเมือง", "พื้นที่สีเขียวในเมือง", "บรรเทาความร้อน",
+        ),
+        ("urban heat island mitigation strategies", "urban cooling shade canopy standards", "urban heat mitigation EPA WMO guidelines"),
+        ("network_infrastructure", "enterprise_it_networking", "software_deployment"),
+    ),
+    (
+        "cybersecurity_identity",
+        "Defensive Cybersecurity & Password Hygiene",
+        (
+            "password hygiene", "password policy", "passphrase", "multi-factor authentication", "mfa",
+            "credential hygiene", "authentication guidelines", "nist sp 800-63", "nist 800-63", "identity authentication",
+            "สุขอนามัยรหัสผ่าน", "ความปลอดภัยรหัสผ่าน", "รหัสผ่านที่ปลอดภัย", "การยืนยันตัวตนหลายปัจจัย",
+        ),
+        ("NIST SP 800-63B password hygiene authentication guidelines", "defensive password security best practices", "multi-factor authentication credential protection"),
+        ("enterprise_campus_network", "literary_translation"),
+    ),
+    (
+        "public_nutrition_labeling",
+        "Public Nutrition & Food Label Literacy",
+        (
+            "food label", "nutrition label", "nutrition facts", "food labeling", "dietary guidelines",
+            "daily value", "serving size", "nutrient content", "ingredient list", "public nutrition",
+            "ฉลากอาหาร", "ฉลากโภชนาการ", "โภชนาการสาธารณะ", "ข้อมูลโภชนาการ", "อ่านฉลากอาหาร",
+        ),
+        ("FDA nutrition facts food label literacy guidelines", "WHO Codex food labeling nutrition standards", "reading food nutrition labels consumer guide"),
+        ("network_infrastructure", "enterprise_it_networking", "software_deployment"),
+    ),
+    (
+        "indoor_air_quality",
+        "Indoor Air Quality & Building Ventilation",
+        (
+            "indoor air quality", "iaq", "indoor ventilation", "building ventilation", "ashrae 62",
+            "indoor pm2.5", "indoor co2", "air exchange rate", "hepa filtration", "voc indoor",
+            "คุณภาพอากาศภายในอาคาร", "คุณภาพอากาศในอาคาร", "การระบายอากาศในอาคาร", "ระบายอากาศภายในอาคาร", "ฝุ่นในอาคาร",
+        ),
+        ("ASHRAE 62.1 indoor air quality ventilation standards", "WHO EPA indoor air quality guidelines pollutants", "building ventilation filtration CO2 PM2.5 checklist"),
+        ("network_infrastructure", "enterprise_it_networking", "software_deployment"),
+    ),
+    (
+        "office_ergonomics",
+        "Office & Workstation Ergonomics",
+        (
+            "office ergonomics", "workstation ergonomics", "ergonomic workstation", "ergonomics",
+            "musculoskeletal", "desk posture", "chair height", "monitor height", "seated posture",
+            "การยศาสตร์สำนักงาน", "การยศาสตร์", "จัดโต๊ะทำงาน", "ท่านั่งทำงาน", "ออฟฟิศซินโดรม", "สภาพแวดล้อมโต๊ะทำงาน",
+        ),
+        ("OSHA NIOSH office workstation ergonomics guidelines", "ISO 9241 computer workstation ergonomics standards", "office ergonomics desk posture musculoskeletal checklist"),
+        ("network_infrastructure", "enterprise_it_networking", "software_deployment"),
+    ),
+    (
+        "solar_microgrid_energy",
+        "Solar Microgrid & Distributed Energy Systems",
+        (
+            "solar microgrid", "photovoltaic microgrid", "microgrid", "battery energy storage",
+            "pv inverter", "distributed energy", "grid islanding", "ieee 1547",
+            "โซลาร์ไมโครกริด", "ไมโครกริดพลังงานแสงอาทิตย์", "ไมโครกริด", "ระบบผลิตไฟฟ้าพลังงานแสงอาทิตย์", "กักเก็บพลังงานแบตเตอรี่",
+        ),
+        ("IEEE 1547 solar microgrid interconnection standards", "NREL photovoltaic microgrid design storage guidelines", "solar microgrid operation safety maintenance checklist"),
+        ("network_infrastructure", "enterprise_it_networking", "software_deployment"),
+    ),
 )
+
+_BRACKET_TAG_RE = re.compile(r"\[[A-Za-z0-9][A-Za-z0-9_\- ]{1,40}\]")
+_TEST_CODE_RE = re.compile(r"\b(?:QA|TEST|RUN|CASE|BENCH|CHK|E2E)[-_]\d+(?:[-_][A-Za-z0-9]+)*\b", re.I)
+_TEAM_META_CLAUSE_RE = re.compile(
+    r"(?:name\s+the\s+team\s+[\"']?[^.\n;]{1,80}[\"']?|"
+    r"design\s+an?\s+(?:(?:three|four|five|six|\d+)[- ]role\s+)?(?:expert\s+)?team(?:\s+of\s+\d+\s*\w*)?\s+to\s+(?:produce|create|build|develop|prepare)\s+(?:an?\s+)?(?:evidence[- ]based\s+)?(?:public[- ]reference\s+)?(?:checklist|guide|report|framework|plan)\s+(?:for|on|about)\s*|"
+    r"ออกแบบทีมผู้เชี่ยวชาญ(?:\s*\d+\s*(?:คน|ตัว|บทบาท))?(?:\s*เพื่อ(?:จัดทำ|สร้าง|วางแผน)(?:เช็กลิสต์|คู่มือ|รายงาน|แนวทาง)(?:จากหลักฐานสาธารณะ)?(?:\s*(?:เรื่อง|เกี่ยวกับ|สำหรับ))?)?|"
+    r"จัดทำเช็กลิสต์จากหลักฐานสาธารณะ(?:\s*(?:เรื่อง|เกี่ยวกับ|สำหรับ))?|"
+    r"use\s+official\s+or\s+academic\s+sources?(?:\s*,?\s*general\s+recommendations?\s+only)?|"
+    r"general\s+recommendations?\s+only|"
+    r"no\s+actual\s+implementation|"
+    r"อ้างอิงแหล่ง(?:วิชาการ|ข้อมูล)(?:หรือหน่วยงานรัฐ)?|"
+    r"เน้นคำแนะนำทั่วไป|"
+    r"ไม่ลงมือปฏิบัติจริง|"
+    r"exactly\s+\d+\s+agents?(?:\s*\([^)]{0,60}\))?|"
+    r"use\s+local\s+ollama[^.\n;]{0,80}|"
+    r"no\s+external\s+(?:model|models|write\s+tools?|tools?|services?)[^.\n;]{0,60}|"
+    r"use\s+public\s+sources?\s+for\s+research[^.\n;]{0,40}|"
+    r"ห้ามใช้\s*(?:cloud\s*model|บริการภายนอก|เครื่องมือภายนอก)[^.\n;]{0,60}|"
+    r"ใช้\s*(?:local\s*)?ollama\s*เท่านั้น[^.\n;]{0,60}|"
+    r"\b(?:DOT[-_ ]SLEEP|DOT[-_ ]LONG|FIX[-_ ]VERIFY|FINAL[-_ ]FIX|E2E[-_ ]FIX)\b(?:\s+ARCHITECT\s*\d*)?)",
+    re.I,
+)
+_META_DOMAIN_SLUGS = frozenset({
+    "team_organization", "team_structure", "research_workflow", "runtime_operation",
+    "runtime_requirement", "output_contract", "reporting", "capability", "workflow",
+    "quality_constraint", "dot_sleep", "dot_sleep_architect", "dot_long", "fix_verify",
+    "fix_verify_architect", "final_fix", "e2e_fix", "agenttree", "multi_agent",
+})
+_META_CATEGORY_TITLES = {
+    "TEAM_STRUCTURE": "TEAM_STRUCTURE",
+    "WORKFLOW": "WORKFLOW",
+    "CAPABILITY": "CAPABILITY",
+    "QUALITY_CONSTRAINT": "QUALITY_CONSTRAINT",
+    "RUNTIME_REQUIREMENT": "RUNTIME_REQUIREMENT",
+    "OUTPUT_CONTRACT": "OUTPUT_CONTRACT",
+}
+_PURE_META_REQUIREMENT_RE = re.compile(
+    r"(?:^\s*(?:name\s+the\s+team|use\s+(?:local\s+)?ollama|use\s+public\s+sources|"
+    r"use\s+official\s+or\s+academic\s+sources|general\s+recommendations?\s+only|"
+    r"no\s+actual\s+implementation|no\s+external\s+(?:model|write\s+tool|tool)|"
+    r"define\s+(?:the\s+)?(?:team\s+composition|exactly\s+(?:three|\d+)|sequence\s+of\s+operations|final\s+deliverable\s+format)|"
+    r"specify\s+(?:operational\s+constraints|analytical\s+capabilities|the\s+execution\s+environment)|"
+    r"consists?\s+of\s+exactly\s+(?:three|\d+)\s+(?:roles?|agents?)|"
+    r"capable\s+of\s+operating\s+independently\s+(?:on\s+|with\s+)?local\s+ollama)\b|"
+    r"\b(?:three\s+roles?:\s*root,\s*manager,\s*and\s*specialist|root,\s*manager,?\s*and\s*specialist|"
+    r"local\s+ollama\s+(?:only|models?)|execution\s+environment\s+constraints?|"
+    r"team\s+composition\s+with\s+(?:three|\d+)\s+(?:roles?|agents?)|"
+    r"general\s+recommendations?\s+only|official\s+or\s+academic\s+sources?|"
+    r"no\s+actual\s+implementation)\b|"
+    r"อ้างอิงแหล่งวิชาการหรือหน่วยงานรัฐ|เน้นคำแนะนำทั่วไป|ไม่ลงมือปฏิบัติจริง)",
+    re.I,
+)
+
+
+def _strip_meta_noise(text: str) -> str:
+    """Remove test/harness bracket tags, QA codes, and AgentTree team-orchestration boilerplate before concept extraction."""
+    cleaned = _BRACKET_TAG_RE.sub(" ", text or "")
+    cleaned = _TEST_CODE_RE.sub(" ", cleaned)
+    cleaned = _TEAM_META_CLAUSE_RE.sub(" ", cleaned)
+    return " ".join(cleaned.split()).strip(" .,:;-")
 
 _NON_DOMAIN_ONLY_PATTERNS = re.compile(
     r"^\s*(?:สร้างทีม\s*ai\s*)?(?:ผู้ช่วยตอบคำถามทั่วไป|ตอบคำถามทั่วไป|general\s+(?:q&a|qa|assistant|helpdesk)|"
@@ -274,22 +412,39 @@ _NON_DOMAIN_ONLY_PATTERNS = re.compile(
 _GENERIC_BRIEF_WORDS = frozenset({
     "ai", "agent", "agents", "team", "teams", "system", "systems", "design", "build", "create",
     "develop", "root", "manager", "specialist", "specialists", "workflow", "pipeline", "blueprint",
-    "studio", "agenttree", "skill", "skills", "tool", "tools", "mcp", "dag", "review", "report",
-    "using", "with", "from", "that", "this", "must", "should", "able", "data", "analysis",
-    "monitoring", "research", "knowledge", "learning", "memory", "gate", "override", "evidence",
-    "sufficiency", "requirements", "requirement", "self", "output", "input", "process",
-    "required", "require", "verify", "verification", "validate", "validation", "how", "ensure",
+    "studio", "agenttree", "architect", "orchestration", "multi-agent", "multiagent", "cto", "ctos",
+    "ollama", "local", "cloud", "model", "models", "skill", "skills", "tool", "tools", "mcp", "dag",
+    "review", "report", "reporting", "using", "with", "from", "that", "this", "must", "should", "able",
+    "data", "analysis", "monitoring", "research", "knowledge", "learning", "memory", "gate", "override",
+    "evidence", "sufficiency", "requirements", "requirement", "self", "output", "input", "process",
+    "required", "require", "verify", "verification", "validate", "validation", "how", "ensure", "ensuring",
     "explain", "provide", "provides", "the", "for", "and", "what", "which", "does", "about",
+    "name", "named", "exactly", "three", "four", "five", "six", "define", "defined", "specify",
+    "composition", "structure", "evaluation", "public", "source", "sources", "external", "write", "only",
+    "runtime", "execution", "deliverable", "format", "constraint", "constraints", "operational", "contract",
+    "capability", "capabilities", "domain_knowledge", "role", "roles", "each", "clearly", "responsibilities",
+    "during", "task", "tasks", "sequence", "operations", "operation", "initiation", "final", "analytical",
+    "alignment", "follows", "following", "perform", "their", "effectively", "consists", "capable",
+    "operating", "independently", "strictly", "adhere", "avoid", "operate", "established", "standardized",
+    "generating", "accurate", "clear", "accessible", "within", "non-medical", "real-time", "use",
+    "dot-sleep", "dot_sleep", "dot-long", "dot_long", "fix-verify", "fix_verify", "final-fix", "final_fix", "e2e-fix", "e2e_fix",
+    "three-role", "four-role", "five-role", "expert", "produce", "evidence-based", "public-reference",
+    "checklist", "recommendations", "recommendation", "official", "academic", "implementation", "actual", "general",
 })
 
 
 def _extract_ascii_concepts(text: str) -> list[str]:
-    words = re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", text)
+    stripped = _strip_meta_noise(text)
+    words = re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", stripped)
     out: list[str] = []
     seen: set[str] = set()
     for w in words:
         lw = w.lower()
         if lw in _GENERIC_BRIEF_WORDS or lw in seen or lw.isdigit():
+            continue
+        if re.fullmatch(r"(?:dot|fix|final|e2e)[-_]?(?:sleep|long|verify|fix)\d*", lw):
+            continue
+        if re.fullmatch(r"(?:qa|test|run|case|bench|chk|e2e)[-_]\d+(?:[-_][a-z0-9]+)*", lw):
             continue
         seen.add(lw)
         out.append(w)
@@ -382,9 +537,13 @@ def _is_specialised_domain_clause(clause: str, primary_domain: str, discipline_h
 
 
 def _synthesize_title(clause: str, fallback: str) -> str:
-    cleaned = re.sub(r"^\s*(?:\d+[\.\)]\s*|[-•*]\s*)", "", clause).strip()
+    cleaned = _strip_meta_noise(clause or "")
+    cleaned = re.sub(r"^\s*(?:ARCHITECT\s*\d+\s+|(?:\d+[\.\)]\s*|[-•*]\s*))", "", cleaned, flags=re.I).strip()
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return fallback
     if len(cleaned) <= 72:
-        return cleaned or fallback
+        return cleaned
     cut = cleaned[:72].rsplit(" ", 1)[0]
     return (cut if len(cut) >= 24 else cleaned[:68]).rstrip(" ,;:") + "..."
 
@@ -673,6 +832,7 @@ def deterministic_open_domain_analyse(brief: str, *, max_agents: int = 6) -> Ope
                 or len(drafts) == 0
             )
             title = _synthesize_title(c_clean, disc_info[1])
+            subject_short = disc_info[1].split("&")[0].strip() or disc_info[1]
             design_knowledge_needed.append(title)
             team_resps.append(title)
             drafts.append(OpenDomainRequirementDraft(
@@ -690,9 +850,9 @@ def deterministic_open_domain_analyse(brief: str, *, max_agents: int = 6) -> Ope
                 ),
                 required_knowledge=s_concepts[:5],
                 acceptance_criteria=[
-                    f"Authoritative scientific/technical standard or framework applicable to {disc_info[1]}",
-                    f"Quantitative indicators, thresholds, or analytical methodology for {disc_info[1]}",
-                    f"Measurement, calibration, or empirical validation criteria for {disc_info[1]}",
+                    f"Technical guidance, design principles, or regulatory practice for {subject_short}",
+                    f"Concrete technical methods, design parameters, or operational procedures for {subject_short}",
+                    f"Inspection, performance measurement, quality control, or validation criteria for {subject_short}",
                 ],
                 search_concepts=s_concepts,
             ))
@@ -906,11 +1066,11 @@ def validate_domain_alignment(
 
 _NON_DOMAIN_CRITERION_RE = re.compile(
     r"\b(?:"
-    r"team(?:\s+(?:design|roles?|structure|members?|responsibilit\w*))?\s+(?:includes?|contains?|has|must|should|can|proposes?|assigns?)"
+    r"team(?:\s+(?:design|roles?|structure|members?|composition|responsibilit\w*))?\s+(?:includes?|contains?|has|must|should|can|proposes?|assigns?|consists?)"
     r"|(?:the\s+)?system\s+(?:correctly\s+|accurately\s+|explicitly\s+)?(?:implements?|identif(?:y|ies)|lists?|specif(?:y|ies)|appl(?:y|ies)|recogniz\w*|tracks?|uses?|calculates?|provides?|defines?|ensures?|validates?|checks?|monitors?|differentiates?)"
     r"|(?:the\s+)?ai(?:\s+team|\s+agent|\s+system)?\s+(?:implements?|identif(?:y|ies)|uses?|provides?|tracks?)"
     r"|workflow\s+(?:includes?|contains?|has|must|should|integrat\w*|validat\w*|checks?|enforc\w*|steps?)"
-    r"|(?:specialist|expert|agent|reviewer|manager)\s+roles?"
+    r"|(?:root|manager|specialist|expert|agent|reviewer)\s+(?:agent\b|roles?)"
     r"|role\s+(?:for|responsible|in|to)\b"
     r"|data\s+validation\s+pipeline"
     r"|software\s+(?:pipeline|workflow|integration|architecture)"
@@ -918,8 +1078,9 @@ _NON_DOMAIN_CRITERION_RE = re.compile(
     r"|assigned\s+to\s+(?:an?\s+)?(?:agent|specialist|role|team)"
     r"|concrete\s+specialist\s+(?:roles?|capability)"
     r"|concrete\s+review,\s+validation,\s+or\s+test\s+responsibility"
+    r"|local\s+ollama\s+(?:only|models?)"
     r")\b|"
-    r"^\s*(?:the\s+system|team|workflow)\b|"
+    r"^\s*(?:the\s+system|team|workflow|root\s+agent|manager\s+agent|specialist\s+agent)\b|"
     r"บทบาท(?:ของ)?(?:ทีม|เอเจนต์|ผู้เชี่ยวชาญ)|ขั้นตอนการทำงานของทีม|เวิร์กโฟลว์ของทีม|โครงสร้างทีม",
     re.I,
 )
@@ -977,14 +1138,35 @@ def _has_ungrounded_guessed_numbers(criterion: str, brief: str) -> bool:
     return False
 
 
+_NAMED_AGENCY_CITATION_RE = re.compile(
+    r"(?:\((?:19|20)\d{2}\)|"
+    r"\b(?:NOAA|IEA|PWE-\d+|National\s+Oceanic|International\s+Energy\s+Agency|Royal\s+Thai\s+Government)\b|"
+    r"\b(?:EPA|WMO|WHO|ISO\s*\d[\w.-]*|ASHRAE\s*\d[\w.-]*|ASTM\s*[A-Z]?\d[\w.-]*|NFPA\s*\d+|NIOSH|OSHA|NIST)\b)",
+    re.I,
+)
+
+
+def _has_ungrounded_named_citation(criterion: str, brief: str) -> bool:
+    """Return True when the LLM invents a specific agency/standard/year citation that the user brief never asked for."""
+    if not brief or not brief.strip():
+        return False
+    # If the user brief itself specifies any standard or agency, preserve standard citations.
+    if _STANDARD_HINT_RE.search(brief) or _NAMED_AGENCY_CITATION_RE.search(brief):
+        return False
+    return bool(_NAMED_AGENCY_CITATION_RE.search(criterion))
+
+
 def _sanitize_domain_acceptance_criteria(req: OpenDomainRequirementDraft, brief: str = "") -> tuple[list[str], bool]:
     """Ensure DOMAIN_KNOWLEDGE acceptance criteria ask strictly for subject-matter standards/methods,
-    never team roles, system/workflow behaviors, or LLM-invented numeric thresholds not in the user brief."""
-    subject = req.title.strip() or req.domain.replace("_", " ")
+    never team roles, system/workflow behaviors, or LLM-invented numeric thresholds/citations not in the user brief."""
+    raw_subject = req.title.strip() or req.domain.replace("_", " ")
+    subject = raw_subject.split("&")[0].strip() or raw_subject
+    if len(subject) > 64 or subject.casefold().startswith("specialized knowledge"):
+        subject = req.domain.replace("_", " ").strip() or subject
     templates = (
-        f"Authoritative standards, reference frameworks, or regulatory guidelines defining {subject}",
-        f"Key domain indicators, parameters, or classification frameworks for {subject}",
-        f"Objective measurement, sampling, calibration, or technical assessment methodology for {subject}",
+        f"Technical guidance, design principles, or regulatory practice for {subject}",
+        f"Concrete technical methods, design parameters, or operational procedures for {subject}",
+        f"Inspection, performance measurement, quality control, or validation criteria for {subject}",
     )
     existing = [item.strip() for item in req.acceptance_criteria if item and item.strip()]
     if not existing:
@@ -993,9 +1175,10 @@ def _sanitize_domain_acceptance_criteria(req: OpenDomainRequirementDraft, brief:
     sanitized: list[str] = []
     changed = False
     for idx, criterion in enumerate(existing):
-        if _NON_DOMAIN_CRITERION_RE.search(criterion) or _has_ungrounded_guessed_numbers(criterion, brief):
+        ungrounded_citation = _has_ungrounded_named_citation(criterion, brief)
+        if _NON_DOMAIN_CRITERION_RE.search(criterion) or _has_ungrounded_guessed_numbers(criterion, brief) or ungrounded_citation:
             changed = True
-            standards = list(dict.fromkeys(_STANDARD_HINT_RE.findall(criterion)))
+            standards = [] if ungrounded_citation else list(dict.fromkeys(_STANDARD_HINT_RE.findall(criterion)))
             std_suffix = f" (e.g., {', '.join(standards[:3])})" if standards else ""
             base = templates[min(idx, len(templates) - 1)]
             candidate = f"{base}{std_suffix}"
@@ -1011,6 +1194,76 @@ def _sanitize_domain_acceptance_criteria(req: OpenDomainRequirementDraft, brief:
                 sanitized.append(fallback)
                 break
     return sanitized[:6], changed
+
+
+def _clean_search_concepts(concepts: list[str] | tuple[str, ...]) -> list[str]:
+    """Strip test tags and AgentTree team-orchestration meta-words from search_concepts."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in concepts or ():
+        stripped = _strip_meta_noise(str(raw))
+        tokens_kept = [
+            tok for tok in re.findall(r"[A-Za-z0-9ก-๙][A-Za-z0-9ก-๙\-]*", stripped)
+            if tok.casefold() not in _GENERIC_BRIEF_WORDS and not tok.isdigit()
+        ]
+        phrase = " ".join(tokens_kept).strip()[:80]
+        if len(phrase) < 3:
+            continue
+        key = phrase.casefold()
+        if key not in seen:
+            seen.add(key)
+            out.append(phrase)
+    return out[:10]
+
+
+def _is_meta_domain_name(name: str) -> bool:
+    slug = slugify_domain(name)
+    return (
+        slug in _META_DOMAIN_SLUGS
+        or slug.startswith(("dot_sleep", "dot_long", "fix_verify", "final_fix", "e2e_fix", "team_"))
+        or bool(re.match(r"^(?:qa|test|run|case|bench|chk|e2e)_\d+", slug))
+        or "three_role" in slug
+        or "four_role" in slug
+        or "five_role" in slug
+        or slug in {"unknown", "needs_classification"}
+    )
+
+
+def _reclassify_meta_domain_requirement(req: OpenDomainRequirementDraft) -> str | None:
+    """Return a non-domain category when a local LLM mislabeled team/runtime/workflow structure as DOMAIN_KNOWLEDGE."""
+    if req.category != "DOMAIN_KNOWLEDGE":
+        return None
+    title_key = re.sub(r"[\s\-]+", "_", (req.title or "").strip()).upper()
+    if title_key in _META_CATEGORY_TITLES:
+        return _META_CATEGORY_TITLES[title_key]
+    if _is_meta_domain_name(req.domain) and title_key != "DOMAIN_KNOWLEDGE":
+        if "team" in req.domain or "structure" in req.domain:
+            return "TEAM_STRUCTURE"
+        if "runtime" in req.domain:
+            return "RUNTIME_REQUIREMENT"
+        if "report" in req.domain or "output" in req.domain:
+            return "OUTPUT_CONTRACT"
+        if "workflow" in req.domain:
+            return "WORKFLOW"
+    combined = f"{req.title} {req.description}"
+    if _PURE_META_REQUIREMENT_RE.search(combined):
+        # Guard: if the clause ALSO contains real discipline subject cues, keep it as DOMAIN_KNOWLEDGE
+        # (only pure meta/policy clauses get reclassified).
+        if not _detect_disciplines(_strip_meta_noise(combined)):
+            low = combined.casefold()
+            if any(k in low for k in (
+                "general recommendations only", "general recommendation", "official or academic sources",
+                "no actual implementation", "เน้นคำแนะนำทั่วไป", "อ้างอิงแหล่งวิชาการ", "ไม่ลงมือปฏิบัติจริง",
+            )):
+                return "QUALITY_CONSTRAINT"
+            if any(k in low for k in ("ollama", "execution environment", "operational constraint", "runtime", "cloud model")):
+                return "RUNTIME_REQUIREMENT"
+            if any(k in low for k in ("deliverable", "output format", "final report")):
+                return "OUTPUT_CONTRACT"
+            if any(k in low for k in ("sequence of operations", "public sources", "workflow")):
+                return "WORKFLOW"
+            return "TEAM_STRUCTURE"
+    return None
 
 
 def validate_and_repair_requirements(
@@ -1029,7 +1282,34 @@ def validate_and_repair_requirements(
     issues: list[str] = []
     repaired = 0
     deduped = 0
-    primary_dom = payload.intent.primary_domain.domain_name
+    det = deterministic_open_domain_analyse(brief)
+    intent_obj = payload.intent
+
+    # Repair meta/tag primary_domain or secondary_domains (e.g. 'dot_sleep_architect', 'team_organization')
+    clean_primary = intent_obj.primary_domain
+    if _is_meta_domain_name(clean_primary.domain_name) and not _is_meta_domain_name(det.intent.primary_domain.domain_name):
+        clean_primary = det.intent.primary_domain.model_copy(
+            update={"classification_version": clean_primary.classification_version}
+        )
+        repaired += 1
+        issues.append(f"Repaired meta primary domain '{intent_obj.primary_domain.domain_name}' to '{clean_primary.domain_name}'.")
+    else:
+        cleaned_p_concepts = _clean_search_concepts(clean_primary.search_concepts)
+        if not cleaned_p_concepts and det.intent.primary_domain.search_concepts:
+            cleaned_p_concepts = list(det.intent.primary_domain.search_concepts)
+        if cleaned_p_concepts != list(clean_primary.search_concepts):
+            clean_primary = clean_primary.model_copy(update={"search_concepts": cleaned_p_concepts})
+            repaired += 1
+    clean_secondaries = [
+        sd for sd in intent_obj.secondary_domains
+        if not _is_meta_domain_name(sd.domain_name)
+    ]
+    if len(clean_secondaries) != len(intent_obj.secondary_domains):
+        repaired += len(intent_obj.secondary_domains) - len(clean_secondaries)
+        issues.append("Removed non-domain/team-meta secondary domains from intent analysis.")
+    intent_obj = intent_obj.model_copy(update={"primary_domain": clean_primary, "secondary_domains": clean_secondaries})
+
+    primary_dom = intent_obj.primary_domain.domain_name
     seen_sigs: set[tuple[str, str]] = set()
     cleaned: list[OpenDomainRequirementDraft] = []
 
@@ -1041,56 +1321,86 @@ def validate_and_repair_requirements(
         seen_sigs.add(sig)
 
         updates: dict[str, Any] = {}
-        if req.category not in REQUIREMENT_CATEGORIES:
-            updates["category"] = "WORKFLOW"
+        effective_category = req.category
+        if effective_category not in REQUIREMENT_CATEGORIES:
+            effective_category = "WORKFLOW"
+            updates["category"] = effective_category
             repaired += 1
+        reclassified_cat = _reclassify_meta_domain_requirement(req)
+        if reclassified_cat is not None:
+            effective_category = reclassified_cat  # type: ignore[assignment]
+            updates["category"] = effective_category
+            updates["critical"] = False
+            updates["critical_reason"] = ""
+            updates["search_concepts"] = []
+            repaired += 1
+            issues.append(f"Reclassified team/runtime meta-requirement '{req.title}' from DOMAIN_KNOWLEDGE to {effective_category}.")
         # Non-domain requirements must never carry critical=True that falsely blocks RKSA
-        if req.category != "DOMAIN_KNOWLEDGE" and req.critical:
+        if effective_category != "DOMAIN_KNOWLEDGE" and req.critical:
             updates["critical"] = False
             updates["critical_reason"] = ""
             repaired += 1
-            issues.append(f"Downgraded non-domain requirement '{req.title}' ({req.category}) from critical.")
+            issues.append(f"Downgraded non-domain requirement '{req.title}' ({effective_category}) from critical.")
+        # Clean generic literal 'DOMAIN_KNOWLEDGE' title or meta domain on real DOMAIN_KNOWLEDGE items
+        effective_domain = req.domain.strip() or primary_dom
+        if effective_category == "DOMAIN_KNOWLEDGE" and _is_meta_domain_name(effective_domain):
+            effective_domain = primary_dom
+            updates["domain"] = effective_domain
+            repaired += 1
+        elif not req.domain.strip():
+            updates["domain"] = primary_dom
+            repaired += 1
+        if effective_category == "DOMAIN_KNOWLEDGE" and req.title.strip().upper() == "DOMAIN_KNOWLEDGE":
+            updates["title"] = _synthesize_title(_strip_meta_noise(req.description), clean_primary.display_name or effective_domain.replace("_", " "))
+            repaired += 1
         # Critical domain knowledge must explain WHY it is critical
-        if req.category == "DOMAIN_KNOWLEDGE" and req.critical and not req.critical_reason.strip():
+        if effective_category == "DOMAIN_KNOWLEDGE" and req.critical and not req.critical_reason.strip():
             updates["critical_reason"] = (
-                f"Critical design-domain knowledge in {req.domain} required for sound specialist architecture and verification."
+                f"Critical design-domain knowledge in {effective_domain} required for sound specialist architecture and verification."
             )
             repaired += 1
         # Ensure acceptance criteria for DOMAIN_KNOWLEDGE are non-empty and strictly subject-matter verifiable
         # (never asking for AI team roles, system/workflow behaviors, or LLM-invented numeric thresholds).
-        if req.category == "DOMAIN_KNOWLEDGE":
-            sanitized_criteria, criteria_changed = _sanitize_domain_acceptance_criteria(req, brief)
+        working_req = req.model_copy(update=updates) if updates else req
+        if effective_category == "DOMAIN_KNOWLEDGE":
+            sanitized_criteria, criteria_changed = _sanitize_domain_acceptance_criteria(working_req, brief)
             if criteria_changed:
                 updates["acceptance_criteria"] = sanitized_criteria
                 repaired += 1
                 issues.append(
-                    f"Normalized DOMAIN_KNOWLEDGE acceptance criteria for '{req.title}' to subject-matter standards/methodology."
+                    f"Normalized DOMAIN_KNOWLEDGE acceptance criteria for '{working_req.title}' to subject-matter standards/methodology."
                 )
-        # Ensure search_concepts are populated for DOMAIN_KNOWLEDGE
-        if req.category == "DOMAIN_KNOWLEDGE" and not req.search_concepts:
-            fallback_concepts = list(dict.fromkeys([
-                *_extract_ascii_concepts(f"{req.title} {req.description}"),
-                *payload.intent.primary_domain.search_concepts[:4],
-            ]))[:8]
-            if fallback_concepts:
-                updates["search_concepts"] = fallback_concepts
+            # Clean search_concepts & required_knowledge of meta/tag noise; backfill domain concepts if empty
+            cleaned_concepts = _clean_search_concepts(working_req.search_concepts)
+            if not cleaned_concepts:
+                cleaned_concepts = _clean_search_concepts([
+                    *_extract_ascii_concepts(f"{working_req.title} {working_req.description}"),
+                    *clean_primary.search_concepts[:4],
+                    *det.intent.primary_domain.search_concepts[:4],
+                ])[:8]
+            if cleaned_concepts != list(working_req.search_concepts):
+                updates["search_concepts"] = cleaned_concepts
                 repaired += 1
-        if not req.domain.strip():
-            updates["domain"] = primary_dom
-            repaired += 1
+            cleaned_rk = _clean_search_concepts(working_req.required_knowledge)
+            if cleaned_rk != list(working_req.required_knowledge):
+                updates["required_knowledge"] = cleaned_rk[:6]
+                repaired += 1
         cleaned.append(req.model_copy(update=updates) if updates else req)
 
-    # Recover independently grounded topics that the learner omitted, even in
-    # briefs shorter than the old prose-length trigger.
+    # Recover independently grounded topics that the learner omitted, or when all fake meta-DK items were demoted
     dk_items = [r for r in cleaned if r.category == "DOMAIN_KNOWLEDGE"]
-    det = deterministic_open_domain_analyse(brief)
     det_dk = [r for r in det.requirements if r.category == "DOMAIN_KNOWLEDGE"]
-    if len(dk_items) <= 1 and len(det_dk) > len(dk_items) and len(det_dk) > 1:
+    if not dk_items and det_dk:
+        non_dk = [r for r in cleaned if r.category != "DOMAIN_KNOWLEDGE"]
+        cleaned = [*det_dk, *non_dk][:24]
+        repaired += len(det_dk)
+        issues.append("Recovered domain-grounded DOMAIN_KNOWLEDGE requirements after filtering team-structure meta items.")
+    elif len(dk_items) <= 1 and len(det_dk) > len(dk_items) and len(det_dk) > 1:
         non_dk = [r for r in cleaned if r.category != "DOMAIN_KNOWLEDGE"]
         cleaned = [*det_dk, *non_dk][:24]
         repaired += len(det_dk)
         issues.append("Recovered independent knowledge topics omitted by the initial extraction.")
-    elif payload.intent.classification_source == "learning_model":
+    elif intent_obj.classification_source == "learning_model":
         represented = {r.subdomain for r in dk_items}
         for draft in _methodology_drafts(brief, primary_dom):
             if draft.subdomain not in represented and not any(
@@ -1101,7 +1411,7 @@ def validate_and_repair_requirements(
 
     # Keep critical DOMAIN_KNOWLEDGE requirements concise for LLM-extracted briefs:
     # cap redundant critical flags at 2 (demoting excess items to non-critical 'high') so budgets stay focused.
-    if payload.intent.classification_source == "learning_model":
+    if intent_obj.classification_source == "learning_model":
         crit_dk_seen = 0
         for idx, row in enumerate(cleaned):
             if row.category == "DOMAIN_KNOWLEDGE" and (row.critical or row.importance == "critical"):
@@ -1113,7 +1423,7 @@ def validate_and_repair_requirements(
 
     dk_count = sum(1 for r in cleaned if r.category == "DOMAIN_KNOWLEDGE")
     nd_count = len(cleaned) - dk_count
-    updated_intent = payload.intent.model_copy(update={"domain_knowledge_required": dk_count > 0})
+    updated_intent = intent_obj.model_copy(update={"domain_knowledge_required": dk_count > 0})
     return (
         OpenDomainAnalysisPayload(intent=updated_intent, requirements=cleaned[:24]),
         RequirementValidationResult(
@@ -1148,6 +1458,9 @@ def open_domain_prompt_instructions() -> str:
         "'drinking_water_treatment', 'outdoor_air_pollution', 'industrial_process_safety', or 'solid_waste_management' "
         "when researching environmental or occupational safety standards).\n"
         "4. Populate search_concepts with concise, authoritative ENGLISH technical/scientific search phrases "
+        "strictly about the subject matter (translate Thai domain topics into standard English technical search terms). "
+        "NEVER include bracket tags (e.g. [TAG]), team names, agent roles (Root, Manager, Specialist), CTO, Ollama, "
+        "AgentTree, or category labels (TEAM_STRUCTURE, WORKFLOW, RUNTIME_REQUIREMENT) in search_concepts or titles.\n"
         "even when the user brief is written in Thai. For each domain-knowledge requirement provide "
         "two or three distinct phrases using concrete subject terminology, each targeting a different "
         "method, indicator, or standard. Avoid generic phrases and rewordings of the same search.\n"

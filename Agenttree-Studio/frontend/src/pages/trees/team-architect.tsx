@@ -11,6 +11,12 @@ import { useTranslation } from "react-i18next"
 
 import { creationBack, creationParams, creationUrl, readCreationOrigin } from "@/lib/creation-navigation"
 import { useAuth } from "@/auth"
+import { useChatFirstBridge } from "@/components/chat-first/context"
+import {
+  buildInitialToolDecisions,
+  extractApprovalPayloads,
+  type ProposedToolDecision,
+} from "@/components/tools/proposed-tools-approval-panel"
 import { LearningEvidence } from "@/components/tree/learning-evidence"
 import { ArchitectProposalReview } from "@/components/tree/architect-proposal-review"
 import { PageHeader } from "@/components/page-header"
@@ -21,7 +27,7 @@ import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import {
   api, ApiError, type ArchitectJob, type ArchitectInput, type ArchitectConfiguration, type ArchitectDesignStrategy, type AgentDraft, type ArchitectCatalog, type ArchitectToolApproval,
-  type LearningReadiness, type TreeDetail, type TreeValidation,
+  type LearningReadiness, type ProvisioningSummary, type TreeDetail, type TreeValidation,
 } from "@/lib/api"
 
 const surface = "rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-6"
@@ -111,6 +117,7 @@ function Issues({ validation }: { validation: TreeValidation | null }) {
 export function TeamArchitectPage() {
   const { t } = useTranslation()
   const { can, user } = useAuth()
+  const { openSettings } = useChatFirstBridge()
   const navigate = useNavigate()
   const [saveOpen, setSaveOpen] = useState(false)
   const [saveState, setSaveState] = useState<SaveState>()
@@ -170,6 +177,7 @@ export function TeamArchitectPage() {
   const [resumeFrom, setResumeFrom] = useState<string>()
   const [name, setName] = useState("")
   const [approvals, setApprovals] = useState<ArchitectToolApproval[]>([])
+  const [toolCreationDecisions, setToolCreationDecisions] = useState<Record<string, ProposedToolDecision>>({})
   const [draft, setDraft] = useState<TreeDetail | null>(null)
   const [reviewed, setReviewed] = useState(false)
   const [validation, setValidation] = useState<TreeValidation | null>(null)
@@ -181,6 +189,11 @@ export function TeamArchitectPage() {
   const [jobSnapshot, setJob] = useState<ArchitectJob | null>(null)
   const job = jobSnapshot?.id === jobId ? jobSnapshot : null
   const signed = job?.result ?? null
+  const proposalToolsKey = `${signed?.proposal.id ?? ""}:${(signed?.proposal.proposed_tools ?? []).map(item => item.proposal_tool_id).join(",")}`
+  useEffect(() => {
+    setToolCreationDecisions(buildInitialToolDecisions(signed?.proposal.proposed_tools))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposalToolsKey])
   const jobAction = useRef<{ jobId: string; pending: boolean } | null>(null)
   const submission = useRef({payload:"", key:""})
   const previousRequest = useRef<ArchitectInput | undefined>(undefined)
@@ -420,14 +433,31 @@ export function TeamArchitectPage() {
     if (!signed || !name.trim() || busy || saving.current) return
     saving.current = true
     const teamName = name.trim()
+    const extracted = signed.proposal.proposed_tools?.length
+      ? extractApprovalPayloads(signed.proposal.proposed_tools, toolCreationDecisions)
+      : null
     rememberSaveSelection(signed.proposal.id, teamName, approvals)
     try {
-      const outcome = await saveArchitectTeam(signed, teamName, approvals, intent, next => {
-        if (attached.current) setSaveState(next)
-      }, saveState)
+      const outcome = await saveArchitectTeam(
+        signed,
+        teamName,
+        approvals,
+        intent,
+        next => {
+          if (attached.current) setSaveState(next)
+        },
+        saveState,
+        extracted?.approved_tool_creations,
+      )
       if (!attached.current) return
       setSaveState(outcome)
       if (!outcome.tree || (outcome.stage !== "ready" && (outcome.stage !== "draft" || intent !== "draft"))) return
+      const provSummary = (outcome.tree.version.architect_provenance as { provisioning_summary?: ProvisioningSummary } | null | undefined)?.provisioning_summary
+      if (provSummary && provSummary.needs_setup_tool_ids.length > 0) {
+        setSaveOpen(false)
+        setNotice(t("proposedTools.needsSetupBanner", { count: provSummary.needs_setup_tool_ids.length }))
+        return
+      }
       setSaveOpen(false)
       navigate(destinationPath(destination, outcome.tree.id), { replace: true, state: { teamSaved: { name: outcome.tree.name, status: outcome.stage, id: outcome.tree.id } } })
     } finally {
@@ -817,25 +847,57 @@ export function TeamArchitectPage() {
           </div>
         </form>}
 
-        {proposal && <ArchitectProposalReview key={proposal.id} proposal={proposal} approvals={approvals} job={job}
-          name={name} busy={busy !== null || savePending} saved={Boolean(saveState?.tree)} saveStage={saveOpen ? saveState?.stage : undefined} saveTrigger={saveTrigger} maxAgents={submittedLimit?.jobId === jobId ? submittedLimit?.maxAgents : undefined}
-          onNameChange={setName} onToolChange={toggle} onSave={chosen => {
-            setIntent(chosen ?? "draft")
-            setDestination("teams")
-            setSaveOpen(true)
-          }}
-          onEdit={() => { setIntent("draft"); setDestination("builder"); setSaveOpen(true) }}
-          onRegenerate={() => { setSaveState(undefined); setIntent("draft"); setDestination("teams"); setJob(null); setParams(creationParams(origin), { replace: true }) }}
-          validation={saveState?.validation ?? proposal.validation} issues={<Issues validation={saveState?.validation ?? proposal.validation} />}
-          learning={proposal.learning && <LearningEvidence evidence={proposal.learning} assumptions={proposal.assumptions} />} diagnostics={<GenerationBudget job={job} />} />}
-        {proposal && <ArchitectSaveDialog open={saveOpen} name={name} intent={intent} destination={destination}
-          state={saveState} canApprove={Boolean((saveState?.validation ?? proposal.validation)?.valid
-            && proposal.draft_status !== "draft_with_unresolved_gaps" && !proposal.learning_gate_override?.approved)}
-          canChat={can("use_trees")} canPlayground={can("view_executions") && can("use_trees")}
-          trigger={saveTrigger} onOpenChange={setSaveOpen} onDestination={setDestination} onIntent={choice => {
-            setIntent(choice)
-            if (choice === "draft" && (destination === "chat" || destination === "playground")) setDestination("teams")
-          }} onConfirm={() => void save()} />}
+        {proposal && (() => {
+          const savedProvSummary = (saveState?.tree?.version?.architect_provenance as { provisioning_summary?: ProvisioningSummary } | null | undefined)?.provisioning_summary ?? null
+          const activeValidation = saveState?.validation ?? proposal.validation
+          const extractedCreations = proposal.proposed_tools?.length
+            ? extractApprovalPayloads(proposal.proposed_tools, toolCreationDecisions).approved_tool_creations
+            : []
+          const nonToolErrors = (activeValidation?.errors ?? []).filter(err => err.code !== "architect_tool_approval_required")
+          const canResolveToolsOnSave = !activeValidation?.valid && nonToolErrors.length === 0 && extractedCreations.length > 0
+          return <>
+            {savedProvSummary && savedProvSummary.needs_setup_tool_ids.length > 0 && (
+              <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-sm">
+                <span>{t("proposedTools.needsSetupBanner", { count: savedProvSummary.needs_setup_tool_ids.length })}</span>
+                <div className="flex items-center gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => openSettings("tools")}>
+                    {t("proposedTools.openToolsSettings")}
+                  </Button>
+                  {saveState?.tree && (
+                    <Button type="button" size="sm" onClick={() => navigate(destinationPath(destination, saveState.tree!.id), { replace: true })}>
+                      {t("teamLifecycle.teamDetails")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            <ArchitectProposalReview key={proposal.id} proposal={proposal} approvals={approvals} job={job}
+              name={name} busy={busy !== null || savePending} saved={Boolean(saveState?.tree)} saveStage={saveOpen ? saveState?.stage : undefined} saveTrigger={saveTrigger} maxAgents={submittedLimit?.jobId === jobId ? submittedLimit?.maxAgents : undefined}
+              toolCreationDecisions={toolCreationDecisions}
+              onToolCreationDecisionChange={(id, patch) => setToolCreationDecisions(prev => ({
+                ...prev,
+                [id]: { ...(prev[id] ?? { enabled: true, secret_id: null }), ...patch },
+              }))}
+              provisioningSummary={savedProvSummary}
+              onNameChange={setName} onToolChange={toggle} onSave={chosen => {
+                setIntent(chosen ?? "draft")
+                setDestination("teams")
+                setSaveOpen(true)
+              }}
+              onEdit={() => { setIntent("draft"); setDestination("builder"); setSaveOpen(true) }}
+              onRegenerate={() => { setSaveState(undefined); setIntent("draft"); setDestination("teams"); setJob(null); setParams(creationParams(origin), { replace: true }) }}
+              validation={activeValidation} issues={<Issues validation={activeValidation} />}
+              learning={proposal.learning && <LearningEvidence evidence={proposal.learning} assumptions={proposal.assumptions} />} diagnostics={<GenerationBudget job={job} />} />
+            <ArchitectSaveDialog open={saveOpen} name={name} intent={intent} destination={destination}
+              state={saveState} canApprove={Boolean((activeValidation?.valid || canResolveToolsOnSave)
+                && proposal.draft_status !== "draft_with_unresolved_gaps" && !proposal.learning_gate_override?.approved)}
+              canChat={can("use_trees")} canPlayground={can("view_executions") && can("use_trees")}
+              trigger={saveTrigger} onOpenChange={setSaveOpen} onDestination={setDestination} onIntent={choice => {
+                setIntent(choice)
+                if (choice === "draft" && (destination === "chat" || destination === "playground")) setDestination("teams")
+              }} onConfirm={() => void save()} />
+          </>
+        })()}
       </div>
     )}
   </div>
